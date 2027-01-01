@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "app_fonts.rs"]
+mod app_fonts;
 #[path = "boundary.rs"]
 mod boundary;
 #[path = "cache_byte_budget.rs"]
@@ -90,6 +92,8 @@ mod label_memory;
 mod lookup_allocations;
 #[path = "paragraph_direction.rs"]
 mod paragraph_direction;
+#[path = "rewrap_widths.rs"]
+mod rewrap_widths;
 #[path = "rich_runs.rs"]
 mod rich_runs;
 #[path = "selection_spans.rs"]

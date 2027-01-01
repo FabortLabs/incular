@@ -11,9 +11,13 @@ mod links;
 #[cfg(all(feature = "media", target_os = "linux"))]
 mod media;
 #[cfg(target_os = "linux")]
+mod network;
+#[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]
 mod owned_windows;
+#[cfg(target_os = "linux")]
+mod screen;
 
 #[doc(hidden)]
 pub mod power;
@@ -84,6 +88,14 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
@@ -261,6 +273,8 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        // The shell names the window system here, before it starts the watch.
+        self.environment.set_window_system(system);
         self.application_shell
             .refine_capabilities(system, capabilities);
     }

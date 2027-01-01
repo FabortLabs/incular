@@ -8,13 +8,16 @@
 //! reads links from a desktop entry, which `build` writes.
 
 use crate::{
+    assets,
     config::AppConfig,
     plist, process,
     project::{HotReload, Profile, Project, Target},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::{AppFiles, AssetManifestFormat};
 use serde::Deserialize;
 use std::{
+    ffi::OsString,
     fmt::Write as _,
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
@@ -22,17 +25,28 @@ use std::{
 };
 
 /// Builds the app and returns its executable, or its bundle on macOS when it
-/// needs one.
+/// needs one. An app with files gets a directory that holds both.
 pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
+    let files = assets::collect(project)?;
     let bundled = needs_bundle(&project.config);
     let mut features = features.unwrap_or_default().to_vec();
     if bundled {
         features.extend(project.permission_features());
     }
-    let executable = compile(project, profile, &features)?.executable;
+    let mut executable =
+        compile(project, profile, &features, profile == Profile::Dist, &[])?.executable;
     if bundled {
         let dir = project.generated_dir("macos");
-        return bundle(&project.config, project.target.name(), &executable, &dir);
+        return bundle(
+            &project.config,
+            &files,
+            project.target.name(),
+            &executable,
+            &dir,
+        );
+    }
+    if !files.is_empty() {
+        executable = directory(project, &files, &executable)?;
     }
     if cfg!(target_os = "linux") && !project.config.links.schemes.is_empty() {
         // Windows name the program unless a package tells them the id.
@@ -60,15 +74,29 @@ pub struct Compiled {
 }
 
 /// Compiles the app. Cargo says where the executable is: a target in its
-/// settings puts it in a directory of its own.
-fn compile(project: &Project, profile: Profile, features: &[String]) -> Result<Compiled> {
-    let mut command = cargo(project, "build");
+/// settings puts it in a directory of its own. A `packaged` one leaves out the
+/// code that finds the files of an app in development. `rustc` gets the
+/// arguments of that name.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: &[String],
+    packaged: bool,
+    rustc: &[OsString],
+) -> Result<Compiled> {
+    let mut command = cargo(project, if rustc.is_empty() { "build" } else { "rustc" });
     command
         .args(profile.cargo_args())
         // Warnings and errors still go to the terminal.
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped());
+    if packaged {
+        command.env("INCULAR_PACKAGED", "1");
+    }
     add_features(&mut command, features);
+    if !rustc.is_empty() {
+        command.arg("--").args(rustc);
+    }
     let mut cargo = command.spawn().context("cannot start cargo")?;
     let output = cargo.stdout.take().context("cargo has no output")?;
     let lines = BufReader::new(output).lines().map_while(Result::ok);
@@ -122,11 +150,32 @@ pub(crate) fn compile_for_package(
     profile: Profile,
     features: Option<&[String]>,
 ) -> Result<Compiled> {
+    compile_with(project, profile, features, &[])
+}
+
+/// [`compile_for_package`] with arguments for `rustc`.
+pub(crate) fn compile_with(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    rustc: &[OsString],
+) -> Result<Compiled> {
     let mut features = features.unwrap_or_default().to_vec();
     if cfg!(target_os = "macos") {
         features.extend(project.permission_features());
     }
-    compile(project, profile, &features)
+    compile(project, profile, &features, true, rustc)
+}
+
+/// Puts `executable` and the app's files in one directory, which runs on any
+/// computer it is copied to, and returns the executable there.
+fn directory(project: &Project, files: &AppFiles, executable: &Path) -> Result<PathBuf> {
+    let directory = project.generated_dir("desktop");
+    let name = executable.file_name().context("the app has no file name")?;
+    let copy = directory.join(name);
+    process::copy_if_changed(executable, &copy)?;
+    assets::package(files, &directory, &[AssetManifestFormat::Binary])?;
+    Ok(copy)
 }
 
 /// Whether this computer needs an `.app` to see what the app declares.
@@ -135,11 +184,17 @@ fn needs_bundle(config: &AppConfig) -> bool {
     cfg!(target_os = "macos") && declares
 }
 
-/// Makes `<name>.app` in `dir` around `executable`, signed ad hoc, and
-/// returns its path. Works on macOS only, which has `codesign`.
-pub fn bundle(config: &AppConfig, name: &str, executable: &Path, dir: &Path) -> Result<PathBuf> {
+/// Makes `<name>.app` in `dir` around `executable` and the app's files, signed
+/// ad hoc, and returns its path. Works on macOS only, which has `codesign`.
+pub fn bundle(
+    config: &AppConfig,
+    files: &AppFiles,
+    name: &str,
+    executable: &Path,
+    dir: &Path,
+) -> Result<PathBuf> {
     let app = dir.join(format!("{name}.app"));
-    write_bundle(&app, name, executable, info_plist(config, name))?;
+    write_bundle(&app, files, name, executable, info_plist(config, name))?;
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
@@ -150,14 +205,22 @@ pub fn bundle(config: &AppConfig, name: &str, executable: &Path, dir: &Path) -> 
 }
 
 /// Writes the bundle `app` anew, without a signature.
-pub(crate) fn write_bundle(app: &Path, name: &str, executable: &Path, plist: String) -> Result<()> {
+pub(crate) fn write_bundle(
+    app: &Path,
+    files: &AppFiles,
+    name: &str,
+    executable: &Path,
+    plist: String,
+) -> Result<()> {
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
         std::fs::remove_dir_all(app).with_context(|| format!("cannot clear {}", app.display()))?;
     }
     let contents = app.join("Contents");
     process::copy_if_changed(executable, &contents.join("MacOS").join(name))?;
-    process::write_if_changed(&contents.join("Info.plist"), plist)
+    process::write_if_changed(&contents.join("Info.plist"), plist)?;
+    let resources = contents.join("Resources");
+    assets::package(files, &resources, &[AssetManifestFormat::Binary])
 }
 
 /// The macOS bundle's `Info.plist`.
@@ -375,6 +438,7 @@ pub fn serve_command(
     }
     let mut command = Command::new("dx");
     command
+        .envs(project.config.build_variables())
         .args([
             "serve",
             "--hot-patch",

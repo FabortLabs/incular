@@ -31,6 +31,8 @@ pub(super) trait AnyEntry: Any {
     fn is_expired(&self, now: SystemTime) -> bool;
     fn invalidate(self: Rc<Self>);
     fn resume(self: Rc<Self>);
+    /// Lets a failed load be tried again at once: its cause may be gone.
+    fn forgive(&self);
     fn reset(self: Rc<Self>);
     /// Gives up the load and the saves of an application that is gone. They
     /// will never report back.
@@ -585,6 +587,10 @@ impl<T: PartialEq + 'static, E: Send + 'static> AnyEntry for Entry<T, E> {
         if self.is_watched() {
             self.load_if_needed(true);
         }
+    }
+
+    fn forgive(&self) {
+        self.failed_at.set(None);
     }
 
     fn reset(self: Rc<Self>) {

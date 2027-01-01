@@ -40,11 +40,12 @@ fn report_is_passive_redacted_once_and_stops_on_drop() {
                         let app_handled = app_handled.clone();
                         move |_| app_handled.set(app_handled.get() + 1)
                     });
-                    FlutterError::report_error(&FlutterErrorDetails::new("app hook"));
+                    // The scoped handler comes before the application's hook.
+                    FlutterError::report_error(&FlutterErrorDetails::new("scoped handler"));
                     assert!(crate::ApplicationErrorHook::dispatch(
                         &FlutterErrorDetails::new("direct dispatch")
                     ));
-                    assert_eq!(app_handled.get(), 2);
+                    assert_eq!(app_handled.get(), 1);
                     assert_eq!(sites.lock().unwrap().len(), 3);
                     drop(hook);
                     assert!(!crate::ApplicationErrorHook::dispatch(
@@ -66,7 +67,7 @@ fn report_is_passive_redacted_once_and_stops_on_drop() {
             );
         },
     );
-    assert_eq!(handled.get(), 2);
-    assert_eq!(presented.get(), 2);
+    assert_eq!(handled.get(), 3);
+    assert_eq!(presented.get(), 3);
     assert_eq!(sites.lock().unwrap().len(), 4);
 }

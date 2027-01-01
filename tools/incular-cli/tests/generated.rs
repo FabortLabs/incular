@@ -113,6 +113,7 @@ fn gradle_project_uses_the_config() {
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
+    assert!(app.contains("assets.srcDirs(\"assets\")"), "{app}");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }
@@ -411,8 +412,9 @@ fn permission<'a>(manifest: &'a str, name: &str) -> &'a str {
 #[test]
 fn an_app_that_declares_nothing_asks_for_nothing() {
     let manifest = manifest("");
-    assert_eq!(manifest.matches("<uses-permission").count(), 1);
+    assert_eq!(manifest.matches("<uses-permission").count(), 2);
     assert_eq!(permission(&manifest, "INTERNET"), "");
+    assert_eq!(permission(&manifest, "ACCESS_NETWORK_STATE"), "");
     assert!(!manifest.contains("uses-feature"), "{manifest}");
     assert!(!manifest.contains("BROWSABLE"), "{manifest}");
     let config = config(APP);
@@ -611,13 +613,24 @@ fn a_mac_app_bundle_is_signed_and_runs() {
     ));
     let dir = tempfile::tempdir().unwrap();
     let executable = std::env::current_exe().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("Incular.toml"), "").unwrap();
+    std::fs::create_dir(source.path().join("assets")).unwrap();
+    std::fs::write(source.path().join("assets/a.txt"), "a").unwrap();
+    let files = incular_assets::AppFiles::read(source.path())
+        .unwrap()
+        .unwrap();
     // Twice: the second build replaces a signed bundle.
     for _ in 0..2 {
-        let app = desktop::bundle(&config, "demo", &executable, dir.path()).unwrap();
+        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path()).unwrap();
         ok(Command::new("plutil")
             .arg("-lint")
             .arg(app.join("Contents/Info.plist")));
         ok(Command::new("codesign").arg("--verify").arg(&app));
+        assert!(
+            app.join("Contents/Resources/incular_assets/assets/a.txt")
+                .is_file()
+        );
         ok(Command::new(app.join("Contents/MacOS/demo")).arg("--list"));
     }
     for (name, plist) in [

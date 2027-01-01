@@ -287,9 +287,11 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-audio",
         "incular-biometrics",
         "incular-bluetooth",
         "incular-camera",
+        "incular-codec",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -298,18 +300,25 @@
         "incular-ios",
         "incular-layout",
         "incular-linux",
+        "incular-location",
         "incular-macos",
         "incular-macros",
+        "incular-markdown",
         "incular-material",
         "incular-navigation",
+        "incular-pdf",
         "incular-platform",
+        "incular-printing",
         "incular-rendering",
         "incular-runtime",
         "incular-screen-capture",
         "incular-scroll",
+        "incular-secrets",
         "incular-semantics",
         "incular-testing",
+        "incular-svg",
         "incular-text",
+        "incular-updater",
         "incular-video",
         "incular-web",
         "incular-wgpu",
@@ -338,6 +347,7 @@
       "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-mobile",
@@ -370,6 +380,18 @@
       ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
+    },
+    {
+      "name": "incular-audio",
+      "default_api_class": "application",
+      "owner": "Microphones, and sound that the app makes as it plays.",
+      "support": "Android 8+ (AAudio), iOS 16+ and macOS (Audio Queue Services), Windows (WASAPI), Linux (PulseAudio or PipeWire) and browsers (Web Audio). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-audio",
+      "evidence": "crates/incular-audio/README.md"
     },
     {
       "name": "incular-biometrics",
@@ -410,12 +432,25 @@
       "evidence": "crates/incular-camera/README.md"
     },
     {
+      "name": "incular-codec",
+      "default_api_class": "application",
+      "owner": "The system's video and audio encoders and decoders, as streams.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (GStreamer, loaded when used) and browsers (WebCodecs). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-codec",
+      "evidence": "crates/incular-codec/README.md"
+    },
+    {
       "name": "incular-config",
       "default_api_class": "application",
       "owner": "Shared constraints, alignment, insets, localization and application policies.",
       "support": "Available; writable invariant fields migrate in G.",
       "allowed_dependencies": [
-        "incular-core"
+        "incular-core",
+        "incular-messages"
       ],
       "path": "crates/incular-config",
       "evidence": "crates/incular-config/README.md"
@@ -428,6 +463,7 @@
       "allowed_dependencies": [
         "incular-config",
         "incular-core",
+        "incular-platform",
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",
@@ -519,13 +555,14 @@
     {
       "name": "incular-image",
       "default_api_class": "application",
-      "owner": "Raster image identities, decoding and CPU image caches.",
+      "owner": "Raster image identities, decoding, network loading and image caches.",
       "support": "Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2.",
       "allowed_dependencies": [
         "incular-animation",
         "incular-assets",
         "incular-config",
-        "incular-core"
+        "incular-core",
+        "incular-platform"
       ],
       "path": "crates/incular-image",
       "evidence": "crates/incular-image/README.md"
@@ -578,6 +615,19 @@
       "evidence": "crates/incular-linux/README.md"
     },
     {
+      "name": "incular-location",
+      "default_api_class": "application",
+      "owner": "The device's position, once and as it moves, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows, and Linux with the desktop portal. The web over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-core",
+        "incular-platform"
+      ],
+      "path": "crates/incular-location",
+      "evidence": "crates/incular-location/README.md"
+    },
+    {
       "name": "incular-macos",
       "default_api_class": "backend",
       "owner": "macOS desktop entry and native services over the shared desktop host.",
@@ -597,11 +647,28 @@
     {
       "name": "incular-macros",
       "default_api_class": "application",
-      "owner": "Derive macros that expand to the facade's public API.",
-      "support": "Available; applications use the derives through `incular`.",
-      "allowed_dependencies": [],
+      "owner": "Derives, `asset!` and `translations!`, which check an app's files, for the facade.",
+      "support": "Available; applications use the macros through `incular`.",
+      "allowed_dependencies": [
+        "incular-messages"
+      ],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"
+    },
+    {
+      "name": "incular-markdown",
+      "default_api_class": "application",
+      "owner": "Markdown parsing and the unstyled, selectable widget that shows it while it streams in.",
+      "support": "Every system; no part of it is platform code.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-markdown",
+      "evidence": "crates/incular-markdown/README.md"
     },
     {
       "name": "incular-material",
@@ -638,6 +705,15 @@
       "evidence": "crates/incular-material-icons/README.md"
     },
     {
+      "name": "incular-messages",
+      "default_api_class": "backend",
+      "owner": "Parser and checks for translated message patterns.",
+      "support": "Available on every target; no dependencies.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-messages",
+      "evidence": "crates/incular-messages/README.md"
+    },
+    {
       "name": "incular-mobile",
       "default_api_class": "backend",
       "owner": "Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.",
@@ -669,6 +745,15 @@
       "evidence": "crates/incular-navigation/README.md"
     },
     {
+      "name": "incular-package",
+      "default_api_class": "backend",
+      "owner": "What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.",
+      "support": "Windows, macOS and Linux.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-package",
+      "evidence": "crates/incular-package/README.md"
+    },
+    {
       "name": "incular-platform",
       "default_api_class": "backend",
       "owner": "Portable native IDs, events, capabilities, commands, metrics and errors.",
@@ -679,6 +764,39 @@
       ],
       "path": "crates/incular-platform",
       "evidence": "crates/incular-platform/README.md"
+    },
+    {
+      "name": "incular-pdf",
+      "default_api_class": "application",
+      "owner": "PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.",
+      "support": "Every platform; it calls none.",
+      "allowed_dependencies": [
+        "incular-animation",
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-pdf",
+      "evidence": "crates/incular-pdf/README.md"
+    },
+    {
+      "name": "incular-printing",
+      "default_api_class": "application",
+      "owner": "Printing finished PDFs through the system's own print window, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows and Linux with a desktop portal. The web without an outcome.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-pdf",
+        "incular-platform"
+      ],
+      "path": "crates/incular-printing",
+      "evidence": "crates/incular-printing/README.md"
     },
     {
       "name": "incular-rendering",
@@ -748,6 +866,18 @@
       "evidence": "crates/incular-scroll/README.md"
     },
     {
+      "name": "incular-secrets",
+      "default_api_class": "application",
+      "owner": "Small secrets in the store that each system has for them, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows, and Linux with a Secret Service. The web without protection by the system, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-secrets",
+      "evidence": "crates/incular-secrets/README.md"
+    },
+    {
       "name": "incular-segmenter",
       "default_api_class": "backend",
       "owner": "ICU word and line segmenters with compressed dictionaries unpacked on first use.",
@@ -787,6 +917,18 @@
       "evidence": "crates/incular-testing/README.md"
     },
     {
+      "name": "incular-svg",
+      "default_api_class": "application",
+      "owner": "SVG pictures: reading files and drawing them as paint commands.",
+      "support": "Available; text, embedded images, patterns, filters, markers and animation are left out and reported.",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-rendering"
+      ],
+      "path": "crates/incular-svg",
+      "evidence": "crates/incular-svg/README.md"
+    },
+    {
       "name": "incular-text",
       "default_api_class": "application",
       "owner": "Font selection, shaping, metrics, text layout and editing values.",
@@ -801,6 +943,18 @@
       ],
       "path": "crates/incular-text",
       "evidence": "crates/incular-text/README.md"
+    },
+    {
+      "name": "incular-updater",
+      "default_api_class": "application",
+      "owner": "Self-update of installed desktop apps, with a way back when a version fails.",
+      "support": "AppImages on Linux, app bundles on macOS and MSIX packages on Windows 10 1809+. Flatpak, stores and browsers update their apps themselves.",
+      "allowed_dependencies": [
+        "incular-package",
+        "incular-platform"
+      ],
+      "path": "crates/incular-updater",
+      "evidence": "crates/incular-updater/README.md"
     },
     {
       "name": "incular-web",
@@ -872,6 +1026,7 @@
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",
+        "incular-svg",
         "incular-text"
       ],
       "path": "crates/incular-widgets",
@@ -968,9 +1123,13 @@
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
-      "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, copies registry components into them, and serves local desktop app automation over MCP.",
-      "support": "Desktop runs and installers, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
-      "allowed_dependencies": ["incular-devtools-protocol"]
+      "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, copies registry components into them, and serves local desktop app automation over MCP.",
+      "support": "Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-devtools-protocol",
+        "incular-package"
+      ]
     },
     {
       "name": "incular-tests",

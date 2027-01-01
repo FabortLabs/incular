@@ -15,7 +15,7 @@ fn replacing_or_dropping_a_live_app_does_not_leave_a_stale_handler() {
         let seen = seen.clone();
         move |_: &FlutterErrorDetails| seen.borrow_mut().push(tag)
     };
-    FlutterError::with_error_handler(hook("fallback"), || {
+    FlutterError::with_error_presenter(hook("fallback"), || {
         let mut first = Application::new(|_| SizedBox::shrink().into())
             .unwrap()
             .on_error(hook("first"));
@@ -34,6 +34,27 @@ fn replacing_or_dropping_a_live_app_does_not_leave_a_stale_handler() {
         *seen.borrow(),
         ["second", "replacement", "replacement", "fallback"]
     );
+}
+
+#[test]
+fn scoped_handler_wins_then_application_hook_then_presenter() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let hook = |tag| {
+        let seen = seen.clone();
+        move |_: &FlutterErrorDetails| seen.borrow_mut().push(tag)
+    };
+    FlutterError::with_error_presenter(hook("presenter"), || {
+        let app = Application::new(|_| SizedBox::shrink().into())
+            .unwrap()
+            .on_error(hook("application"));
+        // A temporary collector around one report must take precedence over
+        // the app's lifetime hook, not be ignored or notify both handlers.
+        FlutterError::with_error_handler(hook("scoped"), report);
+        report();
+        drop(app);
+        report();
+    });
+    assert_eq!(*seen.borrow(), ["scoped", "application", "presenter"]);
 }
 
 #[test]
@@ -80,12 +101,12 @@ fn timing_callback_failure_is_routed_once_even_with_local_observer() {
 }
 
 #[test]
-fn reentrant_report_uses_fallback_instead_of_calling_the_app_hook_twice() {
+fn reentrant_report_uses_presenter_instead_of_calling_the_app_hook_twice() {
     let seen = Rc::new(RefCell::new(0));
     let counter = seen.clone();
     let fallback = Rc::new(RefCell::new(0));
     let count = fallback.clone();
-    FlutterError::with_error_handler(
+    FlutterError::with_error_presenter(
         move |_| *count.borrow_mut() += 1,
         || {
             let _app = Application::new(|_| SizedBox::shrink().into())

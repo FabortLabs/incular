@@ -3,13 +3,14 @@
 //! the booted simulator.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::AppConfig,
     permissions::{Location, Precision},
     plist, process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -49,24 +50,9 @@ pub fn build(
     destination: Destination,
 ) -> Result<PathBuf> {
     let config = &project.config;
-    let mut features = features.unwrap_or(&config.mobile_features).to_vec();
-    features.extend(project.permission_features());
-    let triple = destination.triple();
-    let mut command = project.cargo("build");
-    command
-        .args(["--target", triple, "--no-default-features"])
-        .args(profile.cargo_args())
-        .env("IPHONEOS_DEPLOYMENT_TARGET", &config.ios.deployment_target);
-    if !features.is_empty() {
-        command.arg("--features").arg(features.join(","));
-    }
-    process::run(&mut command)?;
+    let files = assets::collect(project)?;
+    let executable = compile(project, profile, features, destination, &[])?;
     let name = project.target.name();
-    let executable = project
-        .target_dir
-        .join(triple)
-        .join(profile.dir())
-        .join(project.target.output_path(""));
     let app = project.generated_dir("ios").join(format!("{name}.app"));
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
@@ -77,6 +63,7 @@ pub fn build(
         &app.join("Info.plist"),
         info_plist(config, name, destination),
     )?;
+    assets::package(&files, &app, &[AssetManifestFormat::Binary])?;
     let mut sign = Command::new("codesign");
     sign.args(["--force", "--sign", "-"]);
     // Entitlements count only with a provisioning profile, which an ad hoc
@@ -91,6 +78,49 @@ pub fn build(
     }
     process::run(sign.arg(&app))?;
     Ok(app)
+}
+
+/// Builds the app for an iPhone with its function names left in, and returns
+/// the program. [`build`] makes the one in the bundle.
+pub(crate) fn program_with_names(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+) -> Result<PathBuf> {
+    let rustc = ["-C", "strip=none"];
+    compile(project, profile, features, Destination::Device, &rustc)
+}
+
+/// Compiles the app, with arguments for `rustc` if any, and returns the
+/// program.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    destination: Destination,
+    rustc: &[&str],
+) -> Result<PathBuf> {
+    let config = &project.config;
+    let mut features = features.unwrap_or(&config.mobile_features).to_vec();
+    features.extend(project.permission_features());
+    let triple = destination.triple();
+    let mut command = project.cargo(if rustc.is_empty() { "build" } else { "rustc" });
+    command
+        .args(["--target", triple, "--no-default-features"])
+        .args(profile.cargo_args())
+        .env("IPHONEOS_DEPLOYMENT_TARGET", &config.ios.deployment_target);
+    if !features.is_empty() {
+        command.arg("--features").arg(features.join(","));
+    }
+    if !rustc.is_empty() {
+        command.arg("--").args(rustc);
+    }
+    process::run(&mut command)?;
+    Ok(project
+        .target_dir
+        .join(triple)
+        .join(profile.dir())
+        .join(project.target.output_path("")))
 }
 
 const ORIENTATIONS: &str = "UISupportedInterfaceOrientations";

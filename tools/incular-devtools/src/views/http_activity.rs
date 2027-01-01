@@ -10,7 +10,9 @@ use super::{
 };
 use crate::inspector::Shared;
 use incular::prelude::*;
-use incular_devtools_protocol::http_activity::{HttpActivity, HttpPhase, HttpScope};
+use incular_devtools_protocol::http_activity::{
+    HttpActivity, HttpPhase, HttpScope, LocalHttpRoute,
+};
 
 fn info(row: &HttpActivity) -> String {
     let mut details = Vec::new();
@@ -36,7 +38,7 @@ fn info(row: &HttpActivity) -> String {
     }
 }
 
-fn row(entry: HttpActivity) -> Widget {
+fn row(entry: HttpActivity, route: Option<LocalHttpRoute>) -> Widget {
     let label = match (entry.phase, entry.status) {
         (HttpPhase::Pending, _) => "Pending".into(),
         (HttpPhase::Failed, _) => "Failed".into(),
@@ -68,7 +70,14 @@ fn row(entry: HttpActivity) -> Widget {
         column([
             Row::new([
                 Expanded::new(line_text(
-                    format!("{} {}", entry.method, entry.origin),
+                    format!(
+                        "{} {}{}",
+                        entry.method,
+                        entry.origin,
+                        route
+                            .as_ref()
+                            .map_or_else(String::new, LocalHttpRoute::display)
+                    ),
                     13.,
                     text_primary(),
                 ))
@@ -111,24 +120,49 @@ pub(super) fn build_http_activity(
                     needle.is_empty()
                         || entry.origin.to_ascii_lowercase().contains(needle)
                         || entry.method.to_ascii_lowercase().contains(needle)
+                        || state
+                            .http_activity
+                            .local_route(entry.id)
+                            .is_some_and(|route| {
+                                route.display().to_ascii_lowercase().contains(needle)
+                            })
                 })
-                .cloned()
+                .map(|entry| {
+                    (
+                        entry.clone(),
+                        state.http_activity.local_route(entry.id).cloned(),
+                    )
+                })
                 .collect::<Vec<_>>();
             (total, rows)
         })
         .unwrap_or_default();
-    http_activity_view(total, visible)
+    http_activity_rows(total, visible)
 }
 
 /// Build the real application HTTP rows, also used by headless view tests.
 /// Invalid records are not rendered even if constructed by an external caller.
 pub fn http_activity_view(total: usize, visible: Vec<HttpActivity>) -> Widget {
+    http_activity_rows(
+        total,
+        visible.into_iter().map(|entry| (entry, None)).collect(),
+    )
+}
+
+fn http_activity_rows(
+    total: usize,
+    visible: Vec<(HttpActivity, Option<LocalHttpRoute>)>,
+) -> Widget {
     let mut rows = Vec::with_capacity(visible.len().min(256) * 2 + 1);
-    for entry in visible.into_iter().filter(HttpActivity::valid).take(256) {
+    for (entry, route) in visible
+        .into_iter()
+        .filter(|(entry, _)| entry.valid())
+        .take(256)
+    {
         if !rows.is_empty() {
             rows.push(divider());
         }
-        rows.push(row(entry));
+        rows.push(row(entry, route));
     }
     if rows.is_empty() {
         rows.push(empty_state(
@@ -143,7 +177,9 @@ pub fn http_activity_view(total: usize, visible: Vec<HttpActivity>) -> Widget {
     }
     section(
         "Application HTTP",
-        format!("{total} retained requests · bodies, paths, queries and all header values omitted"),
+        format!(
+            "{total} retained requests · local paths/query names · bodies, query values and header values omitted"
+        ),
         card(column(rows)),
     )
 }

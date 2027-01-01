@@ -1,12 +1,14 @@
 //! `[updates]` in `Incular.toml`: where a packaged app looks for new versions
 //! of itself, and the keys it believes.
 
+use crate::registry::source::is_this_computer;
 use anyhow::{Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use serde::{Deserialize, Serialize};
+use incular_package::UpdateSource;
+use serde::Deserialize;
 
 /// `[updates]`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Updates {
     /// The `https` address of the signed list of releases.
@@ -17,8 +19,22 @@ pub struct Updates {
 }
 
 impl Updates {
+    /// What the package tells the app.
+    #[must_use]
+    pub fn source(&self) -> UpdateSource {
+        UpdateSource {
+            url: self.url.clone(),
+            public_keys: self.public_keys.clone(),
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
-        let host = self.url.strip_prefix("https://").unwrap_or_default();
+        let host = match self.url.split_once("://") {
+            Some(("https", host)) => host,
+            // For trying the updater out.
+            Some(("http", host)) if is_this_computer(host) => host,
+            _ => "",
+        };
         if host.is_empty()
             || host.starts_with('/')
             || self

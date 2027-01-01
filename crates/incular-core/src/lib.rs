@@ -108,7 +108,7 @@ pub use input::{
     PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
     StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture,
     TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
-    additional_pointer_button_mask,
+    additional_pointer_button_mask, shortcut_letter,
 };
 pub use key::{
     Key, KeyHandle, KeyId, KeyObject, LocalKey, ObjectKey, StringKey, UniqueKey, ValueKey,

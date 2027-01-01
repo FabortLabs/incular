@@ -1,0 +1,115 @@
+---
+title: Share sheet
+description: Hand text, links and files to another app or person.
+icon: Share2
+---
+
+`incular::share` opens the system's share sheet, where the user picks who gets what
+your app hands over. It only sends. For addresses that open your app, see
+[links](/docs/api/platform/links).
+
+```rust
+use incular::prelude::*;
+use incular::share::Share;
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new("Invite a friend")).on_tap(|| {
+                drop(
+                    Share::new()
+                        .title("Chess on Friday")
+                        .text("Do you want to play?")
+                        .link("https://example.com/games/42")
+                        .send(),
+                );
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Call `send` in the click handler, because browsers open the sheet only then. The app
+that the user picks may take only a part: many take either the text or the files.
+
+## Files
+
+A file comes from [`incular::files`](/docs/api/platform/files), from a path, or from
+what the app just made:
+
+```rust
+use incular::device::DeviceFuture;
+use incular::files::FileHandle;
+use incular::share::{Outcome, Share};
+
+pub fn share_report(pdf: Vec<u8>) -> DeviceFuture<Outcome> {
+    Share::new()
+        .title("Report")
+        .file(FileHandle::from_bytes("report.pdf", pdf))
+        .send()
+}
+```
+
+The name matters: the other app sees it, and its extension tells what the file is.
+Files that are only in memory are written to a temporary folder first. They stay there
+for a day, because the other app may read them after the sheet closed.
+
+## The answer
+
+| `Outcome` | Meaning |
+| --- | --- |
+| `Shared` | The user chose where it goes. No system tells whether it arrived. |
+| `Cancelled` | The user closed the sheet |
+| `Unknown` | The sheet opened, and the system tells no more |
+
+Dropping the answer is fine, and the sheet stays open.
+
+## What each system does
+
+`share::capabilities()` tells whether the system can share `text`, which includes
+links, and `files`. Where it can't, `send` answers `Unsupported`. Offer to
+[copy it](/docs/api/platform/clipboard) instead.
+
+| System | Share sheet | Answer |
+| --- | --- | --- |
+| Android | The chooser. The link goes below the text. | `Unknown` |
+| iOS | The activity sheet | `Shared` or `Cancelled` |
+| macOS | The share menu, at the pointer | `Shared` or `Cancelled` |
+| Windows | The share window | `Shared` or `Cancelled` |
+| Web | The browser's, over HTTPS. Firefox on computers and Chromium on Linux have none. | `Shared` or `Cancelled` |
+| Linux | None | `Unsupported` |
+
+Browsers take pictures, sound, videos, PDFs and text files. They answer `Unsupported`
+for other types.
+
+## Testing
+
+```rust
+use incular::device::DeviceFuture;
+use incular::share::{self, Outcome, Share, ShareRequest};
+use std::sync::mpsc;
+
+pub fn invite(game: u32) -> DeviceFuture<Outcome> {
+    Share::new()
+        .link(format!("https://example.com/games/{game}"))
+        .send()
+}
+
+#[test]
+fn an_invitation_leads_to_the_game() {
+    let (sender, shared) = mpsc::channel();
+    let _share = share::fake(move |request| {
+        if let ShareRequest::Send { content, reply } = request {
+            sender.send(content.link).unwrap();
+            reply.send(Ok(Outcome::Shared));
+        }
+    });
+    drop(invite(42));
+    let link = shared.try_recv().unwrap().unwrap();
+    assert_eq!(link.as_str(), "https://example.com/games/42");
+}
+```

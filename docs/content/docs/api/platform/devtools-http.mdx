@@ -1,13 +1,13 @@
 ---
 title: Network and tracing
-description: Observe the application's HTTP activity and tracing events without capturing private values.
+description: Inspect application HTTP metadata and local tracing with separate strict diagnostics.
 icon: Network
 ---
 
 Enable the desktop DevTools feature and open **Network**. Application HTTP
 requests are shown separately from DevTools' own WebSocket transport.
 Rows distinguish network attempts from adapter requests and show the method,
-HTTP origin, status, duration, bytes actually read,
+HTTP origin, path and query parameter names, status, duration, bytes actually read,
 and whether sensitive headers were present. The last 256 rows are retained.
 A failed or cancelled request remains visible; completion snapshots also work
 if a start packet was dropped by the bounded telemetry queue.
@@ -32,43 +32,74 @@ trace.finish(true); // false for transport failure; dropping cancels
 
 Header input contains **names only**. Authorization, Proxy-Authorization,
 Cookie and Set-Cookie are case-insensitively marked redacted; other headers
-are counted, not retained. No raw header values, URL user information, paths,
-queries, fragments, request/response bodies, or error strings are copied into
-diagnostics. An adapter without response header metadata reports only what
-it knows. HTTP origins are visible, so do not put private data in hostnames.
+are counted, not retained. No raw header values, URL user information, query
+values, fragments, request/response bodies or error strings are copied into
+HTTP diagnostics. The authenticated, native developer UI negotiates a
+session-local view of bounded percent-escaped paths and parameter names.
+Malformed or excessive URLs may omit route details. These details can
+themselves contain private data, so never embed secrets in URL paths,
+parameter names or hostnames. They are excluded from exported diagnostic
+reports, ordinary `HttpObserver` callbacks and default/automation clients.
+A disconnected or superseded developer session retires its rich capture.
 
-The Console also shows tracing events while DevTools capture is enabled.
-Static event names, severity, targets, and field names are collected. For
-explicitly allowlisted metrics, numeric HTTP status (100–599), numeric
-elapsed/duration milliseconds or microseconds, byte counts and boolean
-`success` are shown. Other values, including dynamic messages and strings,
-are redacted because arbitrary formatted content may contain private data.
-Name metrics accurately; do not put private identifiers in public numeric
-metric fields. Name events with a public literal:
+To capture tracing events, add `DiagnosticsTracingLayer` to the app's existing
+subscriber. DevTools does not install or replace a global subscriber on
+startup, so a subscriber installed inside a deferred application builder
+works in debug as well as release builds:
 
 ```rust
-tracing::info!(name: "Image download finished", elapsed_ms = elapsed);
+use incular_devtools::app_diagnostics::DiagnosticsTracingLayer;
+use tracing_subscriber::prelude::*;
+
+tracing_subscriber::registry()
+    .with(tracing_subscriber::fmt::layer())
+    .with(DiagnosticsTracingLayer)
+    .init();
 ```
 
-An application that already has its own tracing subscriber can add
-`incular_devtools::app_diagnostics::DiagnosticsTracingLayer` to that
-subscriber before it starts. DevTools never replaces a pre-existing global
-subscriber. The ordinary explicit application `log` API is unchanged; only
-send it text you intend to share with DevTools. With the target agent disabled,
-there is no HTTP observer or new tracing layer installed; feature-off builds
-compile the HTTP instrumentation to no-ops. Check, pause or resume application capture in the Network panel, or switch it
-from the host with `AgentHandle::set_diagnostics_enabled`. Existing captured
-rows can be cleared without restarting the connection. Pausing observation
-does not cancel network requests; pending rows are removed because their
-completion is no longer observable.
+If your app owns no subscriber, explicitly call
+`incular_devtools::app_diagnostics::install_default_tracing_subscriber()`
+**after application setup** to install a capture-only subscriber without
+panicking if another subscriber already exists. If capture starts without
+the layer, DevTools prints a one-time hint.
+
+The local Console shows the app-written tracing message (bounded to 4 KiB),
+severity and target, not arbitrary structured field values. Obvious
+credential-shaped messages (such as Authorization, Cookie, Bearer or
+credential-bearing URL strings) are conservatively redacted. **App-written
+free text is untrusted and may still contain secrets**: this is not a general
+free-text privacy filter. Do not log credentials or private data, and check
+the local Console before copying it. Ordinary strict clients, exported
+diagnostic reports and model-facing automation diagnostics do not receive
+this local message or URL detail. Strict tracing uses static event names,
+severity, targets and field names, with allowlisted numeric status (100–599),
+duration/elapsed milliseconds or microseconds, byte counts and boolean
+`success`. Name metrics accurately; do not put private identifiers in
+public numeric fields. For example:
+
+```rust
+tracing::info!(name: "Image download finished", elapsed_ms = elapsed, "Image ready");
+```
+
+The ordinary explicit application `log` API is unchanged; only send it text
+you intend to share with DevTools. With the target disabled no HTTP observer
+is installed, and feature-off builds compile HTTP instrumentation to no-ops.
+Check, pause or resume application capture in the Network panel, or switch
+it from the host with `AgentHandle::set_diagnostics_enabled`. Existing rows
+can be cleared without reconnecting. Pausing observation does not cancel
+network requests; pending rows are removed because their completion can no
+longer be observed.
 
 This is not packet capture; arbitrary third-party traffic is invisible unless
 instrumented. On Android, iOS or web the current built-in localhost DevTools
 target transport is unavailable:
 `remote_http_diagnostics()` returns `RemoteHttpDiagnostics::Unsupported`.
 The same HTTP observation API works locally on those systems when compiled
-with diagnostics and a local `HttpObserver` installed. There is no blocking
-browser socket or attempted fallback to an OS traffic sniffer.
+with diagnostics and a local `HttpObserver` installed. For private developer
+tooling, `HttpObserver::install_local` can opt into the separate bounded
+route data; do not use that callback for automation or shared reports.
+There is no blocking browser socket or attempted fallback to an OS traffic
+sniffer.
 
 Run the synthetic, redacted local transport example with
 `cargo run -p incular-devtools --example app_diagnostics`.
