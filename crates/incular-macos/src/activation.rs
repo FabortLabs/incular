@@ -1,12 +1,14 @@
-//! Open-file, open-URL and reopen events, added to the event loop's AppKit
+//! Open-file, open-URL and reopen events and the Dock menu, added to the event loop's AppKit
 //! application delegate.
 
+use crate::icon;
 use incular_platform::{ApplicationActivation, DocumentActivation, UrlActivation};
 use objc2::{
+    rc::Retained,
     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
     sel,
 };
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSArray, NSString, NSURL};
 use std::{
     cell::{Cell, RefCell},
@@ -70,6 +72,22 @@ extern "C" fn application_should_handle_reopen(
     Bool::YES
 }
 
+extern "C" fn application_dock_menu(
+    this: &AnyObject,
+    _cmd: Sel,
+    _application: &NSApplication,
+) -> *mut NSMenu {
+    icon::dock_menu(this).map_or(std::ptr::null_mut(), Retained::autorelease_return)
+}
+
+extern "C" fn open_shortcut(_this: &AnyObject, _cmd: Sel, entry: &NSMenuItem) {
+    if let Some(link) = icon::link_of(entry) {
+        deliver(ApplicationActivation::OpenUrls(UrlActivation::new(vec![
+            link,
+        ])));
+    }
+}
+
 /// A subclass of `delegate`'s class that adds the activation callbacks.
 ///
 /// The event loop (winit) owns the application delegate and panics if it is
@@ -82,7 +100,8 @@ fn activation_subclass(superclass: &AnyClass) -> &'static AnyClass {
         return AnyClass::get(&name).expect("activation subclass was registered under its name");
     };
     // SAFETY: each signature matches the NSApplicationDelegate method of the
-    // same selector: object arguments as references, BOOL as `Bool`.
+    // same selector, or of an action: object arguments as references, BOOL
+    // as `Bool`.
     unsafe {
         builder.add_method(
             sel!(application:openURLs:),
@@ -95,6 +114,14 @@ fn activation_subclass(superclass: &AnyClass) -> &'static AnyClass {
         builder.add_method(
             sel!(applicationShouldHandleReopen:hasVisibleWindows:),
             application_should_handle_reopen as extern "C" fn(_, _, _, _) -> _,
+        );
+        builder.add_method(
+            sel!(applicationDockMenu:),
+            application_dock_menu as extern "C" fn(_, _, _) -> _,
+        );
+        builder.add_method(
+            sel!(incularOpenShortcut:),
+            open_shortcut as extern "C" fn(_, _, _),
         );
     }
     builder.register()

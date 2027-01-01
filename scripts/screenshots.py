@@ -326,7 +326,10 @@ def run_desktop(
 ) -> int:
     """Runs a desktop example and captures its window; returns non-zero
     when the example exited early or showed no window."""
-    env = {**os.environ, "DISPLAY": display} if display else None
+    # `cargo run` sets it too: the app finds its files through it.
+    env = {**os.environ, "CARGO_MANIFEST_DIR": str(ROOT / "examples" / binary.stem)}
+    if display:
+        env["DISPLAY"] = display
     screenshot.unlink(missing_ok=True)
     with log.open("wb") as output:
         process = subprocess.Popen([binary], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env)

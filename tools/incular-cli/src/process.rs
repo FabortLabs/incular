@@ -102,16 +102,19 @@ pub fn write_if_changed(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     fs::write(path, contents).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// Copies `from` to `to` unless `to` is already a copy at least as new.
-/// Comparing length and modification time avoids reading native libraries
-/// that are tens of megabytes.
+/// Copies `from` to `to` unless `to` is already a copy of it. Copies have the
+/// modification time of the original, so comparing that and the length avoids
+/// reading native libraries that are tens of megabytes.
+///
+/// The copy takes the place of an older file instead of overwriting it, which
+/// a program that runs from there or maps it could not take.
 pub fn copy_if_changed(from: &Path, to: &Path) -> Result<()> {
     let source = fs::metadata(from).with_context(|| format!("cannot read {}", from.display()))?;
     let current = fs::metadata(to).ok().is_some_and(|destination| {
         destination.len() == source.len()
             && matches!(
                 (destination.modified(), source.modified()),
-                (Ok(copied), Ok(built)) if copied >= built
+                (Ok(copied), Ok(original)) if copied == original
             )
     });
     if current {
@@ -121,9 +124,19 @@ pub fn copy_if_changed(from: &Path, to: &Path) -> Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create {}", parent.display()))?;
     }
-    fs::copy(from, to)
-        .map(drop)
-        .with_context(|| format!("cannot copy {} to {}", from.display(), to.display()))
+    let copy = to.with_added_extension("copying");
+    let result = fs::copy(from, &copy).and_then(|_| {
+        // Best effort: without the time, the next build only copies again.
+        if let Ok(modified) = source.modified() {
+            let _ = fs::File::open(&copy).and_then(|file| file.set_modified(modified));
+        }
+        fs::rename(&copy, to)
+    });
+    if result.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&copy);
+    }
+    result.with_context(|| format!("cannot copy {} to {}", from.display(), to.display()))
 }
 
 /// Forward slashes, which Gradle scripts and plists accept on every host.

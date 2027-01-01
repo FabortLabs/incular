@@ -28,7 +28,9 @@ Projections can pair `changed_since(revision)` with
 reads a bounded history of IDs shared by independent readers. When it returns
 `None`, check every previously published ID against the live tree.
 A projection that leaves out framework tags reads `exported_since` instead,
-which skips nodes in which only tags changed.
+which skips nodes in which only tags changed. `exports_and_moves_since` also
+says of which nodes nothing but the bounds changed, so what the projection
+published of them before still holds.
 
 Use `SemanticsLabelBuilder` for a small reusable label made from multiple
 phrases. It skips empty parts, defaults to a space separator, and can mark

@@ -9,6 +9,7 @@ use block2::RcBlock;
 use incular_platform::{
     CapabilitySupport::{Supported, Unsupported},
     device::{DeviceError, DeviceReply, post_to_ui_thread},
+    is_app_hidden_from_own_capture,
     permissions::Permission,
 };
 use incular_video::{Rotation, VideoFrame};
@@ -212,6 +213,7 @@ fn start(options: CaptureOptions, reply: Reply) {
                 }
                 post_to_ui_thread(move || stop(id));
             } else if kind == RPSampleBufferType::Video
+                && !is_app_hidden_from_own_capture()
                 // SAFETY: without an error the buffer is live through this call.
                 && let Some(frame) = frame(unsafe { sample.as_ref() })
             {
