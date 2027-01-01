@@ -7,6 +7,7 @@ import android.os.Build
 import android.view.PointerIcon
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 
 /**
  * The status and navigation bars and what else the system shows around the app, following
@@ -150,11 +151,20 @@ internal class SystemBars(private val activity: Activity, private val view: View
         view.pointerIcon = PointerIcon.getSystemIcon(activity, type)
     }
 
-    /** The view's `CONTENT_SENSITIVITY_*`; -1 before Android 15. */
+    /**
+     * The view's `CONTENT_SENSITIVITY_*`. Before Android 15 the view has none, and only the window
+     * can hide. Android 15 hides a sensitive view from shared screens alone, so the window hides
+     * there too.
+     */
     var contentSensitivity: Int
-        get() = if (Build.VERSION.SDK_INT >= 35) view.contentSensitivity else -1
+        get() = when {
+            window.attributes.flags and FLAG_SECURE != 0 -> SENSITIVE
+            Build.VERSION.SDK_INT >= 35 -> view.contentSensitivity
+            else -> NOT_SENSITIVE
+        }
         set(value) {
             sensitivity = value
+            window.setFlags(if (value == SENSITIVE) FLAG_SECURE else 0, FLAG_SECURE)
             if (Build.VERSION.SDK_INT >= 35 && view.contentSensitivity != value) {
                 view.contentSensitivity = value
                 // The change shows with the next frame.
@@ -170,6 +180,10 @@ internal class SystemBars(private val activity: Activity, private val view: View
         private var description: Pair<String?, Int>? = null
         private var pointer: Int? = null
         private var sensitivity: Int? = null
+
+        // `View.CONTENT_SENSITIVITY_*`, which are new in Android 15.
+        const val SENSITIVE = 1
+        const val NOT_SENSITIVE = 2
 
         const val MODE_IMMERSIVE = 1
         const val MODE_IMMERSIVE_STICKY = 2

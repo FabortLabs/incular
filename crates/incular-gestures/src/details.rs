@@ -7,8 +7,8 @@ use std::{
 use incular_core::time::Instant;
 
 use incular_core::{
-    DragStartBehavior, KeyboardEvent, Matrix4, NormalizedPressure, Offset, PRIMARY_POINTER_BUTTON,
-    Point64, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
+    DragStartBehavior, KeyboardEvent, Matrix4, Modifiers, NormalizedPressure, Offset,
+    PRIMARY_POINTER_BUTTON, Point64, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
     TERTIARY_POINTER_BUTTON, TrackpadGesture, Transform,
 };
 
@@ -126,6 +126,10 @@ pub struct RawPointerEvent {
     pub local_scroll_delta: Offset,
     /// Multiplicative scale for a discrete pointer scale signal.
     pub scale_signal: Option<f32>,
+    /// The keyboard modifiers held when the event arrived, for Shift and
+    /// Ctrl clicks. The runtime fills them in; Flutter leaves asking the
+    /// keyboard to every widget.
+    pub modifiers: Modifiers,
 }
 
 impl RawPointerEvent {
@@ -158,7 +162,15 @@ impl RawPointerEvent {
             scroll_delta: Offset::ZERO,
             local_scroll_delta: Offset::ZERO,
             scale_signal: None,
+            modifiers: Modifiers::empty(),
         }
+    }
+
+    /// Attaches the keyboard modifiers held during the event.
+    #[must_use]
+    pub const fn with_modifiers(mut self, modifiers: Modifiers) -> Self {
+        self.modifiers = modifiers;
+        self
     }
 
     /// Attaches the host identity without changing the framework pointer.

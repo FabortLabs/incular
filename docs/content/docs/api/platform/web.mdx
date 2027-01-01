@@ -39,9 +39,9 @@ as it is.
 WebAssembly module. Any static web server can host the directory. `run` and
 `hot-run` write to other directories, so this one always holds what `build web`
 made last. Ship `--dist`, which is the smallest, and turn on compression in the
-server. The script and the module get a new name
-with every version: let browsers keep them for good, and ask again only for
-`index.html`.
+server. The script and the module get a new name with every version, and so does
+the directory with the [app's files](/docs/api/content/app-files): let browsers
+keep them for good, and ask again only for `index.html`.
 
 ### Test
 
@@ -110,21 +110,67 @@ Load the generated module from a page served over HTTP
 soon as the host is installed; the application keeps running in browser
 callbacks.
 
+With `UrlStrategy::Path`, routes are paths such as `/settings`. Add
+`<base href="/">` to the page's head, before the script, so that `./counter.js`
+also loads on `/users/7`. For an app served from a directory, name that
+directory and end it with a slash: with `<base href="/app/">` the route
+`/settings` is at `/app/settings`.
+
 | Feature | Effect |
 | --- | --- |
 | `web` | `web-host` plus both GPU backends |
 | `web-host` | The browser host, without choosing a backend |
-| `webgpu`, `webgl` | Enable one GPU backend |
+| `webgpu`, `webgl` | Enable one GPU backend, with the font below |
+| `web-minimal` | Both GPU backends without the font below and the JPEG, WebP and GIF decoders, for smaller downloads |
 | `runner` | Shared by `desktop-host` and `web-host`, so one source runs in both |
-| `default-font` (on by default in `incular-web`) | Bundles Inter Regular and Bold; browsers expose no system fonts |
+| `web-default-font` (on with `web`, `webgpu` and `webgl`) | Bundles Inter Regular and Bold, 777 kB; browsers expose no system fonts |
+
+An app with its own fonts doesn't need the bundled one. `web-minimal` takes it
+out, which makes the counter example 0.5 MB smaller to download:
+
+```toml
+[dependencies]
+incular = { version = "0.1", default-features = false, features = ["web-minimal", "material"] }
+```
+
+Register the fonts before the app starts. Text shows nothing without one:
+
+```rust
+pub fn register_fonts() {
+    let body = include_bytes!("../fonts/Body.ttf");
+    incular::text::register_application_font(body.as_slice());
+}
+```
+
+#### The app's files
+
+`cargo incular assets --out dist` copies the files and fonts that ship with the
+app into `dist/incular_assets`. Your page names the directory, relative to
+itself:
+
+```html
+<meta name="incular-assets" content="incular_assets/">
+```
+
+The app starts when the files under `preload` and its fonts have arrived; for fonts
+it waits three seconds at most. See
+[Files & Fonts](/docs/api/content/app-files).
 
 ## Portable code
 
 - Use `incular::time::{Instant, SystemTime}`, which are `std::time` on native
-  targets. `std::time::Instant::now` panics on `wasm32-unknown-unknown`.
+  targets. Use `incular::time::now()` for UI time so tests can control it.
+  `std::time::Instant::now` panics on `wasm32-unknown-unknown`.
 - Use `incular::runtime::sleep` in spawned tasks instead of a Tokio timer.
 - Do not block or spawn threads. The page has one thread, and a blocked UI
   thread never receives its reply.
+
+Apps from `cargo incular new` have a Clippy configuration whose
+`disallowed_methods` warnings explain the portable alternatives. Rust resolves
+`incular::time::Instant` to the same type as `std::time::Instant` on native
+systems, so explicitly allow the lint at a real measurement using the portable
+`incular::time::Instant::now()` alias. For frame time use
+`incular::time::now()` instead.
 
 ## In the page
 
@@ -144,7 +190,8 @@ callbacks.
 - The clipboard keeps text, HTML and images.
 - [`Preferences`](/docs/api/state/preferences) are saved in `localStorage`.
 - Restoration snapshots persist to `localStorage`, and are flushed when the
-  page is hidden.
+  page is hidden. A new tab continues from there. A reloaded tab restores its
+  own state, which it keeps in `sessionStorage`.
 - Noto fonts for scripts the bundled fonts do not cover load on demand.
   `Intl.Segmenter` supplies word boundaries.
 - Native services that a page cannot offer report themselves as unsupported.

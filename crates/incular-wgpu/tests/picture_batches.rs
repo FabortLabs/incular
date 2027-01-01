@@ -79,6 +79,15 @@ struct Rows {
 
 impl Rows {
     fn new(runs: &[Arc<GlyphRun>]) -> Self {
+        Self::with_rows(runs, |index, run| {
+            row(run, shade(index), Color::rgba(20, 20, 40, 255))
+        })
+    }
+
+    fn with_rows(
+        runs: &[Arc<GlyphRun>],
+        paint: impl Fn(usize, &Arc<GlyphRun>) -> DisplayList,
+    ) -> Self {
         let mut tree = LayerTree::new();
         let root = tree.create_transform(Transform::IDENTITY);
         let mut offsets = Vec::new();
@@ -87,7 +96,7 @@ impl Rows {
             let offset =
                 tree.create_transform(Transform::translation(Offset::new(0., ROW * index as f32)));
             let picture = tree.create_picture(
-                row(run, shade(index), Color::rgba(20, 20, 40, 255)),
+                paint(index, run),
                 Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW)),
             );
             tree.set_children(offset, vec![picture]);
@@ -237,7 +246,16 @@ fn a_resize_does_not_pile_up_the_batches_of_every_size() {
         return;
     };
     let runs = runs();
-    let mut rows = Rows::new(&runs);
+    // A picture that clips itself is kept for one size only.
+    let mut rows = Rows::with_rows(&runs, |index, run| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClip {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH - 4., ROW)),
+        });
+        list.extend_from(&row(run, shade(index), Color::BLACK));
+        list.push(PaintCommand::PopClip);
+        list
+    });
     let scene = rows.tree.flatten();
     let render = |gpu: &mut WgpuRenderer, width: u32| {
         gpu.resize(PhysicalSize::new(width, (ROW * ROWS as f32) as u32));
@@ -265,4 +283,173 @@ fn a_resize_does_not_pile_up_the_batches_of_every_size() {
     }
     // The size it settles at is reused as before.
     assert_eq!(render(&mut gpu, WIDTH as u32 + 39), ROWS as u64);
+}
+
+/// Every row under a clip layer that covers the window, as an application's
+/// viewport clips its content.
+fn window_scene(rows: &mut Rows, clip: LayerId, size: Size) -> DisplayList {
+    rows.tree
+        .update_clip(clip, Rect::from_origin_size(Offset::ZERO, size));
+    rows.tree.flatten()
+}
+
+#[test]
+fn a_resize_draws_the_rows_it_does_not_touch_from_kept_batches() {
+    use incular_platform::PhysicalSize;
+    let (Some(mut gpu), Some(mut reference)) = (renderer("resized rows"), renderer("fresh rows"))
+    else {
+        return;
+    };
+    let runs = runs();
+    let clipped = || {
+        let mut rows = Rows::new(&runs);
+        let clip = rows.tree.create_clip_rect(frame());
+        rows.tree.set_children(clip, vec![rows.image]);
+        rows.tree.set_root(clip);
+        (rows, clip)
+    };
+    for scale in [1., 1.5] {
+        let (mut rows, clip) = clipped();
+        let full = ROW * ROWS as f32;
+        // Wider, taller, shorter until rows are cut and lost, and back.
+        let sizes = [
+            (WIDTH, full),
+            (WIDTH + 1., full),
+            (WIDTH + 2., full + 3.),
+            (WIDTH - 1., full),
+            (WIDTH - 60., full - 30.),
+            (WIDTH - 110., full - 31.),
+            (WIDTH - 140., full - 31.),
+            (WIDTH - 60., full - 30.),
+            (WIDTH, full),
+            (WIDTH + 1., full),
+        ];
+        let mut reused = Vec::new();
+        for (width, height) in sizes {
+            let physical = PhysicalSize::new((width * scale) as u32, (height * scale) as u32);
+            let logical = Size::new(width, height);
+            let capture = |gpu: &mut WgpuRenderer, scene: &DisplayList| {
+                gpu.resize(physical);
+                gpu.request_capture();
+                let before = gpu.counters();
+                gpu.render(scene, f64::from(scale)).unwrap();
+                let after = gpu.counters();
+                let pixels = gpu.take_capture().unwrap().unwrap().rgba8;
+                (
+                    pixels,
+                    after.pictures_reused - before.pictures_reused,
+                    after.glyph_instances - before.glyph_instances,
+                )
+            };
+            let (actual, hits, glyphs) = capture(&mut gpu, &window_scene(&mut rows, clip, logical));
+            // New recordings: nothing of an earlier frame can match them.
+            let (mut fresh, fresh_clip) = clipped();
+            let (expected, misses, fresh_glyphs) = capture(
+                &mut reference,
+                &window_scene(&mut fresh, fresh_clip, logical),
+            );
+            assert_eq!(misses, 0);
+            assert!(actual == expected, "{width}x{height} at {scale} differs");
+            assert_eq!(glyphs, fresh_glyphs, "{width}x{height} at {scale}");
+            reused.push(hits);
+        }
+        let rows = ROWS as u64;
+        // The first frame lowers every row. Later ones reuse all rows whose
+        // text the window still shows whole.
+        assert_eq!(reused[..4], [0, rows, rows, rows], "at {scale}");
+        assert_eq!(reused[8..], [rows, rows], "at {scale}");
+        assert!(reused[4] >= rows - 2 && reused[4] < rows, "{reused:?}");
+        assert!(
+            reused[6] < rows / 2,
+            "cut text is lowered again: {reused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_capture_of_another_size_does_not_disturb_the_kept_rows() {
+    use incular_platform::PhysicalSize;
+    let Some(mut gpu) = renderer("window and capture") else {
+        return;
+    };
+    gpu.resize(PhysicalSize::new(WIDTH as u32 + 31, 300));
+    let runs = runs();
+    let mut rows = Rows::new(&runs);
+    let window = |rows: &mut Rows, gpu: &mut WgpuRenderer| {
+        let scene = rows.tree.flatten();
+        gpu.request_capture();
+        gpu.render(&scene, 1.).unwrap();
+        gpu.take_capture().unwrap().unwrap().rgba8
+    };
+    let first = window(&mut rows, &mut gpu);
+    let (image, reused) = rows.capture(&mut gpu);
+    assert_eq!(reused, ROWS as u64);
+    let (again, reused) = rows.capture(&mut gpu);
+    assert_eq!(reused, ROWS as u64);
+    assert_same_pixels("captured twice", &again, &image);
+    assert!(window(&mut rows, &mut gpu) == first, "the window changed");
+
+    let Some(mut fresh) = renderer("fresh lowering") else {
+        return;
+    };
+    let (expected, _) = rows.capture(&mut fresh);
+    assert_same_pixels("capture", &image, &expected);
+}
+
+#[test]
+fn scrolled_rows_are_reused_while_their_window_is_resized() {
+    use incular_platform::PhysicalSize;
+    let (Some(mut gpu), Some(mut reference)) =
+        (renderer("scrolled rows"), renderer("fresh scrolled rows"))
+    else {
+        return;
+    };
+    let runs = runs();
+    let clipped = |scroll: f32| {
+        let mut rows = Rows::new(&runs);
+        let clip = rows.tree.create_clip_rect(frame());
+        rows.tree.set_children(clip, vec![rows.image]);
+        rows.tree.set_root(clip);
+        rows.tree
+            .update_transform(rows.root, Transform::translation(Offset::new(0., -scroll)));
+        (rows, clip)
+    };
+    let (mut rows, clip) = clipped(0.);
+    let full = ROW * ROWS as f32;
+    let mut reused = Vec::new();
+    // Scrolling gives the rows a slot, so they may move without being
+    // lowered again; then the window changes size at rest and in motion.
+    for (scroll, width, height) in [
+        (0., WIDTH, full),
+        (3., WIDTH, full),
+        (7.5, WIDTH, full),
+        (7.5, WIDTH + 1., full + 1.),
+        (7.5, WIDTH - 1., full - 5.),
+        (11.25, WIDTH + 2., full - 5.),
+        (0., WIDTH - 120., full - 40.),
+        (0., WIDTH, full),
+    ] {
+        let physical = PhysicalSize::new(width as u32, height as u32);
+        let logical = Size::new(width, height);
+        let capture = |gpu: &mut WgpuRenderer, scene: &DisplayList| {
+            gpu.resize(physical);
+            gpu.request_capture();
+            let before = gpu.counters().pictures_reused;
+            gpu.render(scene, 1.).unwrap();
+            let hits = gpu.counters().pictures_reused - before;
+            (gpu.take_capture().unwrap().unwrap().rgba8, hits)
+        };
+        rows.tree
+            .update_transform(rows.root, Transform::translation(Offset::new(0., -scroll)));
+        let (actual, hits) = capture(&mut gpu, &window_scene(&mut rows, clip, logical));
+        let (mut fresh, fresh_clip) = clipped(scroll);
+        let (expected, _) = capture(
+            &mut reference,
+            &window_scene(&mut fresh, fresh_clip, logical),
+        );
+        assert!(actual == expected, "{width}x{height} at {scroll} differs");
+        reused.push(hits);
+    }
+    // The two sizes that follow a frame at the same scroll position.
+    assert_eq!([reused[3], reused[7]], [ROWS as u64; 2], "{reused:?}");
 }

@@ -299,3 +299,28 @@ fn an_exit_can_wait_for_the_users_answer() {
         }
     }
 }
+
+#[test]
+fn device_visibility_follows_real_application_and_system_states() {
+    use incular_platform::device::visibility::{observe_app_visibility, set_app_visible};
+    use std::sync::Mutex;
+    set_app_visible(false);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let received = events.clone();
+    let _observer =
+        observe_app_visibility(move |state| received.lock().unwrap().push(state.visible));
+    let mut app = application();
+    app.handle_app_lifecycle(State::Resumed);
+    app.handle_app_lifecycle(State::Inactive); // still visible
+    app.handle_app_lifecycle(State::Paused); // actual target, not synthetic intermediate states
+    app.handle_app_lifecycle(State::Resumed);
+    app.handle_application_lifecycle(PlatformLifecycle::Suspended);
+    app.handle_application_lifecycle(PlatformLifecycle::Resumed);
+    app.handle_app_lifecycle(State::Hidden);
+    app.handle_app_lifecycle(State::Resumed);
+    app.shutdown();
+    assert_eq!(
+        *events.lock().unwrap(),
+        [false, true, false, true, false, true, false, true, false]
+    );
+}
