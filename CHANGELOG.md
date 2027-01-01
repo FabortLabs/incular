@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- DevTools attributes large batches of retained pictures through a temporary
+  layer index instead of rescanning every picture at each render node. First
+  owner, missing layers and duplicate positions keep the same meaning.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
