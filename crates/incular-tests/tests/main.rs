@@ -69,8 +69,12 @@ mod incular_mobile;
 mod incular_navigation;
 #[path = "../../incular-package/tests/mod.rs"]
 mod incular_package;
+#[path = "../../incular-pdf/tests/mod.rs"]
+mod incular_pdf;
 #[path = "../../incular-platform/tests/mod.rs"]
 mod incular_platform;
+#[path = "../../incular-printing/tests/mod.rs"]
+mod incular_printing;
 #[path = "../../incular-rendering/tests/mod.rs"]
 mod incular_rendering;
 #[path = "../../incular-runtime/tests/mod.rs"]

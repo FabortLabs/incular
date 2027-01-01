@@ -106,6 +106,8 @@ plans and audits are input, not authority.
 - `incular-navigation`: Application route stacks, routing, restoration and route composition.
 - `incular-package`: What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.
+- `incular-pdf`: PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.
+- `incular-printing`: Printing finished PDFs through the system's own print window, with fakes for tests.
 - `incular-rendering`: Renderer-neutral commands, paths, canvas and retained compositor layers.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
 - `incular-screen-capture`: Captures the screen, as frames or a screenshot.

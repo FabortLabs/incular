@@ -72,6 +72,16 @@ pub use incular_video as video;
 #[doc(inline)]
 pub use incular_updater as updates;
 
+/// Writes widgets to PDF files.
+#[cfg(feature = "pdf")]
+#[doc(inline)]
+pub use incular_pdf as pdf;
+
+/// Prints PDFs through the system's print window.
+#[cfg(feature = "printing")]
+#[doc(inline)]
+pub use incular_printing as printing;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

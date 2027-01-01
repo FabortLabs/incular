@@ -21,6 +21,8 @@
     "camera",
     "screen-capture",
     "updates",
+    "pdf",
+    "printing",
     "text-input",
     "shortcuts-tray",
     "capabilities",

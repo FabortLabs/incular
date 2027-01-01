@@ -112,6 +112,10 @@ camera = ["video", "permission-camera", "dep:incular-camera"]
 screen-capture = ["video", "dep:incular-screen-capture"]
 # Lets the desktop app update itself from a signed feed (`incular::updates`).
 updater = ["dep:incular-updater"]
+# Writes widgets to PDF files (`incular::pdf`), on every platform.
+pdf = ["dep:incular-pdf", "incular-printing?/pdf"]
+# Prints PDFs through the system's print window (`incular::printing`).
+printing = ["dep:incular-platform", "dep:incular-printing"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -150,6 +154,8 @@ incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
 incular-camera = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
+incular-pdf = { workspace = true, optional = true }
+incular-printing = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
 incular-screen-capture = { workspace = true, optional = true }
 incular-testing = { workspace = true, optional = true }

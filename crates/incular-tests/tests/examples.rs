@@ -67,6 +67,8 @@ mod opacity;
 mod painting;
 #[path = "../../../examples/performance_gallery/tests/example_tests.rs"]
 mod performance_gallery;
+#[path = "../../../examples/printing/tests/example_tests.rs"]
+mod printing;
 #[path = "../../../examples/reactive/tests/example_tests.rs"]
 mod reactive;
 #[path = "../../../examples/responsive_layout/tests/example_tests.rs"]

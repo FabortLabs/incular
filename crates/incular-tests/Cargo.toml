@@ -70,6 +70,8 @@ ignored = [
     "incular-navigation",
     "incular-package",
     "incular-platform",
+    "incular-pdf",
+    "incular-printing",
     "incular-rendering",
     "incular-runtime",
     "incular-screen-capture",
@@ -160,7 +162,7 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["camera", "runner", "screen-capture", "testing", "updater"] }
+incular = { workspace = true, features = ["camera", "runner", "pdf", "printing", "screen-capture", "testing", "updater"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
@@ -185,6 +187,8 @@ incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
 incular-package = { workspace = true }
 incular-platform = { workspace = true }
+incular-pdf = { workspace = true }
+incular-printing = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-screen-capture = { workspace = true }
