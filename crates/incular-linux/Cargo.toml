@@ -45,6 +45,10 @@ sys-locale = { workspace = true }
 ksni = { workspace = true, optional = true }
 zbus = { workspace = true }
 
+[dev-dependencies]
+incular-rendering = { workspace = true }
+pollster = { workspace = true }
+
 [features]
 native-gpu = ["incular-desktop/vulkan"]
 default = []

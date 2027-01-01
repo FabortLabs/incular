@@ -51,6 +51,17 @@ fn retained_image_axis(
 }
 
 impl WgpuRenderer {
+    /// Retained layer-image texture allocations, not caller-owned explicit readbacks.
+    pub(super) fn retained_layer_image_usage(&self) -> (u64, u64) {
+        (
+            self.retained_layer_images.len() as u64,
+            self.retained_layer_images
+                .values()
+                .map(|entry| entry.raster.target.bytes() as u64)
+                .sum(),
+        )
+    }
+
     pub(super) fn prepare_retained_layer_images(
         &mut self,
         commands: &[PaintCommand],

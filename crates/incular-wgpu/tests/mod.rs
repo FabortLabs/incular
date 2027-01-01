@@ -192,6 +192,8 @@ mod surface_ownership;
 mod sweep_sector_readback;
 #[path = "tile_raster.rs"]
 mod tile_raster;
+#[path = "uniform_layer_images.rs"]
+mod uniform_layer_images;
 #[path = "unsupported_effects.rs"]
 mod unsupported_effects;
 #[path = "variable_glyphs.rs"]

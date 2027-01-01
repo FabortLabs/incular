@@ -79,6 +79,8 @@ impl WgpuRenderer {
         push("Retained image mipmaps", mip_bytes, mip_count);
         #[cfg(not(incular_d3d11))]
         push("Compute tile masks", self.tiles.bytes, self.tiles.count());
+        let (image_count, image_bytes) = self.retained_layer_image_usage();
+        push("Retained layer images", image_bytes, image_count);
         push(
             "Retained layer groups",
             self.offscreen_cache
@@ -440,11 +442,7 @@ impl WgpuRenderer {
     }
 
     fn retained_view_bytes(&self) -> u64 {
-        let layers = self
-            .retained_layer_images
-            .values()
-            .map(|entry| entry.raster.target.bytes() as u64)
-            .sum::<u64>();
+        let (_, layers) = self.retained_layer_image_usage();
         #[cfg(not(incular_d3d11))]
         let layers = layers + self.tiles.bytes;
         let backdrop = self

@@ -694,15 +694,23 @@ impl GpuTextureSource for Frames {
             state.texture = kept;
             return state.texture.clone();
         };
+        #[cfg(test)]
+        frame_cost::MAPS.set(frame_cost::MAPS.get() + 1);
         let uploaded = frame.read(|pixels| {
-            upload_frame(
+            let uploaded = upload_frame(
                 gpu,
                 kept,
                 (frame.width, frame.height),
                 TextureFormat::Rgba8Unorm,
                 frame.width * 4,
                 pixels,
-            )
+            );
+            #[cfg(test)]
+            if uploaded.is_ok() {
+                frame_cost::UPLOAD_BYTES.set(frame_cost::UPLOAD_BYTES.get() + pixels.len());
+                frame_cost::UPLOADS.set(frame_cost::UPLOADS.get() + 1);
+            }
+            uploaded
         });
         match uploaded {
             Some(Ok(texture)) => state.texture = Some(texture),
@@ -716,3 +724,7 @@ impl GpuTextureSource for Frames {
         self.lock().texture = None;
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/media_frame_cost.rs"]
+mod frame_cost;
