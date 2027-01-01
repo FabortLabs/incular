@@ -330,7 +330,7 @@ pub(super) struct FixedExtentRenderSliver {
     /// Any successful index proves the contiguous list extends through it.
     pub(super) open_end_lower_bound: Option<usize>,
     dimensions: Option<incular_scroll::SliverLayoutDimensions>,
-    prototype: Option<PrototypeExtent>,
+    pub(super) prototype: Option<PrototypeExtent>,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
@@ -417,6 +417,10 @@ impl FixedExtentRenderSliver {
 }
 
 impl RenderSliver for FixedExtentRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn mounts_prepended_children_in_reverse(&self) -> bool {
         true
     }
@@ -568,7 +572,7 @@ impl RenderSliver for FixedExtentRenderSliver {
 pub(super) struct LayoutExtentPrefix {
     extent_for_layout: ExtentForLayout,
     dimensions: Option<incular_scroll::SliverLayoutDimensions>,
-    prefix: Vec<f64>,
+    pub(super) prefix: Vec<f64>,
     complete: bool,
 }
 
@@ -603,13 +607,14 @@ impl LayoutExtentPrefix {
         self.prefix[index].min(f64::from(f32::MAX)) as f32
     }
 
-    pub(super) fn resolve(
+    /// Queries the next extents while `wanted` asks for more, given the
+    /// number of known items and the trailing edge of the last one.
+    pub(super) fn extend_while(
         &mut self,
         item_count: usize,
         constraints: SliverConstraints,
-    ) -> (std::ops::Range<usize>, f32) {
-        let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
-        let end = (start + constraints.remaining_cache_extent).max(start);
+        wanted: impl Fn(usize, f64) -> bool,
+    ) {
         let dimensions = constraints.layout_dimensions();
         if self.dimensions != Some(dimensions) {
             self.dimensions = Some(dimensions);
@@ -617,9 +622,7 @@ impl LayoutExtentPrefix {
             self.prefix.push(0.);
             self.complete = false;
         }
-        while !self.complete
-            && (self.prefix.len() == 1 || *self.prefix.last().unwrap() < f64::from(end))
-        {
+        while !self.complete && wanted(self.prefix.len() - 1, *self.prefix.last().unwrap()) {
             let index = self.prefix.len() - 1;
             if index >= item_count {
                 self.complete = true;
@@ -633,6 +636,18 @@ impl LayoutExtentPrefix {
             self.prefix.push(offset);
             self.complete = index + 1 == item_count;
         }
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        item_count: usize,
+        constraints: SliverConstraints,
+    ) -> (std::ops::Range<usize>, f32) {
+        let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let end = (start + constraints.remaining_cache_extent).max(start);
+        self.extend_while(item_count, constraints, |known, edge| {
+            known == 0 || edge < f64::from(end)
+        });
         let tails = &self.prefix[1..];
         let count = tails.len();
         // When the cache starts exactly at a nonzero item boundary,
@@ -657,7 +672,7 @@ impl LayoutExtentPrefix {
 
 pub(super) struct LayoutExtentRenderSliver {
     pub(super) item_count: usize,
-    extents: LayoutExtentPrefix,
+    pub(super) extents: LayoutExtentPrefix,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
@@ -692,6 +707,10 @@ impl LayoutExtentRenderSliver {
 }
 
 impl RenderSliver for LayoutExtentRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let (range, total) = loop {
             let (range, total) = self.extents.resolve(self.item_count, constraints);
@@ -834,6 +853,10 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         if self.columns != 0 {
             let packed_columns = if self.layout_keyed_tiles {
@@ -1069,6 +1092,10 @@ pub(super) struct CustomGridRenderSliver {
 }
 
 impl RenderSliver for CustomGridRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let layout = (self.layout)(constraints);
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
@@ -1239,12 +1266,15 @@ pub(super) struct VariableExtentRenderSliver {
     /// Physical origin retained across a plain list rebuild. As the
     /// prefix is remeasured, the index may move this row in its provisional
     /// coordinates, but the viewport continues to see the retained origin.
-    rebuilt_prefix_anchor: Option<(usize, f32)>,
+    pub(super) rebuilt_prefix_anchor: Option<(usize, f32)>,
+    /// The anchor above holds a row that an item request put in place, so
+    /// the rows before it keep their estimates until they are measured.
+    pub(super) item_anchored: bool,
     /// A retained window containing collapsed rows may grow on rebuild.
     /// Measure predecessors one at a time so we never move the origin
     /// around a provisional (possibly zero) predecessor.
-    reflow_prefix_first: Option<usize>,
-    reflow_prefix_probe: Option<usize>,
+    pub(super) reflow_prefix_first: Option<usize>,
+    pub(super) reflow_prefix_probe: Option<usize>,
     /// Scratch list of kept-alive rows outside the window, reused per layout.
     kept: Vec<usize>,
     /// Scratch row edges of the materialized range and of one kept-alive
@@ -1253,22 +1283,22 @@ pub(super) struct VariableExtentRenderSliver {
     kept_edges: Vec<f32>,
     /// First child from the last materialized range, not a kept-alive child
     /// parked outside that range.
-    leading_anchor: Option<VariableLeadingAnchor>,
+    pub(super) leading_anchor: Option<VariableLeadingAnchor>,
     /// An overlapping range has reached the beginning again. Wait for the
     /// newly inserted leading children to be measured before comparing
     /// their total extent with the old anchor.
-    reentered_leading_range: Option<ReenteredLeadingRange>,
+    pub(super) reentered_leading_range: Option<ReenteredLeadingRange>,
 }
 
 #[derive(Clone)]
-struct VariableLeadingAnchor {
+pub(super) struct VariableLeadingAnchor {
     index: usize,
     offset: f32,
     key: Option<crate::tree::Key>,
     kind: std::mem::Discriminant<crate::tree::WidgetKind>,
 }
 
-struct ReenteredLeadingRange {
+pub(super) struct ReenteredLeadingRange {
     anchor: VariableLeadingAnchor,
     measured: bool,
 }
@@ -1300,6 +1330,7 @@ impl VariableExtentRenderSliver {
             pending_positive_leading_sample: false,
             known_static_bias: None,
             rebuilt_prefix_anchor: None,
+            item_anchored: false,
             reflow_prefix_first: None,
             reflow_prefix_probe: None,
             kept: Vec::new(),
@@ -1317,7 +1348,16 @@ impl VariableExtentRenderSliver {
             .clone()
     }
 
-    fn rebuilt_prefix_bias(&self) -> f32 {
+    /// Gives unmeasured rows the extents that `other` assumes for them.
+    fn copy_estimates(&self, other: &MeasuredExtentIndex) {
+        if let Some((even, odd)) = other.alternating_unmeasured_estimate() {
+            self.index.set_alternating_unmeasured_estimate(even, odd);
+        } else {
+            self.index.set_unmeasured_estimate(other.estimated_extent());
+        }
+    }
+
+    pub(super) fn rebuilt_prefix_bias(&self) -> f32 {
         self.rebuilt_prefix_anchor.map_or(0., |(index, offset)| {
             offset - self.index.offset_for_index(index)
         })
@@ -1407,6 +1447,10 @@ impl VariableExtentRenderSliver {
 }
 
 impl RenderSliver for VariableExtentRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn use_group_placement_estimate(&mut self) {
         self.group_placement_estimate = true;
         self.seed_uniform_placement = true;
@@ -1422,7 +1466,16 @@ impl RenderSliver for VariableExtentRenderSliver {
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
-        if self.reflow_prefix_first.is_some() || self.rebuilt_prefix_bias().abs() > f32::EPSILON {
+        // An item request moves the origin of the rows, but its window leaves
+        // the materialized rows before it can reach the leading edge.
+        let far_from_start = self.item_anchored
+            && self
+                .leading_anchor
+                .as_ref()
+                .is_some_and(|anchor| anchor.offset > 0.);
+        if self.reflow_prefix_first.is_some()
+            || (!far_from_start && self.rebuilt_prefix_bias().abs() > f32::EPSILON)
+        {
             // A cached window may still cover the visible rows but cannot
             // tell whether a prepend has reached the logical leading edge.
             SliverScrollDependency::ScrollOffset
@@ -1513,6 +1566,32 @@ impl RenderSliver for VariableExtentRenderSliver {
             self.index.set_unmeasured_estimate(estimate);
             range = materialized_range(bias);
         }
+        if self.item_anchored
+            && !range.is_empty()
+            && (range.start == 0 || cache_start <= f32::EPSILON)
+        {
+            // An item request placed the rows by an estimate, and the start
+            // of the list is near enough to tell how far off it was. Move
+            // the rows and the scroll offset together, which nobody sees.
+            if bias.abs() > (constraints.scroll_offset * f32::EPSILON * 2.).max(0.01) {
+                if let Some((_, offset)) = &mut self.rebuilt_prefix_anchor {
+                    *offset -= bias;
+                }
+                return SliverLayout::empty(SliverGeometry {
+                    scroll_offset_correction: Some(-bias),
+                    ..SliverGeometry::ZERO
+                });
+            }
+            if range.start == 0
+                && range
+                    .clone()
+                    .all(|index| self.index.measured_extent(index).is_some())
+            {
+                self.rebuilt_prefix_anchor = None;
+                self.item_anchored = false;
+                bias = 0.;
+            }
+        }
         if let Some(mut first) = self.reflow_prefix_first {
             loop {
                 let first_offset = self.index.offset_for_index(first) + bias;
@@ -1552,7 +1631,8 @@ impl RenderSliver for VariableExtentRenderSliver {
                 }
                 break;
             }
-        } else if let Some((_, offset)) = &mut self.rebuilt_prefix_anchor
+        } else if !self.item_anchored
+            && let Some((_, offset)) = &mut self.rebuilt_prefix_anchor
             && cache_start <= f32::EPSILON
             && !range.is_empty()
         {
@@ -4118,6 +4198,14 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
@@ -4411,6 +4499,14 @@ impl ConstrainedCrossAxisRenderSliver {
 }
 
 impl RenderSliver for ConstrainedCrossAxisRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
@@ -4729,6 +4825,14 @@ impl NestedLayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.packed_grids(out);
     }
@@ -4897,6 +5001,14 @@ pub(super) struct OverlapAbsorberRenderSliver {
 }
 
 impl RenderSliver for OverlapAbsorberRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
@@ -5015,6 +5127,14 @@ impl RenderSliver for OverlapInjectorRenderSliver {
 }
 
 impl RenderSliver for WidgetWrapRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         !self.hidden && self.inner.borrow().has_open_trailing_extent()
     }
@@ -5575,6 +5695,19 @@ impl SequenceRenderSliver {
 }
 
 impl RenderSliver for SequenceRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        let reveal = self.reveal_geometry.borrow();
+        for (child, reveal) in self.children.iter().zip(reveal.iter()) {
+            child
+                .borrow()
+                .visit_item_slivers(place.behind(reveal.obstruction_before), visit);
+        }
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         for (scope, child) in self.children.iter().enumerate() {
             super::geometry::append_scoped_packed_grids(&**child.borrow(), scope, out);
@@ -5793,6 +5926,12 @@ pub(crate) fn transfer_retained_sliver_state(
         preserve_anchor,
     );
     transfer_single_inner_sliver_state::<super::sliver_layer::OpacityRenderSliver>(
+        fresh,
+        retained,
+        probes,
+        preserve_anchor,
+    );
+    transfer_single_inner_sliver_state::<super::item_scroll::ItemRenderSliver>(
         fresh,
         retained,
         probes,
@@ -6255,13 +6394,7 @@ fn adopt_variable_extent_measurements(
             // Reported and physical child extents share this provisional
             // scale. Dropping it between a descriptor update and a jump
             // can clamp the jump to an artificial end before remeasurement.
-            if let Some((even, odd)) = retained.index.alternating_unmeasured_estimate() {
-                fresh.index.set_alternating_unmeasured_estimate(even, odd);
-            } else {
-                fresh
-                    .index
-                    .set_unmeasured_estimate(retained.index.estimated_extent());
-            }
+            fresh.copy_estimates(&retained.index);
         }
     }
     if preserve_anchor && !fresh.tight_main_extent && !retained.tight_main_extent {
@@ -6270,6 +6403,20 @@ fn adopt_variable_extent_measurements(
             .as_ref()
             .filter(|anchor| anchor.index < fresh_len)
             .cloned();
+    }
+    if preserve_anchor
+        && retained.item_anchored
+        && let Some((index, offset)) = fresh
+            .leading_anchor
+            .as_ref()
+            .map(|anchor| (anchor.index, anchor.offset))
+    {
+        // The rows before the requested one are estimates that only the
+        // retained index knows. Without them the same scroll offset would
+        // show other rows.
+        fresh.copy_estimates(&retained.index);
+        fresh.rebuilt_prefix_anchor = Some((index, offset));
+        fresh.item_anchored = true;
     }
     let reflow_prefix = preserve_anchor
         && fresh.sample_scroll_extent
@@ -6402,6 +6549,12 @@ fn variable_slot_for_child(
         {
             let child = super::sliver_decoration::DecoratedRenderSliver::content_id(child)?;
             return slot_in_sliver(&mut **wrapper.inner.borrow_mut(), child);
+        }
+        if let Some(wrapper) = sliver
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<super::item_scroll::ItemRenderSliver>())
+        {
+            return slot_in_sliver(&mut **wrapper.inner_cell().borrow_mut(), child);
         }
         if let Some(wrapper) = sliver
             .as_any_mut()
@@ -6816,6 +6969,19 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn visit_item_slivers(
+        &self,
+        viewport: f32,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        let place = super::ItemSliverPlace {
+            viewport,
+            center: viewport * self.center.anchor,
+            obstruction: 0.,
+        };
+        self.sequence.borrow().visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.sequence.borrow().packed_grids(out);
         out.compact_sort_by_key(|grid| grid.path.scope_path());

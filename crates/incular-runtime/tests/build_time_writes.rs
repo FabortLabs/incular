@@ -87,7 +87,11 @@ fn a_write_in_a_nested_builder_applies_and_rebuilds_its_readers() {
         &errors,
     );
     assert_eq!((page.get_untracked(), seen.get()), (1, 3));
-    assert_eq!(errors.get(), 0, "the builder keeps its widget");
+    assert_eq!(
+        errors.get(),
+        1,
+        "only the hint is reported, and the builder keeps its widget"
+    );
     assert!(app.frame_requested(app.primary_window()));
     frame(&mut app);
     assert_eq!(seen.get(), 1);
