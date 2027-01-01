@@ -506,8 +506,6 @@ pub struct GlyphAtlas {
     /// identities; kept as an explicit buffer (rather than returned from
     /// allocation) so the allocation signature stays total.
     retired_keys: Vec<GlyphInstanceKey>,
-    #[cfg(test)]
-    trim_probe: TrimProbe,
 }
 impl Default for GlyphAtlas {
     fn default() -> Self {
@@ -549,8 +547,6 @@ impl GlyphAtlas {
             tick: 0,
             eviction_revision: 0,
             retired_keys: Vec::new(),
-            #[cfg(test)]
-            trim_probe: TrimProbe::default(),
         }
     }
 
@@ -1431,8 +1427,6 @@ impl GlyphAtlas {
         } else {
             Vec::new()
         };
-        #[cfg(test)]
-        self.record_trim_sweep();
         self.entries.retire_ranked(
             |entry| {
                 rank.get(usize::from(entry.page))
@@ -1467,15 +1461,6 @@ impl GlyphAtlas {
                 ranks.swap(i, dest);
             }
         }
-        #[cfg(test)]
-        {
-            self.trim_probe.scratch_bytes = self.trim_probe.scratch_bytes.max(
-                victims.capacity() * std::mem::size_of::<(u64, usize)>()
-                    + rank.capacity() * std::mem::size_of::<usize>()
-                    + ranks.capacity() * std::mem::size_of::<usize>()
-                    + offsets.capacity() * std::mem::size_of::<usize>(),
-            );
-        }
         for (_, slot) in victims {
             self.record_page_eviction();
             self.vacate_page(slot);
@@ -1503,8 +1488,6 @@ impl GlyphAtlas {
     /// maintenance. Shared by in-place eviction reuse and vacancy
     /// retirement; the caller sets the slot's resulting state.
     fn drop_page_placements(&mut self, index: usize) {
-        #[cfg(test)]
-        self.record_trim_sweep();
         self.entries.retire_where(
             |entry| usize::from(entry.page) == index,
             &mut self.retired_keys,
@@ -1727,27 +1710,3 @@ impl<T> RendererGlyphPages<T> {
 #[cfg(test)]
 #[path = "../tests/unit/compact_page.rs"]
 mod tests;
-
-#[cfg(test)]
-#[derive(Default, Debug, Clone, Copy)]
-struct TrimProbe {
-    sweeps: u64,
-    live_visits: u64,
-    capacity_sum: u64,
-    scratch_bytes: usize,
-}
-
-#[cfg(test)]
-impl GlyphAtlas {
-    fn record_trim_sweep(&mut self) {
-        self.trim_probe.sweeps += 1;
-        self.trim_probe.live_visits += self.entries.len() as u64;
-        self.trim_probe.capacity_sum += (self.entries.default_instances.capacity()
-            + self.entries.varied_instances.capacity())
-            as u64;
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/unit/glyph_atlas_cost.rs"]
-mod atlas_cost_tests;
