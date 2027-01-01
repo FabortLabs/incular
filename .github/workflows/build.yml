@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.rust == 'stable'
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,biometrics,bluetooth,camera,screen-capture -- -D warnings
+          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,audio,biometrics,bluetooth,camera,codec,location,screen-capture,updater,pdf,printing,secrets,markdown -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Lint the iOS device target
         # The simulator bundles of every example are built (and run) by the
@@ -90,7 +90,7 @@ jobs:
         if: runner.os == 'macOS' && matrix.rust == 'stable'
         run: |
           rustup target add aarch64-apple-ios
-          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,biometrics,bluetooth,camera,screen-capture -- -D warnings
+          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,audio,biometrics,bluetooth,camera,codec,location,screen-capture,updater,pdf,printing,secrets,markdown -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
@@ -127,6 +127,8 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TERM_COLOR: never
       NEXTEST_TEST_THREADS: 4
+      # Without it a test that finds no GPU skips and counts as passed.
+      INCULAR_WGPU_REQUIRE_GPU: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

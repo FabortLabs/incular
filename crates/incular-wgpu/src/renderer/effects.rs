@@ -1107,15 +1107,8 @@ impl WgpuRenderer {
                 && profile == BlurProfile::Gaussian
                 && source_origin.iter().all(|&v| v >= 0. && v.is_finite())
             {
-                self.effect_update(layer, footprint.as_ref()).map(|mut u| {
-                    // Source damage is local to the unpadded group; round
-                    // both edges outward into the effect's device frame.
-                    u.damage.x += source_origin[0].floor() as u32;
-                    u.damage.y += source_origin[1].floor() as u32;
-                    u.damage.width += u32::from(source_origin[0].fract() != 0.);
-                    u.damage.height += u32::from(source_origin[1].fract() != 0.);
-                    u
-                })
+                self.effect_update(layer, footprint.as_ref())
+                    .map(|u| u.translated(source_origin))
             } else {
                 None
             };
@@ -1397,7 +1390,7 @@ impl WgpuRenderer {
             passes.scissor = patch.as_ref().map(|p| p.horizontal);
             self.counters.blur_horizontal_texels += passes.scissor.map_or(
                 u64::from(output.width) * u64::from(input.height),
-                PixelRect::area,
+                super::effect_damage::PassScissors::area,
             );
             self.record_effect_pass(
                 passes,
@@ -1419,8 +1412,9 @@ impl WgpuRenderer {
             )?;
             self.counters.blur_horizontal_passes += 1;
             passes.scissor = patch.as_ref().map(|p| p.vertical);
-            self.counters.blur_vertical_texels +=
-                passes.scissor.map_or(output.area(), PixelRect::area);
+            self.counters.blur_vertical_texels += passes
+                .scissor
+                .map_or(output.area(), super::effect_damage::PassScissors::area);
             let final_target = if let Some(patch) = &patch {
                 self.take_update_target(patch.update)
             } else {
@@ -1453,6 +1447,10 @@ impl WgpuRenderer {
         let low_size = [low_width as f32, low_height as f32];
         let downsample = self.take_pass_temp(passes, low_width, low_height);
         passes.scissor = patch.as_ref().map(|p| p.downsample);
+        self.counters.blur_downsample_texels += passes.scissor.map_or(
+            u64::from(low_width) * u64::from(low_height),
+            super::effect_damage::PassScissors::area,
+        );
 
         self.record_effect_pass(
             passes,
@@ -1497,7 +1495,7 @@ impl WgpuRenderer {
         passes.scissor = patch.as_ref().map(|p| p.horizontal);
         self.counters.blur_horizontal_texels += passes.scissor.map_or(
             u64::from(low_width) * u64::from(low_height),
-            PixelRect::area,
+            super::effect_damage::PassScissors::area,
         );
         self.record_effect_pass(
             passes,
@@ -1518,7 +1516,7 @@ impl WgpuRenderer {
         passes.scissor = patch.as_ref().map(|p| p.vertical);
         self.counters.blur_vertical_texels += passes.scissor.map_or(
             u64::from(low_width) * u64::from(low_height),
-            PixelRect::area,
+            super::effect_damage::PassScissors::area,
         );
         // The downsample has exactly one reader. Its last use precedes
         // the vertical write in this encoder, even if the pool is full.
@@ -1894,6 +1892,7 @@ impl WgpuRenderer {
             (true, true) => self.alpha_blur_pipeline.get()?,
             (false, true) => self.alpha_resample_pipeline.get()?,
         };
+        let scissors = passes.scissor.take();
         {
             let mut pass = passes
                 .encoder
@@ -1904,7 +1903,7 @@ impl WgpuRenderer {
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
-                            load: if passes.scissor.is_some() {
+                            load: if scissors.is_some() {
                                 wgpu::LoadOp::Load
                             } else {
                                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
@@ -1918,13 +1917,19 @@ impl WgpuRenderer {
                     multiview_mask: None,
                 });
             pass.set_pipeline(pipeline);
-            if let Some(r) = passes.scissor.take() {
-                pass.set_scissor_rect(r.x, r.y, r.width, r.height);
-            }
             pass.set_bind_group(0, &bind_group, &[offset as u32]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            pass.draw(0..6, 0..1);
+            if let Some(scissors) = scissors {
+                for r in std::iter::once(scissors.first).chain(scissors.second) {
+                    pass.set_scissor_rect(r.x, r.y, r.width, r.height);
+                    pass.draw(0..6, 0..1);
+                }
+            } else {
+                pass.draw(0..6, 0..1);
+            }
         }
+        self.counters.filter_raster_draws +=
+            1 + u64::from(scissors.is_some_and(|s| s.second.is_some()));
         self.counters.offscreen_render_passes += 1;
         Ok(())
     }
@@ -2064,7 +2069,7 @@ fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
 /// Effect passes being recorded into one encoder, and the next free slot of
 /// the parameter ring.
 pub(super) struct EffectPasses {
-    scissor: Option<PixelRect>,
+    pub(super) scissor: Option<super::effect_damage::PassScissors>,
     pub(super) encoder: super::frame_commands::CommandLease,
     // Ownership moved out of the capture table only at its final consumer.
     pub(super) last_input: Option<OffscreenTarget>,

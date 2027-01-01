@@ -131,7 +131,8 @@ fn natural_height_is_not_scaled_by_apply_and_renders_at_the_font_metrics() {
         let layout = engine.layout("H\nH", style, None, TextAlign::Left);
         layout.lines[1].baseline - layout.lines[0].baseline
     };
-    assert_eq!(advance(&parent), 100.);
+    // The font's ascent and descent do not add up to an exact 100.
+    assert!((advance(&parent) - 100.).abs() < 0.001);
     assert_eq!(advance(&overridden), advance(&base));
     assert_eq!(
         natural.lerp(&base.height(Some(2.)), 0.25).line_height,

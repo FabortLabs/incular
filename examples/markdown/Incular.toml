@@ -1,0 +1,9 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Markdown"
+id = "dev.incular.examples.markdown"
+
+[build]
+# Android and iOS builds: the embedders and the Incular controls.
+mobile-features = ["mobile", "controls"]

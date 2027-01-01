@@ -1,0 +1,15 @@
+# Keep the UI responsive and portable to the browser.
+# Cargo enables clippy::disallowed_methods for this app. Clippy cannot tell
+# which thread runs a call: allow a lint narrowly for intentionally native-only
+# worker code, not for a UI callback. See each warning for its replacement.
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "Not available in the browser. For UI time, use incular::time::now(), which also follows Incular's test clock. For real-world measurement use incular::time::Instant::now() with a narrow lint allowance (the native type is an alias)." },
+    { path = "std::thread::sleep", reason = "Blocks the UI thread and is unsupported in the browser. Await incular::runtime::sleep(duration) from asynchronous work instead." },
+    { path = "std::thread::park", reason = "Blocks the UI thread. Await a notification or other future instead." },
+    { path = "std::thread::park_timeout", reason = "Blocks the UI thread. Await incular::runtime::sleep(duration) or an asynchronous notification." },
+    { path = "std::thread::spawn", reason = "OS threads are unavailable in ordinary browser builds. Use cx.spawn(async move { ... }) or incular::device::spawn for asynchronous work." },
+    { path = "std::thread::Builder::spawn", reason = "OS threads are unavailable in ordinary browser builds. Use cx.spawn(async move { ... }) or incular::device::spawn for asynchronous work." },
+    { path = "std::thread::JoinHandle::join", reason = "Waiting for a thread blocks the UI. Await a task or deliver its result with cx.spawn_into instead." },
+    { path = "std::sync::mpsc::Receiver::recv", reason = "A synchronous receive can block the UI. Use try_recv when polling, or await an asynchronous channel." },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "A synchronous receive can block the UI until the timeout. Use try_recv when polling, or await an asynchronous channel." },
+]

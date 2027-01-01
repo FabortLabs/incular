@@ -82,6 +82,8 @@ struct StreamCell {
     frames_published: Cell<u64>,
     source_frame_offset: Cell<u64>,
     live_listeners: Cell<usize>,
+    /// Called when the last live listener leaves.
+    abandoned: OnceCell<Rc<dyn Fn()>>,
     /// The stream this one follows after [`ImageStreamCompleter::follow`].
     source: RefCell<Option<ImageStream>>,
     map: RefCell<Option<FrameMap>>,
@@ -167,6 +169,18 @@ impl ImageStream {
         self.cell.live_listeners.get()
     }
 
+    /// Calls `abandoned` each time the last live listener leaves. A stream
+    /// has one such observer, its loader.
+    pub(crate) fn on_abandoned(&self, abandoned: impl Fn() + 'static) {
+        let first = self.cell.abandoned.set(Rc::new(abandoned)).is_ok();
+        debug_assert!(first, "a stream has one loader");
+    }
+
+    /// How many handles and followers keep this stream.
+    pub(crate) fn holders(&self) -> usize {
+        Rc::strong_count(&self.cell)
+    }
+
     pub(crate) fn has_live_listeners(&self) -> bool {
         self.live_listener_count() != 0
     }
@@ -187,6 +201,12 @@ impl ImageStream {
                     .checked_sub(amount)
                     .expect("active group remains registered")
             });
+            if !add
+                && cell.live_listeners.get() == 0
+                && let Some(abandoned) = cell.abandoned.get()
+            {
+                abandoned();
+            }
             let Some(next) = cell
                 .source
                 .borrow()
@@ -228,6 +248,7 @@ impl ImageStream {
                 frames_published: Cell::new(frames_published),
                 source_frame_offset: Cell::new(0),
                 live_listeners: Cell::new(0),
+                abandoned: OnceCell::new(),
                 source: RefCell::new(None),
                 map: RefCell::new(None),
                 mapped_label: OnceCell::new(),

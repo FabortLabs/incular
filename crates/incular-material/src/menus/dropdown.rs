@@ -142,6 +142,27 @@ impl<T> DropdownButton<T> {
         self
     }
 
+    /// Selects the item with this value, or none.
+    #[must_use]
+    pub fn maybe_value(mut self, value: Option<T>) -> Self {
+        self.value = value;
+        self
+    }
+
+    /// Calls back with the picked value. [`Self::on_changed`] wraps it in an
+    /// `Option` that is never `None`, as in Flutter.
+    #[must_use]
+    pub fn on_selected(self, callback: impl Fn(T) + 'static) -> Self
+    where
+        T: 'static,
+    {
+        self.on_changed(move |value| {
+            if let Some(value) = value {
+                callback(value);
+            }
+        })
+    }
+
     #[must_use]
     pub fn initial_value(self, value: T) -> Self {
         self.value(value)
@@ -402,6 +423,23 @@ impl<T> DropdownButtonFormField<T> {
         self
     }
 
+    /// Selects the item with this value, or none.
+    #[must_use]
+    pub fn maybe_value(mut self, value: Option<T>) -> Self {
+        self.dropdown = self.dropdown.maybe_value(value);
+        self
+    }
+
+    /// Calls back with the picked value; see [`DropdownButton::on_selected`].
+    #[must_use]
+    pub fn on_selected(mut self, callback: impl Fn(T) + 'static) -> Self
+    where
+        T: 'static,
+    {
+        self.dropdown = self.dropdown.on_selected(callback);
+        self
+    }
+
     #[must_use]
     pub fn initial_value(self, value: T) -> Self {
         self.value(value)
@@ -422,6 +460,13 @@ impl<T> DropdownButtonFormField<T> {
     #[must_use]
     pub fn error_text(mut self, value: impl Into<String>) -> Self {
         self.error_text = Some(value.into());
+        self
+    }
+
+    /// Shows the error a validation found, or none.
+    #[must_use]
+    pub fn maybe_error_text(mut self, value: Option<impl Into<String>>) -> Self {
+        self.error_text = value.map(Into::into);
         self
     }
 

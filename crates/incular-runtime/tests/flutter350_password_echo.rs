@@ -38,6 +38,14 @@ fn glyphs(runtime: &mut Runtime, at: Instant) -> Vec<u16> {
         .collect()
 }
 
+/// What an ordinary field paints for `text`. A font may draw a bullet higher
+/// beside a capital letter, so an echo is compared with the whole text.
+fn plain_glyphs(text: &str, at: Instant) -> Vec<u16> {
+    let controller = TextEditingController::with_text(text);
+    let field = editor(&controller, &FocusNode::new(), false);
+    glyphs(&mut Runtime::new(field).unwrap(), at)
+}
+
 fn edit(runtime: &mut Runtime, text: &str, caret: usize) {
     let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
         text: text.into(),
@@ -69,6 +77,8 @@ fn host_allowed_mobile_echo_is_paint_only_and_expires_without_a_cursor_tick() {
         let masked_two = glyphs(&mut runtime, start);
         assert_eq!(masked_two, [masked_two[0]; 2]);
         let bullet = masked_two[0];
+        let echo = plain_glyphs("••W", start);
+        assert_ne!(echo[2], bullet);
 
         edit(&mut runtime, "AAW", 3);
         let expiry = runtime.tree().text_field_password_deadline(id).unwrap();
@@ -78,8 +88,7 @@ fn host_allowed_mobile_echo_is_paint_only_and_expires_without_a_cursor_tick() {
                 .is_some_and(|wake| wake <= expiry)
         );
         let painted = glyphs(&mut runtime, expiry - Duration::from_millis(1));
-        assert_eq!(&painted[..2], &[bullet; 2]);
-        assert_ne!(painted[2], bullet);
+        assert_eq!(painted, echo);
         assert_eq!(
             runtime.tree().text_field_plain_text(id).as_deref(),
             Some("•••")
@@ -284,19 +293,10 @@ fn flutter_wire_insertion_after_a_surrogate_pair_echoes_the_inserted_glyph_not_t
         TextSelection::collapsed("A😀".len())
     );
 
-    let mut plain = Runtime::new(editor(
-        &TextEditingController::with_text("W"),
-        &FocusNode::new(),
-        false,
-    ))
-    .unwrap();
-    let w = glyphs(&mut plain, start)[0];
-    assert_ne!(w, bullet);
+    let echo = plain_glyphs("•••W•", start);
+    assert_ne!(echo[3], bullet);
     host_value(&mut runtime, "A😀WB", 4);
-    assert_eq!(
-        glyphs(&mut runtime, start),
-        [bullet, bullet, bullet, w, bullet]
-    );
+    assert_eq!(glyphs(&mut runtime, start), echo);
     assert_eq!(
         controller.selection(),
         TextSelection::collapsed("A😀W".len())
