@@ -907,6 +907,25 @@ async fn apply_message<S>(
                     .ok();
                 }
             }
+            // Explicitly identify the authenticated native developer UI.
+            // Older/automation clients never receive local detail events.
+            if request_id == 0
+                && model
+                    .lock()
+                    .is_ok_and(|state| state.target_protocol.is_some_and(|v| v >= 6))
+            {
+                let _ = send_internal_request(
+                    model,
+                    sink,
+                    next,
+                    pending,
+                    RequestMethod::CallServiceExtension {
+                        name: incular_devtools_protocol::http_activity::LOCAL_DIAGNOSTICS.into(),
+                        parameters: Default::default(),
+                    },
+                )
+                .await;
+            }
         }
         Message::Response {
             payload:
@@ -1354,8 +1373,67 @@ async fn apply_message<S>(
                 state.tree_resync_pending = false;
             }
         }
-        // This UI reads typed state instead; other tools use the events.
-        Message::Event(TargetEvent::ServiceEvent { .. }) => {}
+        Message::Response {
+            payload: Ok(ResponsePayload::ServiceExtension { json }),
+            ..
+        } if matches!(request.as_ref(), Some(RequestMethod::CallServiceExtension { name, .. })
+            if name == incular_devtools_protocol::http_activity::APP_DIAGNOSTICS_CAPTURE) =>
+        {
+            if json.len() <= 64
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&json)
+                && let Some(enabled) = value.get("enabled").and_then(serde_json::Value::as_bool)
+                && let Ok(mut state) = model.lock()
+            {
+                state.app_capture_enabled = Some(enabled);
+                if !enabled {
+                    state.http_activity.clear_pending();
+                }
+            }
+        }
+        Message::Response {
+            payload: Ok(ResponsePayload::ServiceExtension { json }),
+            ..
+        } if matches!(request.as_ref(), Some(RequestMethod::CallServiceExtension { name, .. })
+            if name == incular_devtools_protocol::http_activity::LOCAL_DIAGNOSTICS) =>
+        {
+            if json == "{\"local\":true}"
+                && let Ok(mut state) = model.lock()
+            {
+                // Requests in flight before the capture-mode change no longer
+                // have a completion in this observer.
+                state.http_activity.clear_pending();
+            }
+        }
+        Message::Event(TargetEvent::ServiceEvent { kind, json }) => {
+            use incular_devtools_protocol::http_activity::{
+                HTTP_ACTIVITY_EVENT, LOCAL_HTTP_ACTIVITY_EVENT, LOCAL_TRACING_EVENT, LocalTracing,
+                MAX_LOCAL_TRACING_JSON,
+            };
+            if let Ok(mut state) = model.lock()
+                && state.app_capture_enabled != Some(false)
+            {
+                let accepted = match kind.as_str() {
+                    HTTP_ACTIVITY_EVENT => state.http_activity.apply_json(&json),
+                    LOCAL_HTTP_ACTIVITY_EVENT => state.http_activity.apply_local_json(&json),
+                    LOCAL_TRACING_EVENT if json.len() <= MAX_LOCAL_TRACING_JSON => {
+                        if let Ok(trace) = serde_json::from_str::<LocalTracing>(&json)
+                            && trace.valid()
+                        {
+                            // Presentation/resumable console state only; unlike
+                            // raw Log messages, app text cannot affect controls.
+                            state.push_local_trace(trace);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if accepted {
+                    state.app_capture_enabled = Some(true);
+                }
+            }
+        }
         Message::Event(TargetEvent::InspectModeEnded { window }) => {
             if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)
@@ -1367,6 +1445,14 @@ async fn apply_message<S>(
             request_id,
             payload: Err(code),
         } => {
+            if matches!(request.as_ref(), Some(RequestMethod::CallServiceExtension { name, .. })
+                if name == incular_devtools_protocol::http_activity::LOCAL_DIAGNOSTICS)
+            {
+                // Older protocol-6 targets do not implement this optional
+                // extension. The origin-only views remain useful.
+                notify(model, updates, Change::Content);
+                return;
+            }
             if code == ErrorCode::StaleId
                 && let Some(RequestMethod::GetWidgetTree { window }) = request.as_ref()
             {

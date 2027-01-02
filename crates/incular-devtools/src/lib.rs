@@ -7,6 +7,7 @@
 
 #![warn(missing_docs)]
 
+pub mod app_diagnostics;
 pub mod commands;
 pub mod discovery;
 #[cfg(feature = "preview-discovery")]
@@ -233,14 +234,24 @@ pub struct AgentHandle {
     shutdown_notify: Arc<tokio::sync::Notify>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     stopped_notify: Arc<tokio::sync::Notify>,
+    diagnostics: Arc<app_diagnostics::CaptureControl>,
     _registration: discovery::DiscoveryRegistration,
 }
 impl AgentHandle {
+    /// Enable or disable app HTTP and tracing capture without restarting the
+    /// transport. The default is on when DevTools is launched. In-flight
+    /// observations from a disabled capture are no longer forwarded (an
+    /// event already queued before the switch may still drain).
+    pub fn set_diagnostics_enabled(&self, enabled: bool) {
+        self.diagnostics.set_enabled(enabled);
+    }
+
     /// Signals the agent to stop. Discovery ownership is released on drop.
     pub fn stop(&self) {
         if !self.shutdown.swap(true, Ordering::AcqRel) {
             // Exactly one accept/session task waits on this notification.
             // Retain a permit if stop races the transition into its next await.
+            self.diagnostics.stop();
             self.shutdown_notify.notify_one();
         }
     }
@@ -348,28 +359,34 @@ pub fn spawn(
         wake: wake.clone(),
     });
 
-    runtime.spawn(session::serve(session::ServeArgs {
-        token: token_for_thread,
-        listener: std_listener_for_thread,
-        command_sender,
-        command_payload_bytes,
-        response_payload_bytes,
-        command_wake: wake,
-        wake_pending,
-        telemetry_receiver,
-        dropped,
-        shutdown: shutdown_for_thread,
-        shutdown_notify: shutdown_notify_for_thread,
-        session_cleanup_pending: session_cleanup_for_thread,
-        stopped: stopped_for_thread,
-        stopped_notify: stopped_notify_for_thread,
-    }));
-    Ok(AgentHandle {
-        telemetry: TelemetryQueue {
-            inner: telemetry_sender,
-            dropped: dropped_for_handle,
-            payload_bytes: telemetry_payload_bytes_for_handle,
+    let telemetry = TelemetryQueue {
+        inner: telemetry_sender,
+        dropped: dropped_for_handle,
+        payload_bytes: telemetry_payload_bytes_for_handle,
+    };
+    let diagnostics = Arc::new(app_diagnostics::CaptureControl::new(&telemetry));
+    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
+        session::ServeArgs {
+            token: token_for_thread,
+            listener: std_listener_for_thread,
+            command_sender,
+            command_payload_bytes,
+            response_payload_bytes,
+            command_wake: wake,
+            wake_pending,
+            telemetry_receiver,
+            dropped,
+            shutdown: shutdown_for_thread,
+            shutdown_notify: shutdown_notify_for_thread,
+            session_cleanup_pending: session_cleanup_for_thread,
+            stopped: stopped_for_thread,
+            stopped_notify: stopped_notify_for_thread,
+            diagnostics: diagnostics.clone(),
         },
+    )));
+    Ok(AgentHandle {
+        telemetry,
+        diagnostics,
         commands: command_pump,
         shutdown,
         shutdown_notify,
