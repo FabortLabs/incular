@@ -1286,6 +1286,8 @@ mod scrollbar_pointer_kind;
 mod selectable_text_pointer;
 #[path = "selection_area_lifetime.rs"]
 mod selection_area_lifetime;
+#[path = "selection_repaint.rs"]
+mod selection_repaint;
 #[path = "selection_screen_order.rs"]
 mod selection_screen_order;
 #[path = "semantic_roots.rs"]

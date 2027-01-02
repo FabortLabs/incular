@@ -57,18 +57,83 @@ struct History {
     grouped: Option<Box<GroupedHistory>>,
 }
 
+/// The time that the grouped histories of a runtime share, and those with a
+/// group to close. An idle editor costs a frame nothing.
+#[derive(Default)]
+pub(crate) struct UndoGroups {
+    now: Cell<Option<Instant>>,
+    /// By the time they are due. A group closed early stays until then.
+    armed: RefCell<VecDeque<(Instant, Weak<Inner>)>>,
+}
+
+impl UndoGroups {
+    pub(crate) fn now(&self) -> Option<Instant> {
+        self.now.get()
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        let mut armed = self.armed.borrow_mut();
+        while let Some((due, history)) = armed.front() {
+            let waits = history
+                .upgrade()
+                .is_some_and(|inner| inner.history.borrow().due() == Some(*due));
+            if waits {
+                return Some(*due);
+            }
+            armed.pop_front();
+        }
+        None
+    }
+
+    /// Closes the groups due by `now`. The time never goes back.
+    pub(crate) fn advance_to(&self, now: Instant) {
+        let now = self.now.get().map_or(now, |last| last.max(now));
+        self.now.set(Some(now));
+        loop {
+            let due = {
+                let mut armed = self.armed.borrow_mut();
+                let is_due = armed.front().is_some_and(|(due, _)| *due <= now);
+                is_due.then(|| armed.pop_front()).flatten()
+            };
+            let Some((_, history)) = due else {
+                return;
+            };
+            if let Some(inner) = history.upgrade()
+                && inner.close_group(now)
+            {
+                inner.sync_state();
+            }
+        }
+    }
+
+    fn arm(&self, due: Instant, history: Weak<Inner>) {
+        let mut armed = self.armed.borrow_mut();
+        // Almost always the last one, as all groups are open equally long.
+        let index = armed.partition_point(|(other, _)| *other <= due);
+        armed.insert(index, (due, history));
+    }
+}
+
 struct GroupedHistory {
-    clock: Instant,
+    groups: Rc<UndoGroups>,
+    /// The runtime's time may still be behind this.
+    created: Instant,
     pending: Option<(Instant, EditingSnapshot)>,
     seeded: bool,
     android: bool,
 }
 
 impl History {
-    fn schedule_group(&mut self, value: &EditingSnapshot, has_selection: bool) {
+    fn due(&self) -> Option<Instant> {
+        let (due, _) = self.grouped.as_ref()?.pending.as_ref()?;
+        Some(*due)
+    }
+
+    /// Returns when the group is due if the value opens one.
+    fn schedule_group(&mut self, value: &EditingSnapshot, has_selection: bool) -> Option<Instant> {
         let group = self.grouped.as_mut().expect("grouped history");
         if !has_selection {
-            return;
+            return None;
         }
         let previous = group
             .pending
@@ -81,36 +146,33 @@ impl History {
                 .composing
                 .is_some_and(|range| range.start != range.end)
         {
-            return;
+            return None;
         }
         let composing = if group.android { None } else { value.composing };
         if previous
             .is_some_and(|previous| previous.same_text(value) && previous.composing == composing)
         {
-            return;
+            return None;
         }
         let mut accepted = value.clone();
         accepted.composing = composing;
         if let Some((_, pending)) = group.pending.as_mut() {
             *pending = accepted;
-        } else {
-            group.pending = Some((group.clock + Duration::from_millis(500), accepted));
+            return None;
         }
+        let now = group.groups.now().unwrap_or(group.created);
+        let due = now.max(group.created) + Duration::from_millis(500);
+        group.pending = Some((due, accepted));
+        Some(due)
     }
 
     fn advance_group(&mut self, now: Instant) -> bool {
         let Some(group) = self.grouped.as_mut() else {
             return false;
         };
-        group.clock = group.clock.max(now);
-        if group
-            .pending
-            .as_ref()
-            .is_none_or(|(due, _)| *due > group.clock)
-        {
+        let Some((_, next)) = group.pending.take_if(|(due, _)| *due <= now) else {
             return false;
-        }
-        let (_, next) = group.pending.take().expect("due group");
+        };
         if !group.seeded {
             group.seeded = true;
             self.current = next;
@@ -173,6 +235,11 @@ struct WidgetUndoBinding {
 }
 
 impl Inner {
+    /// Returns whether availability needs syncing.
+    fn close_group(&self, now: Instant) -> bool {
+        self.history.borrow_mut().advance_group(now)
+    }
+
     fn availability(&self) -> UndoHistoryState {
         let history = self.history.borrow();
         UndoHistoryState {
@@ -198,7 +265,7 @@ impl Inner {
     }
 
     /// Records the latest snapshot. Returns whether availability needs syncing.
-    fn record(&self, value: &EditingSnapshot) -> bool {
+    fn record(self: &Rc<Self>, value: &EditingSnapshot) -> bool {
         // Restoration is a baseline, not an edit: rebaseline instead of
         // recording an undo step when the generation changed.
         let generation = self.editor.restoration_generation();
@@ -214,7 +281,10 @@ impl Inner {
 
         let mut history = self.history.borrow_mut();
         if history.grouped.is_some() {
-            history.schedule_group(value, self.editor.selection_if_set().is_some());
+            let due = history.schedule_group(value, self.editor.selection_if_set().is_some());
+            if let (Some(due), Some(group)) = (due, &history.grouped) {
+                group.groups.arm(due, Rc::downgrade(self));
+            }
             return false;
         }
         if history.current.same_text(value) {
@@ -288,11 +358,17 @@ impl UndoHistoryController {
         Self::with_grouping(editor, None)
     }
 
-    pub(crate) fn new_flutter(editor: TextEditingController, now: Instant, android: bool) -> Self {
+    pub(crate) fn new_flutter(
+        editor: TextEditingController,
+        groups: &Rc<UndoGroups>,
+        now: Instant,
+        android: bool,
+    ) -> Self {
         Self::with_grouping(
             editor,
             Some(Box::new(GroupedHistory {
-                clock: now,
+                groups: groups.clone(),
+                created: now,
                 pending: None,
                 seeded: false,
                 android,
@@ -339,16 +415,6 @@ impl UndoHistoryController {
         Self { inner }
     }
 
-    pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        let history = self.inner.history.borrow();
-        history
-            .grouped
-            .as_ref()?
-            .pending
-            .as_ref()
-            .map(|(due, _)| *due)
-    }
-
     /// Keeps widget requests attached only while this editor owns the
     /// retained history. The listeners do not keep the editor alive.
     pub(crate) fn bind_widget_controller(
@@ -387,13 +453,6 @@ impl UndoHistoryController {
             _redo: redo,
         }));
         self.inner.sync_state();
-    }
-
-    pub(crate) fn advance_to(&self, now: Instant) {
-        let changed = self.inner.history.borrow_mut().advance_group(now);
-        if changed {
-            self.inner.sync_state();
-        }
     }
 
     #[must_use]
