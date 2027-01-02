@@ -140,6 +140,8 @@ pub struct AdvancedInputCapabilities {
     pub cursor_position: CapabilitySupport,
     pub cursor_confine: CapabilitySupport,
     pub cursor_lock: CapabilitySupport,
+    /// Can confirm a pointer lock and deliver position-free mouse motion.
+    pub relative_mouse_motion: CapabilitySupport,
     pub stylus: CapabilitySupport,
     pub trackpad_gestures: CapabilitySupport,
 }
@@ -234,6 +236,7 @@ impl PlatformCapabilities {
                 cursor_position: unsupported,
                 cursor_confine: unsupported,
                 cursor_lock: unsupported,
+                relative_mouse_motion: unsupported,
                 stylus: unsupported,
                 trackpad_gestures: unsupported,
             },

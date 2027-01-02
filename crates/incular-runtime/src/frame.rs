@@ -3152,6 +3152,9 @@ impl Runtime {
                 self.input_embedder_id = 0;
                 target
             }
+            // Relative motion has no pointer position; the Application
+            // delivers it directly to its window-identified listener.
+            PlatformEvent::RelativeMouseMotion(_) => None,
             PlatformEvent::HoverDevice(event) => {
                 self.handle_hover_device_event(event);
                 None

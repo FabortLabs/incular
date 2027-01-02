@@ -1773,3 +1773,6 @@ mod reactive_graph;
 mod video_player;
 #[path = "window_id_snapshots.rs"]
 mod window_id_snapshots;
+
+#[path = "relative_mouse_motion.rs"]
+mod relative_mouse_motion;

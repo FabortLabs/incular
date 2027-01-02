@@ -365,7 +365,9 @@ impl WindowHandle {
 
     /// Requests native cursor confinement/locking. The returned request
     /// completes with a typed platform result; the runtime does not claim a
-    /// grab succeeded merely because the command was enqueued.
+    /// grab succeeded merely because the command was enqueued. Check
+    /// `advanced_input.relative_mouse_motion` for confirmed mouse-look
+    /// support; an unverified native grab has no relative event stream.
     pub fn set_cursor_grab(
         &self,
         mode: CursorGrabMode,

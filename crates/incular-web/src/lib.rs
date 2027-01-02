@@ -41,6 +41,8 @@ mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod mouse_look;
+#[cfg(target_arch = "wasm32")]
 mod network;
 #[cfg(target_arch = "wasm32")]
 mod notifications;
@@ -310,6 +312,7 @@ struct WebPlatformServices {
     dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
     pens: pen::Pens,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -331,6 +334,7 @@ impl WebPlatformServices {
             dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
             pens: pen::Pens::default(),
+            mouse_look: mouse_look::MouseLook::default(),
         }
     }
 
@@ -353,11 +357,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
         if system == incular_platform::NativeWindowSystem::Web {
-            capabilities.advanced_input.stylus = if pen::supported() {
-                incular_platform::CapabilitySupport::Supported
-            } else {
-                incular_platform::CapabilitySupport::Unsupported
-            };
+            capabilities.advanced_input.stylus =
+                incular_platform::CapabilitySupport::from_supported(pen::supported());
+            capabilities.advanced_input.relative_mouse_motion =
+                incular_platform::CapabilitySupport::from_supported(mouse_look::supported());
         }
     }
 
@@ -378,6 +381,27 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn reset_native_pen_window(&self, window: &winit::window::Window) {
         self.pens.reset(window.id());
+    }
+
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window, sink))
+    }
+
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
     }
 
     fn configure_window_attributes(

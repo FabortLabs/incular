@@ -22,6 +22,8 @@ mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
 #[cfg(target_os = "windows")]
+mod mouse_look;
+#[cfg(target_os = "windows")]
 mod network;
 #[cfg(target_os = "windows")]
 mod notifications;
@@ -89,6 +91,7 @@ struct WindowsDesktopPlatformServices {
     menus: std::rc::Rc<platform_menus::WindowsPlatformMenuDelegate>,
     environment: environment::WindowsEnvironmentState,
     pointer: pointer::WindowsPointerState,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_os = "windows")]
@@ -105,6 +108,24 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         resize::align(&self.resize, window, gate);
     }
 
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        _sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window))
+    }
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
+    }
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
@@ -133,6 +154,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        if system == incular_platform::NativeWindowSystem::Win32 {
+            capabilities.advanced_input.relative_mouse_motion =
+                incular_platform::CapabilitySupport::Supported;
+        }
         capabilities.advanced_input.stylus =
             if system == incular_platform::NativeWindowSystem::Win32 {
                 incular_platform::CapabilitySupport::Supported

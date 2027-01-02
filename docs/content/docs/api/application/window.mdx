@@ -20,6 +20,66 @@ icon: AppWindow
 | Drag | `begin_move_drag`, `begin_resize_drag` (8 directions) |
 | Lifecycle | `request_redraw`, `close` |
 
+## Mouse look
+
+Relative motion is a window-level input event, not a pointer position and
+not a widget gesture. Register the application callback once; its window ID
+identifies the locked window.
+
+```rust
+use incular::prelude::*;
+
+fn install_mouse_look(app: &mut Application) {
+    app.on_relative_mouse_motion(|window, motion| {
+        println!("{window}: move {}, {}", motion.delta_x, motion.delta_y);
+        // Apply your own camera sensitivity to the relative values.
+    });
+}
+
+async fn lock_mouse(window: &WindowHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if !window.capabilities().advanced_input.relative_mouse_motion.is_supported() {
+        return Err(incular::platform::PlatformOperationError::unsupported().into());
+    }
+    window.set_cursor_grab(CursorGrabMode::Locked)?.await?;
+    Ok(())
+}
+
+async fn unlock_mouse(window: &WindowHandle) -> Result<(), Box<dyn std::error::Error>> {
+    window.set_cursor_grab(CursorGrabMode::None)?.await?;
+    Ok(())
+}
+```
+
+Call the lock operation from an explicit user interaction (a click or key
+press). The native operation result is separate from enqueueing; browsers
+complete the request only after Pointer Lock confirms this canvas or rejects
+it. Relative events are not delivered before confirmation, after Escape,
+focus loss, hiding/closing the window, or release. An unrelated window cannot
+steal the single physical cursor. Confined mode still uses absolute motion.
+A native pointer lock does not automatically hide the cursor.
+
+Deltas are finite, signed native relative-motion units (+X right, +Y down),
+not logical coordinates, device-independent pixels or a fabricated
+difference between absolute cursor samples. Device resolution and acceleration
+may differ; use a sensitivity control. Device ID zero means the backend
+does not expose a distinct physical mouse identity. Locking does not
+generate ordinary mouse moves from the relative stream, and pen, touch,
+buttons and wheel retain their own routes.
+
+- Windows verifies Winit's native one-pixel cursor clip plus window focus.
+- macOS uses a synchronous native cursor association change and
+  application-local mouse-event monitor, with focus/close/Escape release.
+  No global input monitor is installed; AppKit does not expose a query for
+  an independent external cursor re-association.
+- Web checks the actual document Pointer Lock owner and awaits success or
+  rejection. Only mouse movement on the owned canvas is consumed. Page
+  permissions and transient user activation are required.
+- X11, Wayland and mobile currently report relative mouse motion
+  unsupported. Wayland Winit can request a cursor grab, but does not
+  expose its compositor's asynchronous locked/unlocked acknowledgement,
+  so no relative stream is claimed. Existing cursor confinement remains
+  available according to its own capability.
+
 ## Opening
 
 ```rust
