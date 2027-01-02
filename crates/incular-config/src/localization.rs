@@ -7,7 +7,7 @@
 use crate::{Locale, TextDirection};
 use icu_datetime::{DateTimeFormatter, fieldsets, input::Date};
 use icu_decimal::{DecimalFormatter, input::Decimal};
-use icu_locale::{Direction, LocaleDirectionality, fallback::LocaleFallbacker};
+use icu_locale::{Direction, LocaleDirectionality, LocaleExpander, fallback::LocaleFallbacker};
 pub use icu_plurals::PluralCategory;
 use icu_plurals::PluralRules;
 use icu_provider::DataLocale;
@@ -90,30 +90,81 @@ impl<'a> PluralForms<'a> {
 pub struct LocaleResolver;
 
 impl LocaleResolver {
-    /// Selects the first preferred locale supported by the application,
-    /// following ICU4X parent-locale fallback. If none match, the first
-    /// application-supported locale is the explicit deterministic fallback.
+    /// Selects the supported locale for the first preferred one that has any:
+    /// the same one, then its ICU4X parents, then one of the same language and
+    /// script, so that `pt-PT` finds `pt-BR`. Another script of the language
+    /// counts only if no preference finds more. If none match, the first
+    /// supported locale is the explicit deterministic fallback.
     #[must_use]
     pub fn resolve(preferred: &[Locale], supported: &[Locale]) -> Option<Locale> {
-        for preferred_locale in preferred {
-            let mut fallback = LocaleFallbacker::new()
-                .for_config(Default::default())
-                .fallback_for(DataLocale::from(preferred_locale));
-            loop {
-                let candidate = *fallback.get();
-                if let Some(supported_locale) = supported
-                    .iter()
-                    .find(|supported_locale| DataLocale::from(*supported_locale) == candidate)
-                {
-                    return Some(supported_locale.clone());
-                }
-                if candidate == DataLocale::default() {
-                    break;
-                }
-                fallback.step();
+        Self::best_match(preferred, supported)
+            .or_else(|| supported.first())
+            .cloned()
+    }
+
+    pub(crate) fn best_match<'a>(
+        preferred: &[Locale],
+        supported: &'a [Locale],
+    ) -> Option<&'a Locale> {
+        Self::readable_match(preferred, supported).or_else(|| {
+            let mut languages = preferred.iter().map(|wanted| wanted.id.language);
+            languages.find_map(|language| supported.iter().find(|it| it.id.language == language))
+        })
+    }
+
+    /// The supported locale for the first preference that has one in a script
+    /// its readers know.
+    fn readable_match<'a>(preferred: &[Locale], supported: &'a [Locale]) -> Option<&'a Locale> {
+        let find = |matches: &dyn Fn(&Locale) -> bool| supported.iter().find(|&it| matches(it));
+        preferred.iter().find_map(|wanted| {
+            find(&|it| it == wanted)
+                .or_else(|| Self::parent_match(wanted, supported))
+                .or_else(|| find(&|it| Self::same_writing(it, wanted)))
+        })
+    }
+
+    /// The language of an application: that of [`Self::resolve_basic`], unless
+    /// ICU finds another language for an earlier preference, or the script is
+    /// one that the user does not list. `zh-TW` finds `zh-Hant`, and `nb` finds
+    /// `no`, which Flutter's rules do not.
+    #[must_use]
+    pub fn resolve_application(preferred: &[Locale], supported: &[Locale]) -> Option<Locale> {
+        let basic = Self::resolve_basic(preferred, supported)?;
+        let readable = Self::readable_match(preferred, supported).filter(|readable| {
+            // Within a language, the user may read both scripts.
+            let is_read = || preferred.iter().any(|it| Self::same_writing(it, &basic));
+            readable.id.language != basic.id.language || !is_read()
+        });
+        Some(readable.cloned().unwrap_or(basic))
+    }
+
+    fn parent_match<'a>(wanted: &Locale, supported: &'a [Locale]) -> Option<&'a Locale> {
+        let mut fallback = LocaleFallbacker::new()
+            .for_config(Default::default())
+            .fallback_for(DataLocale::from(wanted));
+        loop {
+            let candidate = *fallback.get();
+            let found = supported
+                .iter()
+                .find(|&locale| DataLocale::from(locale) == candidate);
+            if found.is_some() || candidate == DataLocale::default() {
+                return found;
             }
+            fallback.step();
         }
-        supported.first().cloned()
+    }
+
+    /// Whether both have one language and one script, given or implied.
+    pub(crate) fn same_writing(one: &Locale, other: &Locale) -> bool {
+        one.id.language == other.id.language && {
+            let expander = LocaleExpander::new_extended();
+            let script = |locale: &Locale| {
+                let mut id = locale.id.clone();
+                expander.maximize(&mut id);
+                id.script
+            };
+            script(one) == script(other)
+        }
     }
 
     /// Matches the language, script, and region preference order of Flutter's

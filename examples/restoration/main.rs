@@ -42,7 +42,7 @@ struct MainState {
 }
 
 impl MainState {
-    fn restore(cx: &mut BuildContext, registry: &RouteRegistry, home: &RestorableRouteId) -> Self {
+    fn restore(cx: &mut AppContext, registry: &RouteRegistry, home: &RestorableRouteId) -> Self {
         const ENABLED: &str = "restoration is enabled for this example";
         let scope = cx.restoration_scope().expect(ENABLED);
         let count = cx.restored_signal(key("counter"), 0_u32).expect(ENABLED);
@@ -116,7 +116,7 @@ fn increment(count: &Restorable<u32>) -> impl Fn() + 'static {
 }
 
 /// The second window: it shows the shared count and keeps one of its own.
-fn inspector(shared: Restorable<u32>) -> impl Fn(&mut BuildContext) -> Widget + 'static {
+fn inspector(shared: Restorable<u32>) -> impl Fn(&mut AppContext) -> Widget + 'static {
     let own = RefCell::new(None::<Restorable<u32>>);
     move |cx| {
         let own = own

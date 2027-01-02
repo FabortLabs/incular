@@ -25,6 +25,7 @@ internal object Permissions {
     private const val SETTINGS_ONLY = 1 shl 5
 
     private const val NOTIFICATIONS = 3
+    private const val MOTION = 5
     /** Apart from the codes a subclass of the activity is likely to use. */
     private const val FIRST_REQUEST = 0x1C00
     private const val STORE = "dev.incular.permissions"
@@ -44,6 +45,7 @@ internal object Permissions {
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         },
+        arrayOf("android.permission.ACTIVITY_RECOGNITION"),
     )
 
     /** The code whose prompt is open, and the activity that opened it until Android recreates it. */
@@ -53,6 +55,7 @@ internal object Permissions {
     private var explained = false
 
     fun flags(context: Context, activity: Activity?, code: Int): Int {
+        if (code == MOTION && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return DECLARED or GRANTED
         val names = names[code]
         if (names.last() !in declared(context)) return 0
         if (code == NOTIFICATIONS && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {

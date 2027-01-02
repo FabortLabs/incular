@@ -12,6 +12,7 @@ use std::{
 use futures_channel::oneshot;
 use incular::{
     foundation::{FlutterError, FlutterErrorDetails},
+    network::{self, Kind, Status},
     platform::AppLifecycleState,
     prelude::*,
     widgets::{BuildContext as WidgetContext, Builder},
@@ -444,6 +445,41 @@ fn returning_to_the_app_loads_stale_data_that_is_watched() {
         app.0.handle_app_lifecycle(AppLifecycleState::Resumed);
         assert!(server.calls().is_empty());
     }
+}
+
+#[test]
+fn a_network_that_is_back_loads_what_is_stale_or_failed() {
+    let wifi = Status::online(Some(Kind::Wifi), None);
+    let network = network::fake_status(wifi);
+    let (server, cache) = (Server::new(), QueryCache::new());
+    let (fresh, failed) = (Probe::default(), Probe::default());
+    let mut app = App::new(&cache, {
+        let (server, fresh, failed) = (server.clone(), fresh.clone(), failed.clone());
+        move || {
+            // Longer than this test takes.
+            let page = server.page(1).retry_delay(Duration::from_hours(1));
+            vec![fresh.watch(server.todos()), failed.watch(page)]
+        }
+    });
+    server.answer("todos", Ok(todos(["tea"])));
+    app.until_seen(&fresh, "tea");
+    for _ in 0..2 {
+        network.set(Status::offline());
+        server.answer("page 1", Err("offline".into()));
+        app.until_seen(&failed, "failed: offline");
+        server.calls();
+        app.frames();
+        assert!(server.calls().is_empty());
+        network.set(wifi);
+        app.until(|| server.is_waiting("page 1"));
+        assert_eq!(server.calls(), ["page 1"], "the other one is not stale");
+    }
+    server.answer("page 1", Ok(todos(["one"])));
+    app.until_seen(&failed, "one");
+    // Another kind of network brings nothing new.
+    network.set(Status::online(Some(Kind::Mobile), None));
+    app.frames();
+    assert!(server.calls().is_empty());
 }
 
 #[test]

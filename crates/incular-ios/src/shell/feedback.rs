@@ -1,11 +1,15 @@
 //! iOS system sounds and UIKit feedback generators, called on the main thread.
 
 use incular_mobile::MobileFeedback;
-use incular_platform::{HapticFeedbackType, SystemSoundType};
+use incular_platform::{
+    CapabilitySupport, HapticFeedbackType, SystemSoundType,
+    device::{DeviceError, post_to_ui_thread},
+    haptics::{Capabilities, install_host},
+};
 use objc2_foundation::MainThreadMarker;
 use objc2_ui_kit::{
-    UIImpactFeedbackGenerator, UIImpactFeedbackStyle, UINotificationFeedbackGenerator,
-    UINotificationFeedbackType, UISelectionFeedbackGenerator,
+    UIDevice, UIImpactFeedbackGenerator, UIImpactFeedbackStyle, UINotificationFeedbackGenerator,
+    UINotificationFeedbackType, UISelectionFeedbackGenerator, UIUserInterfaceIdiom,
 };
 
 #[link(name = "AudioToolbox", kind = "framework")]
@@ -25,6 +29,22 @@ pub(super) fn apply(request: MobileFeedback) {
         MobileFeedback::Sound(SystemSoundType::Alert) => {}
         MobileFeedback::Haptic(effect) => haptic(mtm, effect),
     }
+}
+
+/// Installs what answers `incular_platform::haptics`. Only iPhones have a
+/// Taptic Engine; UIKit keeps silent on other devices and does not tell.
+pub(super) fn install_haptics(mtm: MainThreadMarker) {
+    let is_phone = UIDevice::currentDevice(mtm).userInterfaceIdiom() == UIUserInterfaceIdiom::Phone;
+    let support = CapabilitySupport::from_supported(is_phone);
+    install_host(Capabilities::new(support), move |effect, reply| {
+        if !is_phone {
+            return reply.send(Err(DeviceError::Unsupported));
+        }
+        post_to_ui_thread(move || {
+            apply(MobileFeedback::Haptic(effect));
+            reply.send(Ok(()));
+        });
+    });
 }
 
 fn play_sound(id: u32) {

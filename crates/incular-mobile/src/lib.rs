@@ -18,6 +18,7 @@ pub mod accessibility;
 pub mod character_rects;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
+mod device_losses;
 mod entry;
 mod environment;
 mod feedback;
@@ -28,6 +29,7 @@ pub mod text_mirror;
 pub mod text_offsets;
 
 pub use delayed_frame_wake::DelayedFrameWake;
+pub use device_losses::DeviceLosses;
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
 pub use feedback::MobileFeedback;
@@ -135,6 +137,7 @@ enum FirstFrame {
 struct BoundWindow {
     id: WindowId,
     options: WindowOptions,
+    frame_pacer: incular_host::FramePacer,
     /// Present while the native surface exists. Android destroys surfaces
     /// while the activity lives (backgrounding, rotation in some modes), so
     /// the window outlives its surface.
@@ -155,6 +158,7 @@ pub struct MobileEngine {
     /// Attempts to get a renderer that failed in a row, and when to try next.
     renderer_failures: u32,
     renderer_retry_at: Option<Instant>,
+    device_losses: DeviceLosses,
     /// The native surface reported before the application asked for a
     /// window, applied when the window arrives.
     pending_surface: Option<(WindowSurfaceTarget, PhysicalSize, f64)>,
@@ -167,6 +171,10 @@ pub struct MobileEngine {
     /// Nobody sees the app. iOS ends the GPU work of an app in the
     /// background, so even a forced frame waits.
     hidden: bool,
+    exact_frame_rate_supported: bool,
+    active_contacts: Vec<(u64, u64)>,
+    continuing_frames: bool,
+
     /// The platform clipboard, installed on the window when it arrives.
     clipboard: Option<Box<dyn Clipboard>>,
     feedback: Rc<RefCell<Vec<MobileFeedback>>>,
@@ -183,8 +191,20 @@ impl MobileEngine {
     /// Starts an engine for `application`. `wake` must schedule
     /// [`Self::process_runtime_work`] on the main thread; it is called from
     /// Tokio worker threads when async work completes.
-    pub fn new(mut application: Application, wake: Arc<dyn RuntimeWake>) -> Self {
-        application.set_platform_capabilities(mobile_platform_capabilities());
+    pub fn new(application: Application, wake: Arc<dyn RuntimeWake>) -> Self {
+        Self::new_with_frame_rate_support(application, wake, false)
+    }
+
+    /// Creates a mobile engine with the native display-rate API availability.
+    pub fn new_with_frame_rate_support(
+        mut application: Application,
+        wake: Arc<dyn RuntimeWake>,
+        exact_frame_rate_supported: bool,
+    ) -> Self {
+        let mut capabilities = mobile_platform_capabilities();
+        capabilities.window.exact_frame_rate =
+            CapabilitySupport::from_supported(exact_frame_rate_supported);
+        application.set_platform_capabilities(capabilities);
         let launch =
             incular_platform::ApplicationActivation::Launch(application.launch_activation());
         application.handle_application_activation(launch);
@@ -195,12 +215,16 @@ impl MobileEngine {
             shared_gpu: None,
             renderer_failures: 0,
             renderer_retry_at: None,
+            device_losses: DeviceLosses::default(),
             pending_surface: None,
             environment: MobileEnvironment::default(),
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
             force_frame: false,
             first_frame: FirstFrame::Seen,
             hidden: false,
+            exact_frame_rate_supported,
+            active_contacts: Vec::new(),
+            continuing_frames: false,
             clipboard: None,
             feedback: Rc::default(),
             android_handwriting: None,
@@ -291,6 +315,7 @@ impl MobileEngine {
 
     /// The native surface was created or replaced.
     pub fn surface_created(&mut self, target: WindowSurfaceTarget, size: PhysicalSize, scale: f64) {
+        self.reset_frame_cadence();
         self.pending_surface = Some((target, size, scale));
         self.bind_pending_surface();
     }
@@ -318,6 +343,7 @@ impl MobileEngine {
     /// before this returns, as Android requires; the GPU device is kept.
     pub fn surface_destroyed(&mut self) {
         self.pending_surface = None;
+        self.reset_frame_cadence();
         self.renderer_retry_at = None;
         if let Some(shared) = &self.shared_gpu {
             // Video frames and the like need not stay in memory meanwhile.
@@ -360,7 +386,41 @@ impl MobileEngine {
             state,
             AppLifecycleState::Resumed | AppLifecycleState::Inactive
         );
+        if state != AppLifecycleState::Resumed {
+            self.active_contacts.clear();
+        }
+        if self.hidden {
+            self.reset_frame_cadence();
+        }
         self.application.handle_app_lifecycle(state);
+    }
+
+    fn reset_frame_cadence(&mut self) {
+        self.active_contacts.clear();
+        self.continuing_frames = false;
+        if let Some(window) = &mut self.window {
+            window.frame_pacer.reset();
+        }
+    }
+
+    /// Native rate preference while there is an active contact or ongoing
+    /// frame demand from a completed frame. Idle/hidden/detached surfaces
+    /// return Automatic, letting the OS release the rate vote.
+    #[must_use]
+    pub fn native_frame_rate(&self) -> incular_platform::FrameRatePreference {
+        use incular_platform::FrameRatePreference::Automatic;
+        let Some(window) = &self.window else {
+            return Automatic;
+        };
+        if window.frame_pacer.preference() == Automatic {
+            return Automatic;
+        }
+        window.frame_pacer.native_preference(
+            self.exact_frame_rate_supported,
+            !self.hidden && window.surface.is_some(),
+            self.continuing_frames && self.application.frame_requested(window.id),
+            !self.active_contacts.is_empty(),
+        )
     }
 
     /// Waits for the GPU to finish the frames it was given. iOS ends an app
@@ -388,6 +448,18 @@ impl MobileEngine {
 
     /// Forwards one touch contact, or a mouse or stylus hover sample.
     pub fn touch(&mut self, sample: TouchSample) {
+        let contact = (sample.device, sample.pointer);
+        if !self.hidden {
+            match sample.phase {
+                PointerPhase::Down if !self.active_contacts.contains(&contact) => {
+                    self.active_contacts.push(contact)
+                }
+                PointerPhase::Up | PointerPhase::Cancel => {
+                    self.active_contacts.retain(|id| *id != contact)
+                }
+                _ => {}
+            }
+        }
         let scale = self.metrics.scale_factor as f32;
         let event = InputEvent::PointerWithMetadata {
             pointer: sample.pointer,
@@ -440,13 +512,17 @@ impl MobileEngine {
         if let Some(window) = self.window.as_mut() {
             if let Some(surface) = &mut window.surface {
                 match &event {
-                    PlatformEvent::InputAt { time, .. } => surface.note_input_at(*time),
+                    PlatformEvent::InputAt { time, .. } => {
+                        window.frame_pacer.reset();
+                        surface.note_input_at(*time);
+                    }
                     PlatformEvent::Input(_)
                     | PlatformEvent::KeyboardInput { .. }
                     | PlatformEvent::TextInputAction(_)
                     | PlatformEvent::TextInputActionForClient { .. }
                     | PlatformEvent::TextEditingState(_)
                     | PlatformEvent::TextEditingStateForClient { .. } => {
+                        window.frame_pacer.reset();
                         surface.note_input_at(Instant::now())
                     }
                     _ => {}
@@ -732,6 +808,15 @@ impl MobileEngine {
         if !wanted || !surface.retry().attempt_due(now) {
             return surface.retry().retry_at().is_some();
         }
+        if window
+            .frame_pacer
+            .wait_until(now, wanted, self.force_frame)
+            .is_some()
+            && !self.application.window_has_urgent_frame_work(id, now)
+        {
+            return true;
+        }
+        window.frame_pacer.admitted(now);
         self.force_frame = false;
         self.application.note_frame_requested(id);
         if self.application.simulation_capture_pending(id) {
@@ -745,7 +830,10 @@ impl MobileEngine {
             Ok(Some((list, _))) => {
                 let outcome = surface.present_at(&mut self.application, list, now);
                 if let PresentOutcome::Failed(error) = &outcome {
-                    tracing::error!("Incular renderer error: {error}");
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-mobile",
+                        format!("Incular renderer error: {error}"),
+                    );
                 }
                 // A launch screen must not hide an app that cannot draw.
                 if self.first_frame == FirstFrame::Awaited
@@ -759,7 +847,10 @@ impl MobileEngine {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                tracing::error!("Incular runtime error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-mobile",
+                    format!("Incular runtime error: {error}"),
+                );
                 self.application
                     .fail_simulation_frame(id, error.to_string());
             }
@@ -771,7 +862,11 @@ impl MobileEngine {
         {
             renderer.trim_idle();
         }
-        self.application.frame_requested(id) || surface.retry().retry_at().is_some()
+        self.continuing_frames = self.application.frame_requested(id);
+        if !self.continuing_frames {
+            window.frame_pacer.reset();
+        }
+        self.continuing_frames || surface.retry().retry_at().is_some()
     }
 
     /// Whether the runtime has work for the next frame callback.
@@ -834,9 +929,25 @@ impl MobileEngine {
             let _ = self.application.close_window(id);
             return;
         }
+        let preference = if options
+            .frame_rate
+            .supported(self.exact_frame_rate_supported)
+        {
+            options.frame_rate
+        } else {
+            let _ = self.application.record_platform_operation_error(
+                id,
+                PlatformOperationError::with_context(
+                    incular_platform::PlatformOperationErrorKind::Unsupported,
+                    "native exact frame-rate preference requires Android 11 or iOS 15",
+                ),
+            );
+            incular_platform::FrameRatePreference::Automatic
+        };
         self.window = Some(BoundWindow {
             id,
             options,
+            frame_pacer: incular_host::FramePacer::new(preference),
             surface: None,
         });
         if let Some(sound) = self.application.window_system_sound(id) {
@@ -870,6 +981,14 @@ impl MobileEngine {
         let mut supported = true;
         if command.operation == incular_platform::WindowOperation::RequestRedraw {
             self.force_frame = true;
+        } else if let incular_platform::WindowOperation::SetFrameRate(preference) =
+            command.operation
+        {
+            supported = preference.supported(self.exact_frame_rate_supported)
+                && self.window.as_mut().is_some_and(|window| {
+                    window.frame_pacer.set_preference(preference);
+                    true
+                });
         } else if let Some(command) = SystemChromeCommand::from_operation(command.operation) {
             self.system_chrome.push(command);
         } else {
@@ -899,14 +1018,22 @@ impl MobileEngine {
             .as_ref()
             .is_some_and(|shared| shared.gpu().is_lost());
         if lost {
-            tracing::error!("Incular lost the GPU device and makes a new one");
+            incular_core::FlutterError::report_unhandled(
+                "incular-mobile",
+                "Incular lost the GPU device and makes a new one",
+            );
             if let Some(window) = self.window.as_mut() {
                 window.surface = None;
             }
             // Also asks the sources of external textures to let go of it.
             self.shared_gpu = None;
+            let delay = self.device_losses.note(now);
+            if delay.is_some() && SharedGpuContext::give_up_backend() {
+                tracing::warn!("the GPU devices of this driver do not last; trying another one");
+            }
+            self.renderer_retry_at = Some(now + delay.unwrap_or_default());
         }
-        if lost || self.renderer_retry_at.is_some_and(|at| at <= now) {
+        if self.renderer_retry_at.is_some_and(|at| at <= now) {
             self.renderer_retry_at = None;
             self.bind_pending_surface();
         }
@@ -922,31 +1049,45 @@ impl MobileEngine {
         // The old renderer must go before a new surface is created for the
         // same native window.
         window.surface = None;
-        let created = pollster::block_on(incular_host::create_renderer(
-            self.shared_gpu.clone(),
-            target,
-            size,
-            window.options.transparency_mode,
-            window.options.background_color,
-        ));
-        let (renderer, shared) = match created {
-            Ok(created) => created,
-            Err(error) => {
-                tracing::error!("Incular renderer initialization failed: {error}");
+        let (renderer, shared) = loop {
+            // A device that cannot draw on the screen is dropped here, and
+            // its hold on the native window with it.
+            let existing = self.shared_gpu.take();
+            let new_device = existing.is_none();
+            let created = pollster::block_on(incular_host::create_renderer(
+                existing,
+                target.clone(),
+                size,
+                window.options.transparency_mode,
+                window.options.background_color,
+            ));
+            let error = match created {
+                Ok(created) => break created,
+                Err(error) => error,
+            };
+            // Another driver may work. The device of before tells nothing of
+            // its driver, so a new one gets a try first.
+            if new_device && !SharedGpuContext::give_up_backend() {
+                incular_core::FlutterError::report_unhandled(
+                    "incular-mobile",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 // A driver that restarts may need a moment.
                 let delay = Duration::from_millis(100 << self.renderer_failures.min(6));
                 self.renderer_retry_at = Some(Instant::now() + delay);
                 self.renderer_failures = self.renderer_failures.saturating_add(1);
                 return;
             }
+            tracing::warn!("Incular tries another graphics driver: {error}");
         };
         self.renderer_failures = 0;
         self.renderer_retry_at = None;
         self.first_frame = FirstFrame::Awaited;
-        self.shared_gpu.get_or_insert(shared);
+        self.shared_gpu = Some(shared);
         let metrics = WindowMetrics::new(size, scale);
         // The embedder presents on the platform's frame callback thread; a
         // compositor thread is not wired up on mobile yet (ROADMAP.md).
+        window.frame_pacer.reset();
         window.surface = Some(HostSurface::new(window.id, renderer, metrics));
         let id = window.id;
         self.application

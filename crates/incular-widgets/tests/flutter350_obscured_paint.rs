@@ -3,17 +3,21 @@
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Offset, Size};
 use incular_rendering::PaintCommand;
-use incular_text::TextAffinity;
+use incular_text::{TextAffinity, TextSelection};
 use incular_widgets::{
     EditableText, TextEditingController,
     internal::{ElementId, WidgetTree},
 };
 
 fn editor(text: &str, obscured: bool) -> (WidgetTree, ElementId) {
+    mount(TextEditingController::with_text(text), obscured)
+}
+
+fn mount(controller: TextEditingController, obscured: bool) -> (WidgetTree, ElementId) {
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
-            EditableText::new(TextEditingController::with_text(text))
+            EditableText::new(controller)
                 .text_direction(TextDirection::Ltr)
                 .obscure_text(obscured)
                 .into(),
@@ -188,4 +192,22 @@ fn a_custom_mask_uses_the_selected_glyph_without_losing_the_retained_editor() {
 #[should_panic(expected = "obscuring character must be one UTF-16 code unit")]
 fn a_surrogate_pair_is_not_a_single_mask_glyph() {
     let _ = EditableText::new(TextEditingController::new()).obscuring_character('🙂');
+}
+
+/// The mask of a composition counts the units that it leaves and adds, not
+/// the characters.
+#[test]
+fn a_composition_masks_the_text_it_would_make() {
+    for (text, selected, preedit, units) in [
+        ("é👩‍💻z", TextSelection::collapsed(2), "あ", 8),
+        ("é👩‍💻z", TextSelection::new(13, 2), "👍a", 5),
+        ("abc", TextSelection::new(0, 3), "é", 1),
+        ("", TextSelection::collapsed(0), "👍", 2),
+    ] {
+        let controller = TextEditingController::with_text(text);
+        controller.set_selection(selected);
+        controller.set_preedit(preedit, None);
+        let (mut tree, _) = mount(controller, true);
+        assert_eq!(glyphs(&mut tree).len(), units, "{text} with {preedit}");
+    }
 }

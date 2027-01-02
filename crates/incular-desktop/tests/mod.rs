@@ -18,6 +18,8 @@ mod backdrop_result_reuse;
 mod clipboard_failure;
 #[path = "clipboard_plan.rs"]
 mod clipboard_plan;
+#[path = "content_protection.rs"]
+mod content_protection;
 #[path = "devtools_inspect.rs"]
 mod devtools_inspect;
 #[path = "devtools_launch.rs"]

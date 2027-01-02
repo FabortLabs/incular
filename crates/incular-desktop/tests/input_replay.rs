@@ -2,6 +2,9 @@ use incular_desktop::winit_adapter;
 #[path = "../src/input.rs"]
 mod input;
 #[allow(dead_code)]
+#[path = "../src/pen_input.rs"]
+mod pen_input;
+#[allow(dead_code)]
 #[path = "../src/pointer.rs"]
 mod pointer;
 use incular_config::Constraints;
