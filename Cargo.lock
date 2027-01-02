@@ -174,7 +174,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -861,7 +861,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -1729,7 +1729,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "once_cell",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "windows-sys 0.59.0",
  "x11rb",
  "xkeysym",
@@ -1777,7 +1777,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "windows",
 ]
 
@@ -2429,7 +2429,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-local-authentication",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2456,7 +2456,7 @@ dependencies = [
  "pollster",
  "serde",
  "smallvec",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2532,7 +2532,7 @@ dependencies = [
  "sha2",
  "similar",
  "tempfile",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "toml",
  "ureq",
 ]
@@ -2592,7 +2592,7 @@ dependencies = [
  "incular-core",
  "incular-messages",
  "js-sys",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wasm-bindgen",
 ]
 
@@ -2611,7 +2611,7 @@ dependencies = [
  "incular-text",
  "incular-widgets",
  "smart-default",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "typed-builder",
 ]
 
@@ -2641,7 +2641,7 @@ dependencies = [
  "smallvec",
  "stacker",
  "subsecond",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
@@ -2703,7 +2703,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tray-icon",
  "tungstenite",
  "url",
@@ -2727,7 +2727,7 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "tokio-tungstenite",
  "toml",
@@ -2823,7 +2823,7 @@ version = "0.1.6"
 dependencies = [
  "criterion",
  "incular-core",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -2877,7 +2877,7 @@ dependencies = [
  "png",
  "sha2",
  "smart-default",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "ureq",
  "url",
@@ -3118,7 +3118,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "typed-builder",
  "url",
 ]
@@ -3152,7 +3152,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -3201,7 +3201,7 @@ dependencies = [
  "krilla",
  "kurbo",
  "skrifa 0.44.0",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tiny-skia 0.12.0",
 ]
 
@@ -3234,7 +3234,7 @@ dependencies = [
  "incular-core",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "url",
  "wasm-bindgen",
  "web-sys",
@@ -3348,7 +3348,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tempfile",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "tracing",
  "wasm-bindgen",
@@ -3408,7 +3408,7 @@ dependencies = [
  "incular-config",
  "incular-core",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -3617,7 +3617,7 @@ dependencies = [
  "serde_json",
  "skrifa 0.44.0",
  "tempfile",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tokio",
  "tokio-tungstenite",
  "toml",
@@ -3716,7 +3716,7 @@ dependencies = [
  "serde_json",
  "tar",
  "tempfile",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "ureq",
  "url",
  "windows",
@@ -3745,7 +3745,7 @@ dependencies = [
  "ndk",
  "objc2-core-foundation",
  "objc2-core-video",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3775,7 +3775,7 @@ dependencies = [
  "incular-widgets",
  "js-sys",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3812,7 +3812,7 @@ dependencies = [
  "postcard",
  "self_cell",
  "skrifa 0.44.0",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wasm-bindgen",
  "web-sys",
  "wgpu",
@@ -3854,7 +3854,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "smart-default",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tracing",
  "typed-builder",
  "url",
@@ -3993,7 +3993,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "walkdir",
  "windows-link",
 ]
@@ -4391,7 +4391,7 @@ dependencies = [
  "scroll",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4450,7 +4450,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "once_cell",
  "png",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "windows-sys 0.61.2",
 ]
 
@@ -4497,7 +4497,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "serde",
  "spirv",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "unicode-ident",
 ]
 
@@ -4511,7 +4511,7 @@ dependencies = [
  "indexmap",
  "rustc-hash 1.1.0",
  "serde",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4533,7 +4533,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "versions",
  "wfd",
  "which",
@@ -5695,7 +5695,7 @@ dependencies = [
  "log",
  "process-reader",
  "serde",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5965,7 +5965,7 @@ checksum = "a4e608c6638b9c18977b00b475ac1f28d14e84b27d8d42f70e0bf1e3dec127ac"
 dependencies = [
  "getrandom 0.2.17",
  "libredox",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -6571,7 +6571,7 @@ dependencies = [
  "memmap2",
  "serde",
  "subsecond-types",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -6695,11 +6695,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.20"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec86235f5fcc2a73650310756d2ac5b138a5780bbbdfae3eeccec992c435ba4f"
+checksum = "9e8694ddce8283bcba300341399ee0ec1700ca7765170f9b03f85e5ec829a35c"
 dependencies = [
- "thiserror-impl 2.0.20",
+ "thiserror-impl 2.0.32",
 ]
 
 [[package]]
@@ -6715,13 +6715,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.20"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc04cd3e1236dd4a98afca4569f2deb3f120e5422a4023be2cb683f8486292af"
+checksum = "dfb610aeb9fc84e5366be6490386efb0ea1525a3a194ddb143c6b2bfe6478a79"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.3",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -6978,7 +6979,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "once_cell",
  "png",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "windows-sys 0.61.2",
 ]
 
@@ -7513,7 +7514,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
@@ -7605,7 +7606,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -7633,7 +7634,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a15a635a2a2ec0b9787589f17dbbffaa7960e779bcf0348a67f73c3e7665f9eb"
 dependencies = [
  "parking_lot",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "wgpu",
 ]
 
@@ -7996,7 +7997,7 @@ dependencies = [
  "log",
  "os_pipe",
  "rustix 1.1.4",
- "thiserror 2.0.20",
+ "thiserror 2.0.32",
  "tree_magic_mini",
  "wayland-backend",
  "wayland-client",
