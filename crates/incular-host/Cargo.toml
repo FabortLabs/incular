@@ -51,11 +51,27 @@ objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "N
 objc2-user-notifications = { workspace = true, features = ["UNNotificationSettings", "UNNotificationSound"], optional = true }
 tracing = { workspace = true, optional = true }
 
+# The agent listens on a socket, which a browser page can't.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = { workspace = true, optional = true }
+incular-devtools = { workspace = true, optional = true }
+incular-devtools-protocol = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-graphics = { workspace = true }
 
 [features]
-devtools = ["incular-runtime/devtools"]
+devtools = [
+    "dep:base64",
+    "dep:incular-devtools",
+    "dep:incular-devtools-protocol",
+    "dep:incular-widgets",
+    "dep:serde_json",
+    "incular-runtime/devtools",
+    "incular-wgpu/gpu-profiling",
+    "incular-widgets/devtools",
+]
 # What the shells' players of videos and sounds share: AVPlayer on
 # macOS and iOS, and the way of events between threads elsewhere.
 media = [
@@ -77,3 +93,5 @@ permission-notifications = ["dep:objc2-user-notifications"]
 [dev-dependencies]
 # Headless renderers in tests need a native backend; shells pick theirs.
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
+pollster = { workspace = true }
+tungstenite = { workspace = true }

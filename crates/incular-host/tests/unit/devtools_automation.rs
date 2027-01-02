@@ -1,5 +1,5 @@
 use super::*;
-use crate::devtools_runner::{DevToolsState, RendererMemory};
+use crate::devtools::runner::{DevToolsState, RendererMemory};
 use incular_config::{Constraints, ContentSensitivity};
 use incular_core::Size;
 use incular_devtools::{discovery::list_sessions, session::SessionConfig};
@@ -169,8 +169,8 @@ fn live_automation_roundtrip_and_privacy() {
         pollster::block_on(incular_wgpu::WgpuRenderer::new_headless()).expect("headless WGPU");
     let size = incular_platform::PhysicalSize::new(320, 240);
     gpu.resize(size);
-    let mut compositor = incular_host::Compositor::new(|| {}).unwrap();
-    let mut surface = incular_host::HostSurface::threaded(
+    let mut compositor = crate::Compositor::new(|| {}).unwrap();
+    let mut surface = crate::HostSurface::threaded(
         window,
         gpu,
         incular_platform::WindowMetrics::new(size, 1.),

@@ -266,5 +266,5 @@ async fn screenshot(shot: Screenshot, max_side: u32) -> AutomationResponse {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/devtools_automation.rs"]
+#[path = "../../tests/unit/devtools_automation.rs"]
 mod tests;

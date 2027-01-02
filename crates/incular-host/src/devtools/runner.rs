@@ -2,7 +2,7 @@
 //! debug overlays drawn OUTSIDE the widget tree (compositor-only), and
 //! Select Widget input interception.
 
-use crate::devtools_overlay::{self, FrameSample};
+use super::overlay::{self, FrameSample};
 use incular_core::{PRIMARY_POINTER_BUTTON, PointerPhase, time::Instant};
 use incular_devtools::AgentHandle;
 use incular_devtools::commands::UiCommand;
@@ -94,7 +94,7 @@ struct InspectionPress {
 #[derive(Default)]
 pub struct DevToolsState {
     agent: Option<AgentHandle>,
-    automation: crate::devtools_automation::AutomationState,
+    automation: super::automation::AutomationState,
     /// Extension calls that answer with a later frame.
     pending_extensions: Vec<(
         incular_runtime::ServiceExtensionReply,
@@ -231,7 +231,7 @@ impl DevToolsState {
 
     /// A closed or unfocused native window will not finish this selection
     /// gesture normally and must not retain it into the next activation.
-    pub(crate) fn abandon_window_inspection(&mut self, window: WindowId) -> bool {
+    pub fn abandon_window_inspection(&mut self, window: WindowId) -> bool {
         self.inspection_presses
             .retain(|press| press.window != window);
         self.cancel_inspection(window)
@@ -930,7 +930,7 @@ impl DevToolsState {
     /// Records one presented frame for the performance overlay.
     pub fn record_frame_sample(&mut self, window: incular_platform::WindowId, sample: FrameSample) {
         let history = self.frame_history.entry(window).or_default();
-        if history.len() == devtools_overlay::PERFORMANCE_HISTORY {
+        if history.len() == overlay::PERFORMANCE_HISTORY {
             history.pop_front();
         }
         history.push_back(sample);
@@ -998,7 +998,7 @@ impl DevToolsState {
         window_size: incular_core::Size,
         list: &mut incular_rendering::DisplayList,
     ) {
-        use devtools_overlay::{chrome_highlight, fill, inset, outline, with_alpha};
+        use overlay::{chrome_highlight, fill, inset, outline, with_alpha};
         let highlight = self.highlight.as_ref().filter(|node| node.window == window);
         // Adjacent Rect commands are consumed by the renderer's existing
         // rect-instance batch. This is one diagnostic display-list pass, not
@@ -1053,8 +1053,8 @@ impl DevToolsState {
                 if entry.generation == u8::MAX {
                     continue;
                 }
-                let color = devtools_overlay::RAINBOW
-                    [usize::from(entry.generation) % devtools_overlay::RAINBOW.len()];
+                let color =
+                    overlay::RAINBOW[usize::from(entry.generation) % overlay::RAINBOW.len()];
                 outline(list, entry.bounds, 2., color);
             }
         }
@@ -1104,13 +1104,13 @@ impl DevToolsState {
         {
             chrome_highlight(list, bounds, content);
             if let Some(label) = label {
-                devtools_overlay::label_chip(list, window_size, bounds, label);
+                overlay::label_chip(list, window_size, bounds, label);
             }
         }
         if self.options.contains(&DebugOption::PerformanceOverlay)
             && let Some(history) = self.frame_history.get(&window)
         {
-            devtools_overlay::performance_overlay(list, window_size, history);
+            overlay::performance_overlay(list, window_size, history);
         }
         if self.is_selecting(window) {
             // The whole window is captured while picking; make that visible.
@@ -1135,7 +1135,7 @@ impl DevToolsState {
         window: incular_platform::WindowId,
         list: &mut incular_rendering::DisplayList,
     ) {
-        use devtools_overlay::{contains, fill, inset, outline, with_alpha};
+        use overlay::{contains, fill, inset, outline, with_alpha};
         let Some(flashes) = self.phase_flashes.get(&window) else {
             return;
         };
@@ -1609,6 +1609,17 @@ pub struct RendererMemory {
 impl RendererMemory {
     /// How many layer textures a snapshot lists.
     pub const LAYER_LIMIT: usize = 24;
+
+    /// The memory of the renderers that `surfaces` hold, which share `shared`.
+    pub fn of_surfaces<'a>(
+        shared: Option<&incular_wgpu::SharedGpuContext>,
+        surfaces: impl Iterator<Item = &'a crate::HostSurface>,
+    ) -> Self {
+        let renderers: Vec<_> = surfaces
+            .filter_map(crate::HostSurface::attached_renderer)
+            .collect();
+        Self::gather(shared, renderers.iter().map(|renderer| &**renderer))
+    }
 
     /// Gathers the memory of `renderers`, which share `shared`.
     pub fn gather<'a>(

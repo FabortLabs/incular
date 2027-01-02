@@ -246,14 +246,10 @@ impl RuntimeWake for DesktopWake {
         let _ = self.0.send_event(RuntimeWakeEvent::Runtime);
     }
 }
-#[cfg(feature = "devtools")]
-mod devtools_automation;
 /// Runs an application built with Incular's declarative root API. Button
 /// callbacks are dispatched by `Runtime`; the legacy action callback is empty.
 #[cfg(feature = "devtools")]
-pub mod devtools_overlay;
-#[cfg(feature = "devtools")]
-pub mod devtools_runner;
+pub use incular_host::devtools::{overlay as devtools_overlay, runner as devtools_runner};
 #[cfg(feature = "hot-reload")]
 pub mod hot_reload;
 
@@ -2388,14 +2384,8 @@ impl DesktopHost {
                     self.devtools_state.frame_update(&self.application, id);
                     let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
                     self.devtools_state.log_memory(&self.application, &|| {
-                        let renderers = windows
-                            .values()
-                            .filter_map(|state| state.surface.attached_renderer())
-                            .collect::<Vec<_>>();
-                        devtools_runner::RendererMemory::gather(
-                            shared,
-                            renderers.iter().map(|renderer| &**renderer),
-                        )
+                        let surfaces = windows.values().map(|state| &state.surface);
+                        devtools_runner::RendererMemory::of_surfaces(shared, surfaces)
                     });
                     self.devtools_state
                         .paint_overlay(id, metrics.logical_size(), &mut list);
@@ -3915,14 +3905,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::DevTools => {
                 let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
                 let _ = self.devtools_state.drain(&mut self.application, &|| {
-                    let renderers = windows
-                        .values()
-                        .filter_map(|state| state.surface.attached_renderer())
-                        .collect::<Vec<_>>();
-                    devtools_runner::RendererMemory::gather(
-                        shared,
-                        renderers.iter().map(|renderer| &**renderer),
-                    )
+                    let surfaces = windows.values().map(|state| &state.surface);
+                    devtools_runner::RendererMemory::of_surfaces(shared, surfaces)
                 });
             }
             #[cfg(feature = "hot-reload")]

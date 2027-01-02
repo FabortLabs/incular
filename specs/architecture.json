@@ -558,6 +558,8 @@
       "allowed_dependencies": [
         "incular-config",
         "incular-core",
+        "incular-devtools",
+        "incular-devtools-protocol",
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
