@@ -92,13 +92,15 @@ fn messages(ui: &Ui, choice: &Signal<usize>) -> Widget {
 }
 
 fn formats(ui: &Ui) -> Widget {
+    let day = CalendarDate::new(2026, 8, 18).expect("a day");
+    let noon = ClockTime::new(12, 0, 0).expect("a time");
     let mut rows = Vec::new();
     for (tag, name) in FORMATTED {
+        // `cx.formats()` gives those of the user.
         let locale = locale(tag);
-        let number =
-            LocaleResolver::format_integer(&locale, 1_000_007).expect("ICU's data for numbers");
-        let date =
-            LocaleResolver::format_iso_date(&locale, 2026, 8, 18).expect("ICU's data for dates");
+        let formats = Formats::for_locale(&locale, false);
+        let number = [formats.number(1_000_007), formats.percent(0.125, 1)].join("   ");
+        let date = [formats.date(day, DateStyle::Full), formats.time(noon)].join("   ");
         let direction = LocaleResolver::text_direction(&locale);
         if !rows.is_empty() {
             rows.push(ui.divider());
@@ -119,7 +121,7 @@ fn formats(ui: &Ui) -> Widget {
     }
     ui.section(
         "Numbers and dates",
-        "The same number and the same day in five languages.",
+        "The same numbers, day and time in five languages.",
         ui.stack(rows),
     )
 }

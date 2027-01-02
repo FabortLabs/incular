@@ -2,17 +2,19 @@
 //! `incular` facade generates them.
 
 use std::{
-    cell::OnceCell,
     collections::HashMap,
     fmt::{self, Display, Write as _},
     rc::Rc,
 };
 
-use icu_decimal::{DecimalFormatter, input::Decimal};
+use icu_decimal::{
+    DecimalFormatter,
+    input::{Decimal, SignDisplay},
+};
 use icu_plurals::{PluralCategory, PluralRules};
 use incular_messages::{Cases, Kind, Part, Parts, Signature, method_name, plain_text};
 
-use crate::{Locale, LocaleResolver};
+use crate::{Formats, Locale, LocaleResolver};
 
 /// A number in a translated text. Integers and floats convert into it.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,10 +22,53 @@ pub struct MessageNumber(Result<Decimal, f64>);
 
 impl MessageNumber {
     /// `value` rounded to this many digits after the separator, for an amount
-    /// such as 5.50.
+    /// such as 5.50. What rounds to zero has no minus.
     #[must_use]
     pub fn with_digits(value: f64, digits: usize) -> Self {
-        Self(format!("{value:.digits$}").parse().map_err(|_| value))
+        Self::from(value).rounded(digits)
+    }
+
+    /// A share of one in hundredths, rounded like [`Self::with_digits`].
+    pub(crate) fn percentage(share: f64, digits: usize) -> Self {
+        let hundredths = Self::from(share).0.map(|mut number| {
+            number.absolute.multiply_pow10(2);
+            number.absolute.trim_start();
+            number
+        });
+        Self(hundredths).rounded(digits)
+    }
+
+    /// Goes by the digits that the number prints with: 1.005 becomes 1.01,
+    /// though the nearest float is a little less.
+    fn rounded(self, digits: usize) -> Self {
+        // No float prints with more digits than this, far from the limit.
+        let end = -i16::try_from(digits).unwrap_or(i16::MAX);
+        Self(self.0.map(|mut number| {
+            // `round` takes half to the even neighbour; people go up.
+            if number.absolute.digit_at(end - 1) >= 5 {
+                number.absolute.expand(end);
+            } else {
+                number.absolute.trunc(end);
+            }
+            number.absolute.pad_end(end);
+            number.with_sign_display(SignDisplay::Negative)
+        }))
+    }
+
+    pub(crate) fn write(&self, output: &mut String, formatter: Option<&DecimalFormatter>) {
+        match (&self.0, formatter) {
+            (Ok(number), Some(formatter)) => write!(output, "{}", formatter.format(number)),
+            (Ok(number), None) => write!(output, "{number}"),
+            (Err(number), _) => write!(output, "{number}"),
+        }
+        .expect("writing to a string");
+    }
+
+    pub(crate) fn category(&self, rules: Option<&PluralRules>) -> PluralCategory {
+        match (&self.0, rules) {
+            (Ok(number), Some(rules)) => rules.category_for(number),
+            _ => PluralCategory::Other,
+        }
     }
 }
 
@@ -100,12 +145,7 @@ impl MessageSet {
     /// texts of `es` have the numbers of Mexico for someone there.
     #[must_use]
     pub fn regional(&self, language: usize, preferred: &[&Locale]) -> Locale {
-        let locale = self.locale(language);
-        let regional = preferred.iter().find(|wanted| {
-            (wanted.id.region.is_some() || !wanted.extensions.is_empty())
-                && LocaleResolver::same_writing(wanted, &locale)
-        });
-        regional.map_or(locale, |&wanted| wanted.clone())
+        LocaleResolver::regional(self.locale(language), preferred.iter().copied())
     }
 
     /// The locale of a language.
@@ -175,34 +215,37 @@ type Loaded = Rc<[Option<Box<str>>]>;
 /// The texts of an application in one language.
 pub struct MessageLanguage {
     locale: Locale,
-    /// The locale whose digits and separators numbers have.
-    regional: Locale,
     base: &'static [&'static str],
     /// Loaded texts by index; `None` where the first language steps in.
     loaded: Option<Loaded>,
-    numbers: OnceCell<Option<DecimalFormatter>>,
-    cardinal: OnceCell<Option<PluralRules>>,
-    ordinal: OnceCell<Option<PluralRules>>,
+    /// For the plural rules of the texts.
+    rules: Rc<Formats>,
+    /// For the digits and separators of the user's region.
+    numbers: Rc<Formats>,
 }
 
 impl MessageLanguage {
     fn new(locale: Locale, base: &'static [&'static str], loaded: Option<Loaded>) -> Self {
+        let formats = Formats::for_locale(&locale, false);
         Self {
-            regional: locale.clone(),
             locale,
             base,
             loaded,
-            numbers: OnceCell::new(),
-            cardinal: OnceCell::new(),
-            ordinal: OnceCell::new(),
+            rules: formats.clone(),
+            numbers: formats,
         }
     }
 
     /// The same texts with the numbers of another region.
     #[must_use]
-    pub fn with_region(&self, regional: Locale) -> Self {
-        let texts = Self::new(self.locale.clone(), self.base, self.loaded.clone());
-        Self { regional, ..texts }
+    pub fn with_region(&self, regional: &Locale) -> Self {
+        Self {
+            locale: self.locale.clone(),
+            base: self.base,
+            loaded: self.loaded.clone(),
+            rules: self.rules.clone(),
+            numbers: Formats::for_locale(regional, false),
+        }
     }
 
     #[must_use]
@@ -244,7 +287,7 @@ impl MessageLanguage {
                 }
                 Part::Count => {
                     if let Some(count) = count {
-                        self.write_number(output, count);
+                        self.numbers.write_number(output, count);
                     }
                     continue;
                 }
@@ -256,11 +299,11 @@ impl MessageLanguage {
             };
             match (kind, argument) {
                 (Kind::Plural(cases), MessageArgument::Number(number)) => {
-                    let case = self.plural(&cases, number, &self.cardinal, false);
+                    let case = self.plural(&cases, number, Formats::cardinal);
                     self.write(output, case, Some(number), arguments);
                 }
                 (Kind::Ordinal(cases), MessageArgument::Number(number)) => {
-                    let case = self.plural(&cases, number, &self.ordinal, true);
+                    let case = self.plural(&cases, number, Formats::ordinal_category);
                     self.write(output, case, Some(number), arguments);
                 }
                 (Kind::Select(cases), MessageArgument::Choice(choice)) => {
@@ -271,21 +314,9 @@ impl MessageLanguage {
                     write!(output, "{text}").expect("writing to a string");
                 }
                 (_, MessageArgument::Choice(text)) => output.push_str(text),
-                (_, MessageArgument::Number(number)) => self.write_number(output, number),
+                (_, MessageArgument::Number(number)) => self.numbers.write_number(output, number),
             }
         }
-    }
-
-    fn write_number(&self, output: &mut String, number: &MessageNumber) {
-        let formatter = self.numbers.get_or_init(|| {
-            DecimalFormatter::try_new(self.regional.clone().into(), Default::default()).ok()
-        });
-        match (&number.0, formatter) {
-            (Ok(number), Some(formatter)) => write!(output, "{}", formatter.format(number)),
-            (Ok(number), None) => write!(output, "{number}"),
-            (Err(number), _) => write!(output, "{number}"),
-        }
-        .expect("writing to a string");
     }
 
     /// The pattern for `number`: its own case such as `=0`, that of its
@@ -294,14 +325,13 @@ impl MessageLanguage {
         &self,
         cases: &Cases<'a>,
         number: &MessageNumber,
-        rules: &OnceCell<Option<PluralRules>>,
-        ordinal: bool,
+        category: fn(&Formats, &MessageNumber) -> PluralCategory,
     ) -> &'a str {
-        let Ok(number) = &number.0 else {
+        let Ok(exact) = &number.0 else {
             return find(cases, "other").unwrap_or_default();
         };
         // 0.00 is 0 here, though it may be another plural category.
-        let mut value = number.clone();
+        let mut value = exact.clone();
         value.absolute.trim_end();
         let exact = cases.clone().flatten().find_map(|(case, pattern)| {
             let case: u64 = case.strip_prefix('=')?.parse().ok()?;
@@ -312,18 +342,7 @@ impl MessageLanguage {
         if let Some(exact) = exact {
             return exact;
         }
-        let rules = rules.get_or_init(|| {
-            let locale = self.locale.clone().into();
-            if ordinal {
-                PluralRules::try_new_ordinal(locale).ok()
-            } else {
-                PluralRules::try_new_cardinal(locale).ok()
-            }
-        });
-        let category = rules
-            .as_ref()
-            .map_or(PluralCategory::Other, |rules| rules.category_for(number));
-        let case = match category {
+        let case = match category(&self.rules, number) {
             PluralCategory::Zero => "zero",
             PluralCategory::One => "one",
             PluralCategory::Two => "two",

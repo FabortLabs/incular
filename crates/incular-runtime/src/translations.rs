@@ -312,7 +312,7 @@ impl Translations {
         let regions = &mut shelf.borrow_mut().regions;
         let regional = regions
             .entry(wanted.clone())
-            .or_insert_with(|| Rc::new(texts.with_region(wanted.regional.clone())));
+            .or_insert_with(|| Rc::new(texts.with_region(&wanted.regional)));
         Some(regional.clone())
     }
 

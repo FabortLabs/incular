@@ -275,6 +275,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 - **Reactive interfaces:** `Signal`, `Store`, `Preferences`, `Query`, `Memo`, `Effect`, and `Action` for local, shared, saved and server state, derived values, side effects, and asynchronous operations.
 - **Typed forms:** `#[derive(TypedForm)]` for typed values and errors, checks that wait on a server, unsaved changes, and focus on the first error.
 - **Translations:** `translations!` turns one file of texts per language into typed methods. Missing texts, wrong arguments and missing plural cases do not compile.
+- **Formats:** `cx.formats()` writes numbers, percentages, ranks, dates and times in the language, region and clock of the user, and builds again when these change.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.
