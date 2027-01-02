@@ -81,6 +81,9 @@ pub struct TransientPlacement {
     /// Collision margin inside the available viewport/work area.
     #[default(EdgeInsets::all(8.0))]
     pub safe_margin: EdgeInsets,
+    /// Mirrors the placement in right-to-left text; see
+    /// [`TransientPlacement::directional`].
+    pub directional: bool,
 }
 
 impl TransientPlacement {
@@ -93,6 +96,7 @@ impl TransientPlacement {
             side_offset: 0.0,
             alignment_offset: Offset::ZERO,
             safe_margin: EdgeInsets::all(8.0),
+            directional: false,
         }
     }
 
@@ -141,6 +145,25 @@ impl TransientPlacement {
     #[must_use]
     pub fn safe_margin(mut self, margin: EdgeInsets) -> Self {
         self.safe_margin = margin.normalized();
+        self
+    }
+
+    /// Takes the side and the alignment offset for left-to-right text. In
+    /// right-to-left text, left and right swap.
+    #[must_use]
+    pub const fn directional(mut self, directional: bool) -> Self {
+        self.directional = directional;
+        self
+    }
+
+    fn resolve(mut self, direction: TextDirection) -> Self {
+        if self.directional && direction == TextDirection::Rtl {
+            self.preferred_side = self.preferred_side.map(|side| match side {
+                TransientSide::Left | TransientSide::Right => side.opposite(),
+                TransientSide::Top | TransientSide::Bottom => side,
+            });
+            self.alignment_offset.x = -self.alignment_offset.x;
+        }
         self
     }
 }
@@ -278,7 +301,7 @@ impl TransientDismissPolicy {
 /// chosen anchor edge.
 #[must_use]
 pub fn place_transient(input: TransientPlacementInput) -> TransientPlacementResult {
-    let mut placement = normalized_placement(input.placement);
+    let mut placement = normalized_placement(input.placement.resolve(input.text_direction));
     let available = inset_available(input.available_rect, placement.safe_margin);
     let anchor = normalized_rect(input.anchor_rect);
     let desired = normalized_size(input.desired_size);

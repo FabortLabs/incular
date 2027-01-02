@@ -1,6 +1,7 @@
+use crate::direction::text_direction;
 use crate::icons::ControlIcon;
 use crate::theme::ControlTheme;
-use incular_config::Alignment;
+use incular_config::{Alignment, TextDirection};
 use incular_core::{Color, Offset};
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{
@@ -686,12 +687,22 @@ impl Switch {
         self
     }
 
+    /// Builds a switch that turns on to the right. As a widget, the switch
+    /// follows the text direction around it.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_in(theme, TextDirection::Ltr)
+    }
+
+    fn build_in(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
         let is_on = self.value.get();
         // The thumb's center travels between the track's end caps, half the
         // track height from each end.
         let thumb_travel = (theme.switch.width - theme.switch.height).max(0.);
+        let thumb_travel = match direction {
+            TextDirection::Ltr => thumb_travel,
+            TextDirection::Rtl => -thumb_travel,
+        };
         let thumb_size = if is_on {
             theme.switch.active_thumb_size
         } else {
@@ -704,7 +715,9 @@ impl Switch {
         } else {
             Duration::from_millis(u64::from(theme.motion.pressed_duration_ms.max(140)))
         };
-        if !self.thumb_initialized.replace(true) {
+        // After a change of the direction there is nothing to animate.
+        let mirrored = self.thumb_translation.offset().x * target_offset.x < 0.;
+        if !self.thumb_initialized.replace(true) || mirrored {
             self.thumb_translation.set_offset(target_offset);
         } else if (self.thumb_translation.offset().x - target_offset.x).abs() > f32::EPSILON {
             if transition.is_zero() {
@@ -749,8 +762,11 @@ impl Switch {
             let thumb = Positioned::new(Widget::translate(
                 self.thumb_translation.clone(),
                 thumb.into(),
-            ))
-            .left(thumb_inset - outline_width)
+            ));
+            let thumb = match direction {
+                TextDirection::Ltr => thumb.left(thumb_inset - outline_width),
+                TextDirection::Rtl => thumb.right(thumb_inset - outline_width),
+            }
             .top(thumb_inset - outline_width)
             .width(thumb_size)
             .height(thumb_size);
@@ -827,7 +843,7 @@ impl From<Switch> for Widget {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
+            value.build_in(&theme, text_direction(context))
         })
     }
 }

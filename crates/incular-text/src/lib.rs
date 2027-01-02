@@ -34,8 +34,8 @@ use windows_sys as _;
 use {jni_sys as _, ndk_context as _};
 
 pub use boundary::{
-    LineBoundary, TextBoundaryKind, accessibility_word_cursor, is_layout_whitespace,
-    set_word_segmenter, word_boundary_at,
+    LineBoundary, TextBoundaryKind, accessibility_word_cursor, accessibility_word_starts,
+    grapheme_ends, is_layout_whitespace, set_word_segmenter, word_boundary_at,
 };
 pub use editing::{
     ComposingRange, EditableText, EditingSnapshot, FlutterTextEditingValue, FlutterTextSelection,
@@ -67,8 +67,9 @@ pub use engine::{
     FontId, FontRunDebug, TextBackgroundRect, TextCaretPosition, TextClusterSpan, TextColorRun,
     TextDiagnostics, TextDocumentLayout, TextEngine, TextIntrinsicWidths, TextLayout,
     TextLayoutOptions, TextLine, TextMetrics, TextPlaceholder, TextPlaceholderBox, TextStrut,
-    forget_missing_characters, register_application_font, register_application_font_as,
-    set_missing_characters_listener, set_system_fonts_enabled, take_missing_characters,
+    forget_missing_characters, register_app_font, register_application_font,
+    register_application_font_as, register_default_font, set_missing_characters_listener,
+    set_system_fonts_enabled, take_missing_characters,
 };
 mod geometry;
-pub use geometry::{TextGeometry, TextLineRef, TextLines};
+pub use geometry::{LineSelectionReader, TextGeometry, TextLineRef, TextLines};

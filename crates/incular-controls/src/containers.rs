@@ -1,6 +1,6 @@
 use crate::styles::{CardStyle, DividerStyle};
 use crate::theme::ControlTheme;
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, EdgeInsetsDirectional};
 use incular_widgets::{Border, BorderRadius, BoxDecoration, Container, Widget};
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
@@ -110,7 +110,7 @@ impl Divider {
 
         Container::new()
             .height(thickness)
-            .margin(EdgeInsets::only(indent, 0.0, end_indent, 0.0))
+            .margin(EdgeInsetsDirectional::only(indent, 0.0, end_indent, 0.0))
             .color(color)
             .into()
     }

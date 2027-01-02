@@ -281,9 +281,9 @@ impl From<Group> for Widget {
             revision: revision.clone(),
         };
         let controller = value.controller;
-        Widget::stateful_builder(revision, move |_| {
+        Widget::stateful_builder(revision, move |context| {
             Widget::environment_scope(
-                controller.clone(),
+                controller.clone().in_context(context),
                 Widget::environment_scope(scope.clone(), child.clone()),
             )
         })

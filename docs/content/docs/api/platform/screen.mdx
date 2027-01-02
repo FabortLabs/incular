@@ -1,0 +1,86 @@
+---
+title: Screen
+description: Keep the screen on while the user looks at it without touching it, on every platform.
+icon: Sun
+---
+
+`incular::screen::keep_on` keeps the screen from dimming, turning off and locking
+until you drop what it returns. Use it for a recipe, a map or a ticket that someone
+else scans. A [video](/docs/api/content/video) does this by itself while it plays.
+
+Keep the result where the thing it belongs to lives. Here that is a page, and the
+screen may turn off again once the page is gone:
+
+```rust
+use incular::prelude::*;
+use incular::screen;
+
+fn recipe() -> Widget {
+    Widget::with_mounted_value(screen::keep_on, |_screen, _context| {
+        Text::new("Stir for 20 minutes.").into()
+    })
+}
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(TextDirection::Ltr, recipe()).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+With several of them the screen stays on until the last is dropped. The user can
+always turn it off. It uses battery, so hold it only as long as it helps.
+
+## When it does not work
+
+`screen::capabilities().keep_on` tells whether the system has such a setting.
+`started` waits for its answer:
+
+```rust
+use incular::{device::DeviceError, screen};
+
+pub async fn cook() -> Result<(), DeviceError> {
+    let mut screen = screen::keep_on();
+    if let Err(error) = screen.started().await {
+        println!("Touch the screen now and then: {error}");
+    }
+    // Read the recipe aloud; the screen stays on until the end.
+    Ok(())
+}
+```
+
+| System | How | Notes |
+| --- | --- | --- |
+| Android | The window's view | Only while the app shows |
+| iOS | The idle timer | Only while the app is in front |
+| Windows | `SetThreadExecutionState` | |
+| macOS | An activity of the process | |
+| Linux | The desktop's screen saver service, or its portal | `Unavailable` on desktops with neither, such as plain Sway |
+| Web | The Screen Wake Lock API | `Unsupported` unless the page comes over HTTPS or from localhost. `Unavailable` when the browser refuses, for example to save battery. A page that was hidden gets it again when it shows |
+
+## Testing
+
+```rust
+use incular::screen::{self, KeepOn, ScreenRequest};
+use std::sync::mpsc;
+
+pub fn open_recipe() -> KeepOn {
+    screen::keep_on()
+}
+
+#[test]
+fn the_screen_may_turn_off_after_the_recipe() {
+    let (sender, requests) = mpsc::channel();
+    let _screen = screen::fake(move |request| match request {
+        ScreenRequest::KeepOn { reply } => reply.send(Ok(())),
+        ScreenRequest::LetGo => sender.send("let go").unwrap(),
+        ScreenRequest::Capabilities { .. } => {}
+    });
+    let recipe = open_recipe();
+    assert!(requests.try_recv().is_err());
+    drop(recipe);
+    assert_eq!(requests.try_recv(), Ok("let go"));
+}
+```

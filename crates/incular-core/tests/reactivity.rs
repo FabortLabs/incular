@@ -579,3 +579,25 @@ fn a_consumer_starts_without_the_subscriptions_of_one_that_ended() {
     }
     assert!(!root.has_dirty_consumers());
 }
+
+#[test]
+fn a_cell_tells_observers_of_changes_after_they_came() {
+    use incular_core::reactivity::ReactiveCell;
+
+    let cell = ReactiveCell::new(1);
+    *cell.borrow_mut() = 2;
+    cell.notify();
+    assert_eq!(cell.subscriber_count(), 0);
+
+    let source = cell.source().clone();
+    assert_eq!(cell.source().id(), source.id());
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let subscription = source.subscribe((), move || count.set(count.get() + 1));
+    assert_eq!((calls.get(), cell.subscriber_count()), (0, 1));
+    cell.notify();
+    assert_eq!(calls.get(), 1);
+    drop(subscription);
+    cell.notify();
+    assert_eq!((calls.get(), cell.subscriber_count()), (1, 0));
+}

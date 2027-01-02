@@ -1,6 +1,7 @@
 //! Measurement meter built on the same visual track as the Progress control.
 
-use crate::{ControlTheme, progress};
+use crate::{ControlTheme, direction::text_direction, progress};
+use incular_core::TextDirection;
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::{Widget, internal::ExplicitSemantics};
 use smart_default::SmartDefault;
@@ -104,8 +105,14 @@ impl Root {
         ((self.value - self.min) / span).clamp(0., 1.)
     }
 
+    /// Builds a meter that fills from left to right. As a widget, the meter
+    /// follows the text direction around it.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_in(theme, TextDirection::Ltr)
+    }
+
+    fn build_in(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
         let mut visual = progress::Root::new()
             .value(self.value)
             .range(self.min, self.max)
@@ -116,7 +123,7 @@ impl Root {
         if let Some(child) = &self.child {
             visual = visual.child(child.clone());
         }
-        let visual = visual.build(theme);
+        let visual = visual.build_in(theme, direction);
         let value = format!("{:.0}%", self.normalized_value() * 100.);
         let mut description = format!("Value {value}");
         if let (Some(low), Some(high)) = (self.low, self.high) {
@@ -146,7 +153,7 @@ impl From<Root> for Widget {
     fn from(value: Root) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
+            value.build_in(&theme, text_direction(context))
         }))
     }
 }

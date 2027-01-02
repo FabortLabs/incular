@@ -31,6 +31,7 @@ pub const fn permission_code(permission: Permission) -> Option<i32> {
         Permission::Location => Some(2),
         Permission::Notifications => Some(3),
         Permission::Bluetooth => Some(4),
+        Permission::Motion => Some(5),
         _ => None,
     }
 }
@@ -44,6 +45,7 @@ pub const fn permission_from_code(code: i32) -> Option<Permission> {
         2 => Some(Permission::Location),
         3 => Some(Permission::Notifications),
         4 => Some(Permission::Bluetooth),
+        5 => Some(Permission::Motion),
         _ => None,
     }
 }
@@ -106,6 +108,9 @@ const fn declaration(permission: Permission) -> &'static str {
         // The names differ by Android version.
         Permission::Bluetooth => {
             "`bluetooth`, with the reason to show the user, to [permissions] in Incular.toml"
+        }
+        Permission::Motion => {
+            "`motion`, with the reason to show the user, to [permissions] in Incular.toml"
         }
         _ => "its permission to `permissions` under [android] in Incular.toml",
     }

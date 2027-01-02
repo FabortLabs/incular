@@ -41,7 +41,8 @@ async fn selfie() -> Result<Vec<u8>, DeviceError> {
   a camera answers `Unsupported`.
 - Linux cameras that need libcamera, as some newer laptops do, and sandboxes
   without access to `/dev/video*` have no V4L2 device and are not found.
-- Recording a video is not part of it yet.
+- `frames()` plugs into `incular-codec` for a compressed video. There is no writer
+  for MP4 files yet.
 
 `TestCamera` stands in for a device in tests, and `fake` for one that fails.
 `tests/video4linux.rs` films with a real `/dev/video*` where there is one.

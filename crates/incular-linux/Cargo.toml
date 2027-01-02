@@ -39,11 +39,15 @@ raw-window-handle = { workspace = true }
 winit = { workspace = true }
 x11-dl = { workspace = true }
 x11rb = { workspace = true }
-ashpd = { workspace = true }
+ashpd = { workspace = true, features = ["network_monitor"] }
 futures-util = { workspace = true }
 sys-locale = { workspace = true }
 ksni = { workspace = true, optional = true }
 zbus = { workspace = true }
+
+[dev-dependencies]
+incular-rendering = { workspace = true }
+pollster = { workspace = true }
 
 [features]
 native-gpu = ["incular-desktop/vulkan"]

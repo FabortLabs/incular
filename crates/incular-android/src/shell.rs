@@ -48,17 +48,25 @@ mod background;
 mod clipboard;
 mod feedback;
 mod files;
+mod icon;
 mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod network;
 mod notifications;
+mod package_files;
 mod permissions;
 mod platform_views;
+mod screen;
+mod share;
+#[cfg(feature = "store-review")]
+mod store_review;
 mod system_chrome;
 mod text_input;
 mod text_services;
 mod ui_work;
+mod web_auth;
 
 use java::method;
 
@@ -71,6 +79,7 @@ unsafe extern "C" {
 
 struct AndroidShell {
     engine: MobileEngine,
+    applied_frame_rate: u16,
     /// Read end of the wake socket, polled by the main looper.
     wake_reader: UnixStream,
     density: f32,
@@ -248,15 +257,37 @@ impl HasDisplayHandle for AndroidSurface {
 }
 
 fn schedule_frame_if_needed() {
-    let (wanted, wake) = SHELL.with(|shell| {
-        shell.borrow().as_ref().map_or((false, None), |shell| {
-            let wanted = shell.engine.wants_frame();
-            (
-                wanted,
-                (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
-            )
-        })
+    schedule_frame(false);
+}
+
+fn schedule_frame(again: bool) {
+    let (wanted, wake, rate) = SHELL.with(|shell| {
+        shell
+            .borrow_mut()
+            .as_mut()
+            .map_or((false, None, None), |shell| {
+                let wanted = again || shell.engine.wants_frame();
+                let rate = match shell.engine.native_frame_rate() {
+                    incular_platform::FrameRatePreference::Automatic => 0,
+                    incular_platform::FrameRatePreference::AtMost(rate)
+                    | incular_platform::FrameRatePreference::Exactly(rate) => rate.hz(),
+                };
+                let change = (shell.applied_frame_rate != rate).then_some(rate);
+                shell.applied_frame_rate = rate;
+                (
+                    wanted,
+                    (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
+                    change,
+                )
+            })
     });
+    if let Some(rate) = rate {
+        java::call_void(
+            c"setFrameRateHint",
+            c"(I)V",
+            &[java::Arg::Int(i32::from(rate))],
+        );
+    }
     if FRAME_WAKE.replace(wake) != wake {
         // A Handler can cancel the previous deadline when a preference,
         // focus, or frame changes. Round up so a sub-ms remainder cannot
@@ -316,11 +347,7 @@ unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
         )
     });
     requests.apply();
-    if again {
-        post_frame();
-    } else {
-        schedule_frame_if_needed();
-    }
+    schedule_frame(again);
 }
 
 unsafe extern "C" fn on_wake(_fd: c_int, _events: c_int, _data: *mut c_void) -> c_int {
@@ -451,6 +478,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { package_files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();
@@ -494,7 +523,10 @@ extern "system" fn native_create(
         return 0;
     };
     let Ok((wake_reader, wake_writer)) = UnixStream::pair() else {
-        eprintln!("Incular: cannot create the main-looper wake socket");
+        incular_core::FlutterError::report_unhandled(
+            "Android host",
+            "cannot create the main-looper wake socket",
+        );
         return 0;
     };
     let _ = wake_reader.set_nonblocking(true);
@@ -522,9 +554,22 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics();
+    share::install();
+    network::install();
+    icon::install();
+    incular_platform::badge::install_unsupported();
+    #[cfg(feature = "store-review")]
+    store_review::install();
+    #[cfg(not(feature = "store-review"))]
+    incular_platform::store_review::install_unsupported();
+    web_auth::install();
     notifications::install();
     background::install();
-    let mut engine = MobileEngine::new(application, wake);
+    let native_rate_supported = java::call_bool(c"supportsFrameRateHint", c"()Z", &[]);
+    let mut engine =
+        MobileEngine::new_with_frame_rate_support(application, wake, native_rate_supported);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
@@ -533,6 +578,7 @@ extern "system" fn native_create(
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,
+            applied_frame_rate: 0,
             wake_reader,
             density: 1.0,
             viewport: ViewportReport::default(),
@@ -576,7 +622,10 @@ extern "system" fn native_surface_created(
 ) {
     // SAFETY: `env` and `surface` are the valid JNI arguments of this call.
     let Some(window) = (unsafe { NativeWindow::from_surface(env, surface) }) else {
-        eprintln!("Incular: ANativeWindow_fromSurface failed");
+        incular_core::FlutterError::report_unhandled(
+            "Android host",
+            "ANativeWindow_fromSurface failed",
+        );
         return;
     };
     with_shell(|shell| {
@@ -868,6 +917,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             clipboard::native_changed as *mut c_void,
         ),
         method(
+            c"nativeNetworkChanged",
+            c"(ZIZ)V",
+            network::native_changed as *mut c_void,
+        ),
+        method(
             c"nativeActivityResult",
             c"(IILandroid/content/Intent;)V",
             activities::native_result as *mut c_void,
@@ -876,6 +930,16 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeActivityAbandoned",
             c"(I)V",
             activities::native_abandoned as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthResult",
+            c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+            web_auth::native_result as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthCancelled",
+            c"(Ljava/lang/String;)V",
+            web_auth::native_cancelled as *mut c_void,
         ),
         method(
             c"nativeIntent",
@@ -1000,6 +1064,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         }
         #[cfg(feature = "media")]
         if !media::register(env) {
+            return JNI_ERR;
+        }
+        #[cfg(feature = "store-review")]
+        if !store_review::register(env) {
             return JNI_ERR;
         }
     }

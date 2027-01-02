@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#eee} #app{position:absolute;left:37px;top:29px;width:600px;height:450px;outline:none} #trace{display:none} #outside{position:absolute;left:650px;top:20px}</style></head><body><canvas id="app" tabindex="0"></canvas><button id="outside">Other</button><pre id="trace"></pre>
+<script type="module">
+window.rawMouseMotion=[];
+document.addEventListener("pointermove", event=>{
+  if(document.pointerLockElement===document.querySelector("#app") && event.pointerType==="mouse" && (event.movementX||event.movementY)) {
+    window.rawMouseMotion.push([event.movementX,event.movementY,event.isTrusted]);
+  }
+},true);
+window.ready=false;window.failed=false;window.trace=()=>document.querySelector('#trace').textContent.trim().split('\n').filter(Boolean).map(JSON.parse);
+window.addEventListener("flutter-first-frame",()=>window.ready=true);
+window.addEventListener("incular-start-failed",()=>window.failed=true);
+import init, {lock_without_gesture, arm_lock, unlock, close_window} from "./mouse_look.js";
+try{await init();Object.assign(window,{lock_without_gesture, arm_lock, unlock, close_window})}catch(e){window.failed=String(e);console.error(e)}
+</script></body></html>

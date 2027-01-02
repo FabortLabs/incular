@@ -12,3 +12,5 @@ mod native_html_view;
 mod page_services;
 #[path = "semantic_values.rs"]
 mod semantic_values;
+#[path = "wheel_events.rs"]
+mod wheel_events;
