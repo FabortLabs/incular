@@ -92,6 +92,8 @@ web-sys = { workspace = true, features = [
     "MediaStreamConstraints",
     "MediaStreamTrack",
     "Navigator",
+    "MouseEvent",
+    "PointerEvent",
     "Node",
     "NodeList",
     "Notification",

@@ -17,7 +17,11 @@ mod global_shortcuts;
 mod gpu_recovery;
 mod host_environment;
 mod input;
+mod mouse_look;
 mod native_requests;
+pub use mouse_look::{
+    NativeMouseLookEnd, NativeMouseLookEvent, NativeMouseLookSink, NativeMouseLookStart,
+};
 mod owned_windows;
 mod platform_menus;
 mod platform_services;
@@ -181,6 +185,7 @@ enum RuntimeWakeEvent {
     NotificationOpened(Option<Box<incular_platform::links::Url>>),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
+    MouseLook(Box<(NativeWindowId, u64, NativeMouseLookEvent)>),
     /// The compositor thread finished a frame; settle it on this thread.
     #[cfg(not(target_arch = "wasm32"))]
     CompositorFrame,
@@ -556,6 +561,7 @@ pub fn run_application_with_services(
         displays: DesktopDisplayRegistry::default(),
         displays_read: None,
         pointer_devices: PointerDeviceRegistry::default(),
+        mouse_look: mouse_look::MouseLook::default(),
         platform_services: Box::new(platform_services),
         platform_menu_delegate,
         window_system: Some(window_system),
@@ -617,6 +623,7 @@ struct DesktopHost {
     /// When the displays were last read from the system.
     displays_read: Option<Instant>,
     pointer_devices: PointerDeviceRegistry,
+    mouse_look: mouse_look::MouseLook,
     platform_services: Box<dyn DesktopPlatformServices>,
     platform_menu_delegate: Rc<dyn PlatformMenuDelegate>,
     window_system: Option<NativeWindowSystem>,
@@ -1367,6 +1374,19 @@ impl DesktopHost {
             }
             return;
         };
+        if let WindowOperation::SetCursorGrab(mode) = command.operation {
+            self.operate_cursor_grab(native_id, window_id, request_id, mode);
+            return;
+        }
+        if matches!(
+            command.operation,
+            WindowOperation::Close
+                | WindowOperation::SetVisible(false)
+                | WindowOperation::SetMinimized(true)
+                | WindowOperation::SetEnabled(false)
+        ) {
+            self.cancel_mouse_look(native_id);
+        }
         if matches!(command.operation, WindowOperation::Close) {
             #[cfg(feature = "devtools")]
             self.devtools_state
@@ -1532,11 +1552,8 @@ impl DesktopHost {
                             .window
                             .request_user_attention(attention.map(native_attention_type));
                     }
-                    WindowOperation::SetCursorGrab(mode) => {
-                        operation_result = state
-                            .window
-                            .set_cursor_grab(native_cursor_grab_mode(mode))
-                            .map_err(map_external_error);
+                    WindowOperation::SetCursorGrab(_) => {
+                        unreachable!("handled before borrowing window")
                     }
                     WindowOperation::SetCursorVisible(visible) => {
                         state.native_cursor.set_visible(visible);
@@ -1632,6 +1649,291 @@ impl DesktopHost {
             let _ = self
                 .application
                 .record_platform_operation_error(window_id, error);
+        }
+    }
+
+    fn complete_cursor_grab(
+        &mut self,
+        id: IncularWindowId,
+        request: Option<incular_platform::NativeRequestId>,
+        result: incular_platform::PlatformOperationResult,
+    ) {
+        if let Some(request) = request {
+            let _ = self
+                .application
+                .complete_native_operation(NativeOperationCompletion::new(id, request, result));
+        } else if let Err(error) = result {
+            let _ = self.application.record_platform_operation_error(id, error);
+        }
+    }
+
+    fn operate_cursor_grab(
+        &mut self,
+        native_id: NativeWindowId,
+        id: IncularWindowId,
+        request: Option<incular_platform::NativeRequestId>,
+        mode: CursorGrabMode,
+    ) {
+        use mouse_look::LockPhase;
+        let Some(state) = self.windows.get(&native_id) else {
+            self.complete_cursor_grab(id, request, Err(PlatformOperationError::unavailable()));
+            return;
+        };
+        let capabilities = self.application.window_capabilities(id).unwrap_or_default();
+        if operation_support(&capabilities, &WindowOperation::SetCursorGrab(mode))
+            == CapabilitySupport::Unsupported
+        {
+            self.complete_cursor_grab(id, request, Err(PlatformOperationError::unsupported()));
+            return;
+        }
+        if let Some(owner) = self.mouse_look.session {
+            if owner.window != native_id {
+                // One physical cursor. Releasing an unrelated window cannot
+                // release our actual lock; do not let its confinement steal it.
+                let result = if mode == CursorGrabMode::None {
+                    Ok(())
+                } else {
+                    Err(PlatformOperationError::new(
+                        PlatformOperationErrorKind::InvalidState,
+                    ))
+                };
+                self.complete_cursor_grab(id, request, result);
+                return;
+            }
+            if mode == CursorGrabMode::Locked {
+                if owner.phase == LockPhase::Unverified
+                    || (owner.phase == LockPhase::Active
+                        && self.platform_services.mouse_look_active(&state.window)
+                        && state.window.has_focus())
+                {
+                    self.complete_cursor_grab(id, request, Ok(()));
+                    return;
+                }
+                if owner.phase == LockPhase::Pending {
+                    self.complete_cursor_grab(
+                        id,
+                        request,
+                        Err(PlatformOperationError::new(
+                            PlatformOperationErrorKind::InvalidState,
+                        )),
+                    );
+                    return;
+                }
+                // Native loss may precede its queued notification. Retire
+                // the stale generation before a new explicit lock request.
+            }
+            let result = self.release_mouse_look(native_id);
+            if mode == CursorGrabMode::None || result.is_err() {
+                self.complete_cursor_grab(id, request, result);
+                return;
+            }
+        }
+        let state = &self.windows[&native_id];
+        if mode == CursorGrabMode::None
+            && self.window_system == Some(NativeWindowSystem::Web)
+            && let Some(result) = self.platform_services.end_mouse_look(&state.window)
+        {
+            // A document can contain a lock belonging to another component.
+            // Winit's web None would unconditionally exit that foreign lock.
+            self.complete_cursor_grab(id, request, result);
+            return;
+        }
+        if mode != CursorGrabMode::Locked {
+            let result = state
+                .window
+                .set_cursor_grab(native_cursor_grab_mode(mode))
+                .map_err(map_external_error);
+            self.complete_cursor_grab(id, request, result);
+            return;
+        }
+        if !state.window.has_focus() || self.suspended || self.application.is_window_blocked(id) {
+            self.complete_cursor_grab(
+                id,
+                request,
+                Err(PlatformOperationError::new(
+                    PlatformOperationErrorKind::InvalidState,
+                )),
+            );
+            return;
+        }
+        let Some(generation) = self.mouse_look.begin(native_id, request) else {
+            self.complete_cursor_grab(id, request, Err(PlatformOperationError::unavailable()));
+            return;
+        };
+        let proxy = self.event_proxy.clone();
+        let sink = Arc::new(move |event| {
+            let _ = proxy.send_event(RuntimeWakeEvent::MouseLook(Box::new((
+                native_id, generation, event,
+            ))));
+        });
+        let start = self.platform_services.begin_mouse_look(&state.window, sink);
+        let uses_winit = start.is_none();
+        let outcome = match start {
+            Some(Ok(NativeMouseLookStart::Pending)) => return,
+            Some(Ok(NativeMouseLookStart::Acquired)) => {
+                if state.window.has_focus()
+                    && self.platform_services.mouse_look_active(&state.window)
+                {
+                    Ok(LockPhase::Active)
+                } else {
+                    let _ = self.platform_services.end_mouse_look(&state.window);
+                    Err(PlatformOperationError::new(
+                        PlatformOperationErrorKind::RejectedByPlatform,
+                    ))
+                }
+            }
+            Some(Err(error)) => Err(error),
+            None => state
+                .window
+                .set_cursor_grab(NativeCursorGrabMode::Locked)
+                .map_err(map_external_error)
+                .and_then(|()| {
+                    if capabilities.advanced_input.relative_mouse_motion
+                        == CapabilitySupport::Supported
+                    {
+                        if self.platform_services.mouse_look_active(&state.window) {
+                            Ok(LockPhase::Active)
+                        } else {
+                            Err(PlatformOperationError::new(
+                                PlatformOperationErrorKind::RejectedByPlatform,
+                            ))
+                        }
+                    } else {
+                        // Wayland's asynchronous protocol acknowledgement is not
+                        // exposed by Winit; preserve its original grab request.
+                        Ok(LockPhase::Unverified)
+                    }
+                }),
+        };
+        match outcome {
+            Ok(phase) => {
+                let request = self.mouse_look.settle(phase);
+                self.complete_cursor_grab(id, request, Ok(()));
+            }
+            Err(error) => {
+                self.mouse_look.take(native_id);
+                // A synchronous verification failure must not leave a stale grab.
+                if uses_winit {
+                    let _ = state.window.set_cursor_grab(NativeCursorGrabMode::None);
+                }
+                self.complete_cursor_grab(id, request, Err(error));
+            }
+        }
+    }
+
+    fn release_mouse_look(
+        &mut self,
+        native_id: NativeWindowId,
+    ) -> incular_platform::PlatformOperationResult {
+        let Some(session) = self.mouse_look.take(native_id) else {
+            return Ok(());
+        };
+        let Some(state) = self.windows.get(&native_id) else {
+            return Ok(());
+        };
+        let id = state.surface.id();
+        let result = self
+            .platform_services
+            .end_mouse_look(&state.window)
+            .unwrap_or_else(|| {
+                state
+                    .window
+                    .set_cursor_grab(NativeCursorGrabMode::None)
+                    .map_err(map_external_error)
+            });
+        if let Some(pending) = session.request {
+            self.complete_cursor_grab(
+                id,
+                Some(pending),
+                Err(PlatformOperationError::new(
+                    PlatformOperationErrorKind::RejectedByPlatform,
+                )),
+            );
+        }
+        result
+    }
+
+    fn cancel_mouse_look(&mut self, native_id: NativeWindowId) {
+        if let Err(error) = self.release_mouse_look(native_id)
+            && let Some(state) = self.windows.get(&native_id)
+        {
+            let _ = self
+                .application
+                .record_platform_operation_error(state.surface.id(), error);
+        }
+    }
+
+    fn confirmed_mouse_look(&mut self, native_id: NativeWindowId) -> bool {
+        if !self.mouse_look.active(native_id) {
+            return false;
+        }
+        let confirmed = self.windows.get(&native_id).is_some_and(|state| {
+            state.window.has_focus()
+                && self.platform_services.mouse_look_active(&state.window)
+                && !self.application.is_window_blocked(state.surface.id())
+        }) && !self.suspended;
+        if !confirmed {
+            self.cancel_mouse_look(native_id);
+        }
+        confirmed
+    }
+
+    fn deliver_relative_mouse(&mut self, native_id: NativeWindowId, device: u64, dx: f64, dy: f64) {
+        if !self.confirmed_mouse_look(native_id) {
+            return;
+        }
+        let Some(motion) = incular_platform::RelativeMouseMotionEvent::new(device, dx, dy) else {
+            return;
+        };
+        let id = self.windows[&native_id].surface.id();
+        self.note_window_input(native_id, InputKind::Mouse);
+        self.route_window_event(
+            native_id,
+            IncularWindowEvent::platform(id, PlatformEvent::RelativeMouseMotion(motion)),
+        );
+    }
+
+    fn native_mouse_look_event(
+        &mut self,
+        native_id: NativeWindowId,
+        generation: u64,
+        event: NativeMouseLookEvent,
+    ) {
+        if !self.mouse_look.matches(native_id, generation) {
+            return;
+        }
+        let Some(state) = self.windows.get(&native_id) else {
+            return;
+        };
+        let id = state.surface.id();
+        match event {
+            NativeMouseLookEvent::Acquired => {
+                if self.mouse_look.active(native_id) {
+                    return;
+                }
+                if self
+                    .mouse_look
+                    .session
+                    .is_some_and(|s| s.phase == mouse_look::LockPhase::Pending)
+                    && state.window.has_focus()
+                    && self.platform_services.mouse_look_active(&state.window)
+                    && !self.suspended
+                    && !self.application.is_window_blocked(id)
+                {
+                    let request = self.mouse_look.settle(mouse_look::LockPhase::Active);
+                    self.complete_cursor_grab(id, request, Ok(()));
+                } else {
+                    self.cancel_mouse_look(native_id);
+                }
+            }
+            NativeMouseLookEvent::Rejected | NativeMouseLookEvent::Lost => {
+                self.cancel_mouse_look(native_id);
+            }
+            NativeMouseLookEvent::Motion { delta_x, delta_y } => {
+                // Web pointer IDs and AppKit's aggregate mouse events are
+                // not trustworthy persistent physical-device identities.
+                self.deliver_relative_mouse(native_id, 0, delta_x, delta_y);
+            }
         }
     }
 
@@ -2552,6 +2854,7 @@ fn refine_window_capabilities(
         }
         NativeWindowSystem::Other => {}
     }
+    capabilities.advanced_input.relative_mouse_motion = CapabilitySupport::Unsupported;
     services.refine_advanced_input_capabilities(system, &mut capabilities);
     let external_file_drag = services.external_file_drag_support(system);
     capabilities.data_transfer.external_drag_drop = external_file_drag;
@@ -2774,6 +3077,9 @@ fn map_external_error(error: winit::error::ExternalError) -> PlatformOperationEr
 
 impl Drop for DesktopHost {
     fn drop(&mut self) {
+        if let Some(session) = self.mouse_look.session {
+            self.cancel_mouse_look(session.window);
+        }
         let Some(system) = self.window_system else {
             return;
         };
@@ -2791,6 +3097,9 @@ impl Drop for DesktopHost {
 impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.suspended = true;
+        if let Some(session) = self.mouse_look.session {
+            self.cancel_mouse_look(session.window);
+        }
         for state in self.windows.values_mut() {
             state.surface.suspend_animations(true);
         }
@@ -2839,6 +3148,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(session) = self.mouse_look.session {
+            self.cancel_mouse_look(session.window);
+        }
         if !self.application.should_exit() {
             self.application
                 .handle_application_lifecycle(PlatformLifecycle::Stopping);
@@ -2857,6 +3169,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         native_id: NativeWindowId,
         event: WindowEvent,
     ) {
+        if matches!(event, WindowEvent::Destroyed) {
+            self.cancel_mouse_look(native_id);
+        }
         if matches!(event, WindowEvent::Destroyed)
             && self.pending_native_destructions.remove(&native_id)
         {
@@ -2881,6 +3196,17 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .accessibility
                 .adapter
                 .process_event(&state.window, &event);
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == winit::event::ElementState::Pressed
+            && key.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+        {
+            self.cancel_mouse_look(native_id);
+        }
+        if matches!(event, WindowEvent::CursorMoved { .. }) && self.confirmed_mouse_look(native_id)
+        {
+            // The native relative stream is authoritative during lock.
+            return;
         }
         match event {
             WindowEvent::CloseRequested => self.route_window_event(
@@ -2951,6 +3277,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .get_mut(&native_id)
                     .is_some_and(|state| state.environment.set_focused(focused));
                 if !focused {
+                    self.cancel_mouse_look(native_id);
                     self.cancel_window_mouse_pointer(native_id, id);
                     // Losing focus ends Select Widget mode so the next click
                     // in this window is never silently captured.
@@ -2986,6 +3313,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                if occluded {
+                    self.cancel_mouse_look(native_id);
+                }
                 // On X11 this also confirms that a window is on screen.
                 if let Some(state) = self.windows.get_mut(&native_id) {
                     state.state_outdated = true;
@@ -3204,6 +3534,23 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         }
     }
 
+    fn device_event(
+        &mut self,
+        target: &ActiveEventLoop,
+        device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if self.window_system == Some(NativeWindowSystem::Win32)
+            && let winit::event::DeviceEvent::MouseMotion { delta: (x, y) } = event
+            && let Some(session) = self.mouse_look.session
+            && self.confirmed_mouse_look(session.window)
+        {
+            let device = self.pointer_devices.id(device_id);
+            self.deliver_relative_mouse(session.window, device, x, y);
+            self.apply_window_commands(target);
+        }
+    }
+
     fn user_event(&mut self, target: &ActiveEventLoop, event: RuntimeWakeEvent) {
         match event {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
@@ -3259,6 +3606,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             }
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
+            RuntimeWakeEvent::MouseLook(event) => {
+                let (window, generation, event) = *event;
+                self.native_mouse_look_event(window, generation, event);
+            }
             #[cfg(target_arch = "wasm32")]
             RuntimeWakeEvent::WindowRendererReady(ready) => {
                 let (window, renderer) = *ready;

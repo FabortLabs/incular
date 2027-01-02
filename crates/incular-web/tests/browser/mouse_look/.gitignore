@@ -1,0 +1,8 @@
+/Cargo.lock
+/target/
+/mouse_look.js
+/mouse_look.d.ts
+/mouse_look_bg.wasm
+/mouse_look_bg.wasm.d.ts
+/snippets/
+/profile/
