@@ -251,7 +251,9 @@ impl Application {
         set_delegate(&self.registry.borrow(), id, delegate)
     }
 
-    pub(crate) fn keyboard_target(&self, window: WindowId) -> WindowId {
+    /// The runtime editor/keyboard target of a native owner, including popups.
+    #[doc(hidden)]
+    pub fn keyboard_target(&self, window: WindowId) -> WindowId {
         self.registry.borrow().keyboard_target(window)
     }
 

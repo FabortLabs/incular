@@ -310,6 +310,23 @@ pub trait DesktopPlatformServices {
         false
     }
 
+    /// Applies text commands on the native keyboard owner but remembers the
+    /// actual editor window (a popup may share its owner's native responder).
+    fn apply_text_input_command_to(
+        &self,
+        window: &Window,
+        _editor: winit::window::WindowId,
+        command: &incular_platform::TextInputCommand,
+    ) -> bool {
+        self.apply_text_input_command(window, command)
+    }
+
+    /// A document-aware text client may need its full state resent when a
+    /// native responder changes between an owner and its popup.
+    fn needs_text_input_client(&self, _window: &Window, _editor: winit::window::WindowId) -> bool {
+        false
+    }
+
     /// Applies a platform undo manager command (Flutter's `UndoManager`
     /// channel) to the system undo state for `window`. Desktop systems have
     /// none Flutter drives, so the default drops it.

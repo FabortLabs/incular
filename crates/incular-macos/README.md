@@ -43,3 +43,46 @@ under the bundle's identifier; outside a bundle they last as long as the app.
 
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.
+
+## Native document input
+
+Normal editable fields take AppKit's emoji viewer, dictation, long-press
+variants, system text replacement and marked-text composition through the
+same text controller as the keyboard. The native client reports the current
+UTF-16 selection/marked range and bounded requested document substrings.
+Invalid surrogate boundaries and stale client/edit snapshots are rejected.
+Plain keyboard text and commands are forwarded through Winit exactly once;
+a native replacement/composition consumes the key that produced it. The
+framework still applies formatting, selection, undo and change notifications.
+
+The bridge extends **only the window's own Winit content view**, and restores
+its original class before teardown; embedded native views keep their own
+input. Disabled/read-only/hidden editors do not expose document context.
+Obscured/password fields and fields with personalized IME learning disabled
+keep Winit's existing key/IME composition path. They support direct
+asynchronous insertion without reading any surrounding text; explicit range
+replacement is unavailable. The system can query at most 65,536 UTF-16
+units per substring request. The existing screen-space caret rectangle is
+used; arbitrary point-to-character geometry is not implemented.
+
+Try a short ordinary editable on macOS (no platform-specific widget needed):
+
+```rust
+use incular::prelude::*;
+use incular::widgets::{EditableText, internal::TextEditingController};
+
+fn main() {
+    let text = TextEditingController::with_text("A🙂 teh");
+    let app = Application::new(move |_| {
+        EditableText::new(text.clone()).text_direction(TextDirection::Ltr).into()
+    }).unwrap();
+    incular::run(app).unwrap();
+}
+```
+
+Alternatively, run `cargo run -p incular-text-field-example` on macOS.
+Select a word after an emoji and replace it, type an ordinary character,
+use Control-Command-Space to insert an emoji, compose Japanese text, try
+dictation, undo and switch fields/windows mid-composition. Verify a plain
+character occurs only once and replacement doesn't alter neighboring text.
+Native validation requires a Mac with the relevant system input services.

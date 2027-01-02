@@ -2142,6 +2142,16 @@ impl Application {
                 });
             }
             WindowEventKind::Platform(
+                event @ PlatformEvent::TextInputReplacementForClient { .. },
+            ) => {
+                if !self.accepts_native_text_input(window_id) {
+                    return false;
+                }
+                let _ = self.with_window_mut(window_id, |record| {
+                    let _ = record.runtime.handle_platform_event(event);
+                });
+            }
+            WindowEventKind::Platform(
                 event @ (PlatformEvent::TextInputAction(_)
                 | PlatformEvent::TextEditingState(_)
                 | PlatformEvent::TextEditingStateForClient { .. }
@@ -2708,6 +2718,47 @@ impl Application {
         let _ = self.with_window_mut(window_id, |record| {
             record.runtime.set_browser_selection(browser);
         });
+    }
+
+    /// Whether an event from a native text client can still address this
+    /// exact window. Popup editors share their activating owner's responder.
+    #[doc(hidden)]
+    pub fn accepts_native_text_input(&self, window_id: WindowId) -> bool {
+        let holder = self.text_input_window(window_id);
+        let native_focused = self
+            .registry
+            .borrow()
+            .get(holder)
+            .is_some_and(|record| record.native_focused);
+        native_focused
+            && !self.is_window_blocked(window_id)
+            && self.keyboard_target(window_id) == window_id
+    }
+
+    /// Whether a native editor currently has a text-input connection.
+    #[doc(hidden)]
+    pub fn has_window_text_input_client(&self, window_id: WindowId) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|record| record.runtime.active_flutter_text_input_client().is_some())
+    }
+
+    /// Refreshes the editor snapshot immediately after native input. A
+    /// document-aware platform text client may be queried before a redraw.
+    #[doc(hidden)]
+    pub fn refresh_window_text_input(
+        &mut self,
+        window_id: WindowId,
+        resend_client: bool,
+    ) -> WindowId {
+        let editor = self.keyboard_target(window_id);
+        let _ = self.with_window_mut(editor, |record| {
+            record
+                .runtime
+                .sync_text_input_client_for_host(resend_client)
+        });
+        editor
     }
 
     /// Drains text-input commands for one native window. The caller applies

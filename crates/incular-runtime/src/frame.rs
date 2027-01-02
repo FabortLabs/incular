@@ -3143,6 +3143,53 @@ impl Runtime {
                 }
                 None
             }
+            PlatformEvent::TextInputReplacementForClient {
+                client,
+                replacement,
+            } => {
+                self.adopt_external_focus_change();
+                if self.active_flutter_editable_client() == Some(client) {
+                    let valid = self.focused.is_some_and(|field| {
+                        self.tree
+                            .text_field_input_geometry(field)
+                            .is_some_and(|snapshot| {
+                                !snapshot.obscure_text
+                                    && !matches!(
+                                        snapshot.input_type,
+                                        TextInputType::Password
+                                            | TextInputType::NumberPassword { .. }
+                                    )
+                                    && snapshot.traits.enable_ime_personalized_learning
+                            })
+                            && self.text_input_content_stamp.is_none_or(|stamp| {
+                                self.tree
+                                    .text_field_content_stamp(field)
+                                    .is_some_and(|current| current.0 == stamp.0)
+                            })
+                            && self.tree.text_field_value_matches(
+                                field,
+                                &replacement.expected.text,
+                                TextSelection::new(
+                                    replacement.expected.selection_start,
+                                    replacement.expected.selection_end,
+                                ),
+                                replacement
+                                    .expected
+                                    .composing
+                                    .map(|(a, b)| TextRange::new(a, b)),
+                            )
+                    });
+                    if valid && let Some(state) = replacement.apply() {
+                        self.handle_text_editing_state(state);
+                        self.sync_text_input_client();
+                    } else {
+                        // A formatter, programmatic edit or changed selection
+                        // invalidated the native snapshot. Send the real value.
+                        self.sync_text_input_client_for_host(true);
+                    }
+                }
+                None
+            }
             PlatformEvent::TextInputActionForClient { client, action } => {
                 if self.active_flutter_editable_client() == Some(client) {
                     self.handle_text_input_action(action);
@@ -5740,7 +5787,7 @@ impl Runtime {
         self.sync_text_input_client_for_host(false);
     }
 
-    fn sync_text_input_client_for_host(&mut self, resend_client: bool) {
+    pub(crate) fn sync_text_input_client_for_host(&mut self, resend_client: bool) {
         self.collect_autofill_context_completions();
         // A blink, caret move or unrelated repaint must not scan or copy
         // the whole document. Always sample geometry, ranges and traits.
@@ -5779,9 +5826,18 @@ impl Runtime {
             return;
         };
 
+        // The Mac document-aware input client may have outstanding range
+        // edits, even if a replacement controller has identical contents and
+        // selection. Retire the old attachment rather than letting those
+        // edits target the new controller. Other host lifecycles are unchanged.
+        let replaced_controller = self.text_shortcut_platform == TextShortcutPlatform::MacOs
+            && self
+                .text_input_content_stamp
+                .zip(stamp)
+                .is_some_and(|(old, new)| old.0 != new.0);
         let current = self
             .text_input_client
-            .filter(|current| current.target == target);
+            .filter(|current| current.target == target && !replaced_controller);
         let client_changed = current.is_none();
         let connection = current.unwrap_or_else(|| {
             let client = TextInputClientId::new(self.next_text_input_client);

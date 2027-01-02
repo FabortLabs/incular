@@ -446,6 +446,24 @@ impl DesktopHost {
     }
 
     pub(crate) fn apply_text_input_commands(&mut self, id: WindowId) {
+        #[cfg(target_os = "macos")]
+        let active_editor = {
+            let holder = self.application.text_input_window(id);
+            let active = self.application.keyboard_target(holder);
+            if active == id
+                && self.application.has_window_text_input_client(id)
+                && self
+                    .native_window(holder)
+                    .zip(self.native_window(id))
+                    .is_some_and(|(window, editor)| {
+                        self.platform_services
+                            .needs_text_input_client(window, editor.id())
+                    })
+            {
+                self.application.refresh_window_text_input(id, true);
+            }
+            active
+        };
         let commands = self.application.take_window_text_input_commands(id);
         if commands.is_empty() {
             return;
@@ -462,11 +480,25 @@ impl DesktopHost {
             })
             .flatten()
             .unwrap_or(Offset::ZERO);
+        let Some(editor) = self.native_window(id).map(Window::id) else {
+            return;
+        };
         for command in commands {
+            #[cfg(target_os = "macos")]
+            if active_editor != id
+                && !matches!(
+                    &command,
+                    TextInputCommand::Hide { .. }
+                        | TextInputCommand::Clear { .. }
+                        | TextInputCommand::FinishAutofillContext { .. }
+                )
+            {
+                continue;
+            }
             let command = moved_text_input(command, delta);
             if !self
                 .platform_services
-                .apply_text_input_command(target, &command)
+                .apply_text_input_command_to(target, editor, &command)
             {
                 crate::winit_adapter::apply_text_input_command(target, &command);
             }

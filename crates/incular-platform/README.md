@@ -184,3 +184,11 @@ forwarded as committed text.
 `SystemUiOverlayStyle::copy_with` replaces only supplied fields. Its
 `Display` and `diagnostic_properties` expose Flutter's property names and
 normalized sRGB values without changing the native host policy.
+
+`PlatformEvent::TextInputReplacementForClient` carries an exact UTF-16
+replacement range and resulting UTF-16 selection/composition together with
+the last known `TextInputState`. The latter uses UTF-8 byte offsets. Native
+hosts validate the client and snapshot before applying the edit; malformed
+or stale ranges are not rounded or retargeted. Document-aware text input
+currently uses this on macOS; other adapters retain their existing input
+contract. Do not expose an obscured/password editor's surrounding text.

@@ -126,3 +126,6 @@ mod spell_check;
 mod system_environment;
 #[path = "system_ui_overlay_style.rs"]
 mod system_ui_overlay_style;
+
+#[path = "text_replacement.rs"]
+mod text_replacement;

@@ -1273,6 +1273,9 @@ pub struct TextInputState {
     pub composing: Option<(usize, usize)>,
 }
 
+mod text_replacement;
+pub use text_replacement::{TextInputReplacement, exact_utf16_byte_offset};
+
 /// Commands emitted by the runtime and consumed by a native text-input
 /// adapter. They contain no window handles and can be queued safely at the
 /// runtime boundary.
@@ -1413,6 +1416,12 @@ pub enum PlatformEvent {
     TextInputForClient {
         client: TextInputClientId,
         input: InputEvent,
+    },
+    /// A range edit produced by a native text client. It is never retargeted
+    /// to a different editor and must match the current editing snapshot.
+    TextInputReplacementForClient {
+        client: TextInputClientId,
+        replacement: Box<TextInputReplacement>,
     },
     /// The host lost its editing snapshot and requests the active client's
     /// configuration and latest value again, without reopening the keyboard.
