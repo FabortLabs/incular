@@ -16,6 +16,8 @@ mod batch_reordering_readback;
 mod built_in_shaders;
 #[path = "canvas_blend_modes.rs"]
 mod canvas_blend_modes;
+#[path = "canvas_layer_image_filters.rs"]
+mod canvas_layer_image_filters;
 #[path = "clip_geometry.rs"]
 mod clip_geometry;
 #[path = "color_filter_stage.rs"]

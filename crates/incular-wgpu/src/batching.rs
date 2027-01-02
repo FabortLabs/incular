@@ -97,6 +97,7 @@ impl BatchPlan {
                 | PaintCommand::PushImageColorFilter { .. }
                 | PaintCommand::PushImageOpacity { .. }
                 | PaintCommand::PushCanvasLayer { .. }
+                | PaintCommand::PushCanvasFilterLayer { .. }
                 | PaintCommand::PushBlend { .. }
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }

@@ -156,7 +156,8 @@ pub(crate) fn inspect(commands: &[PaintCommand], initial: Rect) -> (Rect, Transf
                 }
                 continue;
             }
-            PaintCommand::PushCanvasLayer { bounds: layer, .. } => {
+            PaintCommand::PushCanvasLayer { bounds: layer, .. }
+            | PaintCommand::PushCanvasFilterLayer { bounds: layer, .. } => {
                 effects.push(Some(bounds));
                 if let Some(rect) = layer {
                     bounds = intersection(bounds, project(transform, *rect, false));

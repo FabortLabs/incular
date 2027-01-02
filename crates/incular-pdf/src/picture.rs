@@ -348,6 +348,7 @@ impl Artist<'_> {
                 C::PopOpacity | C::PopEffect => {}
                 C::PushOpacity { .. }
                 | C::PushCanvasLayer { .. }
+                | C::PushCanvasFilterLayer { .. }
                 | C::PushBlur { .. }
                 | C::PushMorphology { .. }
                 | C::PushViewportStretch { .. }
@@ -393,6 +394,9 @@ impl Artist<'_> {
             C::PushOpacity { alpha, .. } => {
                 let layer = self.layer(target, content, transform);
                 compose(target, &layer, fade.unwrap_or(*alpha), over, clip);
+            }
+            C::PushCanvasFilterLayer { .. } => {
+                unreachable!("PDF validates unsupported image-filter layers before drawing")
             }
             C::PushCanvasLayer { bounds, paint } => {
                 let clip = &bounds.map_or_else(

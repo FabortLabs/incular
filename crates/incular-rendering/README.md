@@ -59,6 +59,12 @@ An optional local bounds rectangle crops an unfiltered group, not later draws.
 `save_layer` also accepts a color filter and blend mode. Restore applies
 source opacity, filtering, and then blending. When transparent source pixels
 would change the output, compositing uses the full prior clip.
+`save_layer_filtered(bounds, paint, ImageFilter::blur(...))` applies an
+image filter to the complete group's pixels before paint alpha, color
+filtering and blending. It supports the same blur, matrix, morphology,
+color and composed stages as `ImageFiltered`. The outer canvas clip still
+limits the result, not the blur's source support. PDF export reports a
+filtered Canvas restore as unsupported rather than omitting its filter.
 `Vertices` records immutable indexed triangles, strips, or fans.
 `Canvas::draw_solid_vertices` paints them in input order with hard edges
 and a single source-over color. For a colored mesh, add one color per

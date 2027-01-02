@@ -3,6 +3,7 @@ use super::*;
 
 mod backdrop;
 mod backdrop_cache;
+mod canvas_filters;
 mod capture;
 mod clip_coverage;
 mod clip_stacks;

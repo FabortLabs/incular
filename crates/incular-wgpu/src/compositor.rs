@@ -221,6 +221,7 @@ pub(crate) fn find_effect_end(
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PushCanvasLayer { .. }
+            | PaintCommand::PushCanvasFilterLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -243,6 +244,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
             command,
             PaintCommand::PushOpacity { .. }
                 | PaintCommand::PushCanvasLayer { .. }
+                | PaintCommand::PushCanvasFilterLayer { .. }
                 | PaintCommand::PushBlur { .. }
                 | PaintCommand::PushMorphology { .. }
                 | PaintCommand::PushViewportStretch { .. }
@@ -291,7 +293,10 @@ pub(crate) fn canvas_color_needs_layer(color: Color, blend_mode: BlendMode) -> b
 pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool {
     incular_rendering::expand_pictures(commands).any(|command| match command {
         PaintCommand::PushBlend { mode, .. } => mode.requires_destination_read(),
-        PaintCommand::PushCanvasLayer { paint, .. } => paint.blend_mode.requires_destination_read(),
+        PaintCommand::PushCanvasLayer { paint, .. }
+        | PaintCommand::PushCanvasFilterLayer { paint, .. } => {
+            paint.blend_mode.requires_destination_read()
+        }
         // Source and Clear may still read the destination under a soft clip.
         PaintCommand::CanvasColor { color, blend_mode } => {
             canvas_color_needs_layer(*color, *blend_mode)
@@ -666,10 +671,9 @@ fn composition_bounds(
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
+            PaintCommand::PushCanvasFilterLayer { .. } => return None,
             PaintCommand::PushCanvasLayer { paint, .. }
-                if paint
-                    .color_filter
-                    .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
+                if paint.color_filter.is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
             {
                 return None;
             }

@@ -14,6 +14,9 @@ mod geometry;
 mod glyphs;
 mod gradients;
 mod image_filter_config;
+mod image_filter_stage;
+#[doc(hidden)]
+pub use image_filter_stage::{create_image_filter_stage, update_image_filter_stage};
 mod paint;
 mod painting_context;
 mod paths;

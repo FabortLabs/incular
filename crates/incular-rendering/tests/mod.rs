@@ -10,6 +10,8 @@ mod backdrop_plan;
 mod bounds_memo_pages;
 #[path = "canvas_blend_modes.rs"]
 mod canvas_blend_modes;
+#[path = "canvas_layer_filters.rs"]
+mod canvas_layer_filters;
 #[path = "canvas_vertices.rs"]
 mod canvas_vertices;
 #[path = "color_filter_mode.rs"]
