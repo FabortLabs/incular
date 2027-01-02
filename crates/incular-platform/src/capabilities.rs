@@ -54,6 +54,8 @@ pub struct WindowControlCapabilities {
     pub set_window_icon: CapabilitySupport,
     pub request_user_attention: CapabilitySupport,
     pub content_sensitivity: CapabilitySupport,
+    /// Native requests for an exact preferred cadence, not a hardware guarantee.
+    pub exact_frame_rate: CapabilitySupport,
     /// Restricting the rotations a phone shows the app in.
     pub preferred_orientations: CapabilitySupport,
     /// Showing and hiding a phone's status and navigation bars.
@@ -181,6 +183,7 @@ impl PlatformCapabilities {
                 set_window_icon: unsupported,
                 request_user_attention: unsupported,
                 content_sensitivity: unsupported,
+                exact_frame_rate: unsupported,
                 preferred_orientations: unsupported,
                 system_ui_mode: unsupported,
                 switcher_description: unsupported,

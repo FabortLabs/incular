@@ -56,6 +56,7 @@ pub(crate) struct NativeWindowState {
     pub(crate) surface: HostSurface,
     /// When this window, out of sight, gives back its GPU caches.
     pub(crate) hidden_trim: incular_host::HiddenTrim,
+    pub(crate) frame_pacer: incular_host::FramePacer,
     /// The error of the last frame, when it failed; it is reported once.
     pub(crate) last_frame_error: Option<String>,
     /// With `background_color`, what the next renderer needs to know if this

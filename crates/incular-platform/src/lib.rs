@@ -38,6 +38,8 @@ mod deferred_component;
 pub mod device;
 mod display;
 mod file_dialog;
+mod frame_rate;
+pub use frame_rate::{FrameRate, FrameRatePreference, InvalidFrameRate};
 pub mod files;
 mod flutter_app_exit;
 mod flutter_basic_message_channel;
@@ -402,6 +404,8 @@ pub enum Fullscreen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
     pub title: String,
+    /// Preferred cadence of scheduled animation frames.
+    pub frame_rate: FrameRatePreference,
     pub initial_logical_size: Size,
     /// Selects whether native viewport metrics or retained content own size.
     ///
@@ -440,6 +444,7 @@ impl Default for WindowOptions {
         let defaults = ApplicationDefaults::DEFAULT;
         Self {
             title: defaults.window_title.to_owned(),
+            frame_rate: FrameRatePreference::Automatic,
             initial_logical_size: defaults.initial_window_size,
             size_policy: defaults.window_size_policy,
             minimum_logical_size: None,
@@ -725,6 +730,8 @@ pub enum WindowOperation {
     SetCursorPosition(LogicalWindowPosition),
     /// Applies the retained tree's effective capture-protection policy.
     SetContentSensitivity(incular_config::ContentSensitivity),
+    /// Changes the animation frame-rate preference for this window.
+    SetFrameRate(FrameRatePreference),
     /// Moves the window to another parent without moving it on screen.
     SetParent(WindowId),
     /// Places the window against its parent again.

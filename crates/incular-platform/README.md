@@ -209,3 +209,19 @@ forwarded as committed text.
 `SystemUiOverlayStyle::copy_with` replaces only supplied fields. Its
 `Display` and `diagnostic_properties` expose Flutter's property names and
 normalized sRGB values without changing the native host policy.
+
+## Window animation cadence
+
+`WindowOptions::frame_rate` defaults to `FrameRatePreference::Automatic`
+(the existing platform cadence). `FrameRate::new(hz)` validates whole
+frequencies from 1 through 1000. `AtMost(rate)` paces ongoing scheduled
+animation work; it does not delay urgent input, layout, resize, capture or
+GPU recovery. Idle/hidden windows never request periodic frames.
+`Exactly(rate)` also caps scheduled work and requests a native display
+cadence, not a guarantee of the hardware's refresh rate. It requires Android 11+ or iOS 15+; other hosts
+report `Unsupported`, and a startup request falls back to Automatic with
+a window platform diagnostic. `WindowHandle::set_frame_rate` completes
+with the host's typed result and does not change the preference on rejection.
+`capabilities().window.exact_frame_rate` describes API availability. Native
+rate hints are withdrawn when the mobile surface is hidden, detached, or
+no longer animating or touched.

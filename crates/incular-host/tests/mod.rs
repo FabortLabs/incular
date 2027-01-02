@@ -12,3 +12,6 @@ mod hidden_trim;
 mod platform_views;
 #[path = "presentation_retry.rs"]
 mod presentation_retry;
+
+#[path = "frame_rate.rs"]
+mod frame_rate;

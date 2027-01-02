@@ -79,6 +79,7 @@ unsafe extern "C" {
 
 struct AndroidShell {
     engine: MobileEngine,
+    applied_frame_rate: u16,
     /// Read end of the wake socket, polled by the main looper.
     wake_reader: UnixStream,
     density: f32,
@@ -256,15 +257,37 @@ impl HasDisplayHandle for AndroidSurface {
 }
 
 fn schedule_frame_if_needed() {
-    let (wanted, wake) = SHELL.with(|shell| {
-        shell.borrow().as_ref().map_or((false, None), |shell| {
-            let wanted = shell.engine.wants_frame();
-            (
-                wanted,
-                (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
-            )
-        })
+    schedule_frame(false);
+}
+
+fn schedule_frame(again: bool) {
+    let (wanted, wake, rate) = SHELL.with(|shell| {
+        shell
+            .borrow_mut()
+            .as_mut()
+            .map_or((false, None, None), |shell| {
+                let wanted = again || shell.engine.wants_frame();
+                let rate = match shell.engine.native_frame_rate() {
+                    incular_platform::FrameRatePreference::Automatic => 0,
+                    incular_platform::FrameRatePreference::AtMost(rate)
+                    | incular_platform::FrameRatePreference::Exactly(rate) => rate.hz(),
+                };
+                let change = (shell.applied_frame_rate != rate).then_some(rate);
+                shell.applied_frame_rate = rate;
+                (
+                    wanted,
+                    (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
+                    change,
+                )
+            })
     });
+    if let Some(rate) = rate {
+        java::call_void(
+            c"setFrameRateHint",
+            c"(I)V",
+            &[java::Arg::Int(i32::from(rate))],
+        );
+    }
     if FRAME_WAKE.replace(wake) != wake {
         // A Handler can cancel the previous deadline when a preference,
         // focus, or frame changes. Round up so a sub-ms remainder cannot
@@ -324,11 +347,7 @@ unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
         )
     });
     requests.apply();
-    if again {
-        post_frame();
-    } else {
-        schedule_frame_if_needed();
-    }
+    schedule_frame(again);
 }
 
 unsafe extern "C" fn on_wake(_fd: c_int, _events: c_int, _data: *mut c_void) -> c_int {
@@ -548,7 +567,9 @@ extern "system" fn native_create(
     web_auth::install();
     notifications::install();
     background::install();
-    let mut engine = MobileEngine::new(application, wake);
+    let native_rate_supported = java::call_bool(c"supportsFrameRateHint", c"()Z", &[]);
+    let mut engine =
+        MobileEngine::new_with_frame_rate_support(application, wake, native_rate_supported);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
@@ -557,6 +578,7 @@ extern "system" fn native_create(
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,
+            applied_frame_rate: 0,
             wake_reader,
             density: 1.0,
             viewport: ViewportReport::default(),

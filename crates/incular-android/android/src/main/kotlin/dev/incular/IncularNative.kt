@@ -59,6 +59,22 @@ internal object IncularNative {
         if (millis >= 0) frameWakeHandler.postDelayed(frameWake, millis.toLong())
     }
 
+    @JvmStatic fun supportsFrameRateHint(): Boolean = Build.VERSION.SDK_INT >= 30
+
+    /** A surface frame-rate vote, not a mode switch guarantee. Zero releases it. */
+    @JvmStatic fun setFrameRateHint(hz: Int) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val target = surface?.surface ?: return
+        if (!target.isValid) return
+        try {
+            target.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        } catch (error: IllegalArgumentException) {
+            Log.w("Incular", "Surface rejected its frame-rate preference", error)
+        } catch (error: IllegalStateException) {
+            Log.w("Incular", "Surface no longer accepts a frame-rate preference", error)
+        }
+    }
+
     /**
      * Starts the app. [context] is the application context, published to Rust through
      * `ndk-context`; [filesDir] is `Context.getFilesDir()`, the app's private data root.

@@ -129,6 +129,12 @@ a version and date when publishing.
   Linux/Android ELF, Apple dSYM, Windows PDB and browser Wasm reports locally.
   Android release AABs include and verify full native Play symbols.
 
+- Windows can select `FrameRatePreference::Automatic`, `AtMost`, or a native
+  `Exactly` preference through `WindowOptions::frame_rate` and
+  `WindowHandle::set_frame_rate`. Scheduled animation frames are paced without
+  starving input or idle wakes. Android 11+ and iOS 15+ request native cadence
+  while active; exact-rate requests on desktop/web return Unsupported.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
