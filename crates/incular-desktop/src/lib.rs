@@ -19,9 +19,11 @@ mod host_environment;
 mod input;
 mod native_requests;
 mod owned_windows;
+mod pen_input;
 mod platform_menus;
 mod platform_services;
 mod pointer;
+pub use pen_input::{NativePenChange, NativePenEvent, NativePenSink};
 mod presentation;
 mod resize;
 mod window_host;
@@ -181,6 +183,7 @@ enum RuntimeWakeEvent {
     NotificationOpened(Option<Box<incular_platform::links::Url>>),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
+    NativePen(Box<(NativeWindowId, NativePenEvent)>),
     /// The compositor thread finished a frame; settle it on this thread.
     #[cfg(not(target_arch = "wasm32"))]
     CompositorFrame,
@@ -399,6 +402,11 @@ pub fn run_application_with_services(
         );
     }
     let event_loop = event_loop_builder.build().map_err(RunError::EventLoop)?;
+    let proxy = event_loop.create_proxy();
+    let pen_proxy = proxy.clone();
+    platform_services.start_native_pen_input(Arc::new(move |window, event| {
+        let _ = pen_proxy.send_event(RuntimeWakeEvent::NativePen(Box::new((window, event))));
+    }));
     let window_system = event_loop_window_system(&event_loop);
     let global_shortcuts = DesktopGlobalShortcuts::new(window_system);
     let mut capabilities = refine_window_capabilities(
@@ -411,7 +419,6 @@ pub fn run_application_with_services(
         .application_shell()
         .refine_application_shell_capabilities(window_system, &mut capabilities);
     application.set_platform_capabilities(capabilities);
-    let proxy = event_loop.create_proxy();
     let wake = Arc::new(DesktopWake(proxy.clone()));
     let environment_proxy = proxy.clone();
     let environment_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
@@ -1204,6 +1211,9 @@ impl DesktopHost {
             CapabilitySupport::Unsupported
         };
         capabilities.data_transfer.clipboard_custom = CapabilitySupport::Unsupported;
+        if let Some(support) = self.platform_services.register_native_pen_window(&window) {
+            capabilities.advanced_input.stylus = support;
+        }
         let _ = self.application.set_window_capabilities(id, capabilities);
         if let Some(error) = unsupported_initial_window_policy(&options, &capabilities) {
             let _ = self.application.record_platform_operation_error(id, error);
@@ -1395,6 +1405,8 @@ impl DesktopHost {
                     self.platform_services
                         .unregister_platform_menu_window(system, &state.window);
                 }
+                self.platform_services
+                    .unregister_native_pen_window(&state.window);
                 self.platform_services.window_destroyed(&state.window);
                 self.track_native_window_drop(native_id);
                 state.accessibility.projection.note_adapter_destroyed();
@@ -2160,7 +2172,48 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        let events = state.input.cancel(state.surface.metrics());
+        self.platform_services
+            .reset_native_pen_window(&state.window);
+        let metrics = state.surface.metrics();
+        let pen_events = state.input.pens.cancel(metrics);
+        let events = state.input.cancel(metrics);
+        for event in pen_events.into_iter().chain(events.into_iter().flatten()) {
+            self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
+        }
+        self.sync_window_cursor(id);
+    }
+
+    fn handle_native_pen(&mut self, native_id: NativeWindowId, event: NativePenEvent) {
+        let Some(state) = self.windows.get_mut(&native_id) else {
+            self.transient_context().handle_native_pen(native_id, event);
+            return;
+        };
+        let id = state.surface.id();
+        let metrics = state.surface.metrics();
+        let events = state
+            .input
+            .pens
+            .translate(event, metrics, &mut self.pointer_devices);
+        if events.iter().all(Option::is_none) {
+            return;
+        }
+        self.note_window_input(native_id, InputKind::Stylus);
+        #[cfg(feature = "devtools")]
+        if self.devtools_state.inspect_platform_input(
+            &self.application,
+            id,
+            logical_cursor_position(event.position, metrics),
+            matches!(
+                event.change,
+                NativePenChange::Begin | NativePenChange::Sample
+            ),
+            events.iter().flatten(),
+        ) {
+            if let Some(state) = self.windows.get(&native_id) {
+                state.window.request_redraw();
+            }
+            return;
+        }
         for event in events.into_iter().flatten() {
             self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
         }
@@ -3259,6 +3312,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             }
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
+            RuntimeWakeEvent::NativePen(input) => {
+                let (window, event) = *input;
+                self.handle_native_pen(window, event);
+            }
             #[cfg(target_arch = "wasm32")]
             RuntimeWakeEvent::WindowRendererReady(ready) => {
                 let (window, renderer) = *ready;
