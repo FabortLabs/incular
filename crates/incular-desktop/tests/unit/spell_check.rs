@@ -165,6 +165,7 @@ fn ui_batches_yield_at_paragraph_boundaries_and_drop_stale_work() {
         next: 0,
         cache: cache.clone(),
         epoch,
+        dictionary: DictionarySnapshot::capture(&DICTIONARY_REVISION),
         check: fake_check,
         latest: latest.clone(),
         generation: 1,
@@ -177,7 +178,7 @@ fn ui_batches_yield_at_paragraph_boundaries_and_drop_stale_work() {
     };
     CALLS.with(|calls| calls.borrow_mut().clear());
     let remaining = batch.advance().expect("bytes force a slice boundary");
-    CALLS.with(|calls| assert_eq!(*calls.borrow(), [first.clone()]));
+    CALLS.with(|calls| assert_eq!(calls.borrow().as_slice(), std::slice::from_ref(&first)));
     assert!(cache_lock(&cache).paragraphs[&first].is_some());
     assert!(finished.borrow().is_none());
     latest.store(2, Ordering::Release);
@@ -450,4 +451,189 @@ fn in_flight_paragraph(privacy: bool) {
 fn worker_caches_an_in_flight_exact_paragraph_after_an_edit_but_not_privacy() {
     in_flight_paragraph(false);
     in_flight_paragraph(true);
+}
+
+#[test]
+fn persistent_learn_invalidates_other_editors_but_ignore_stays_local() {
+    // Isolate this fake dictionary's revision from unrelated parallel tests.
+    static REVISION: AtomicU64 = AtomicU64::new(0);
+    thread_local! { static LEARNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    fn check(
+        locale: &Locale,
+        parts: &[String],
+        cancelled: &dyn Fn() -> bool,
+        complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+    ) -> PlatformOperationResult {
+        if LEARNED.get() {
+            for part in parts {
+                complete(part, Vec::new());
+            }
+            Ok(())
+        } else {
+            fake_check(locale, parts, cancelled, complete)
+        }
+    }
+    fn learn(_: &Locale, _: &str) -> PlatformOperationResult {
+        LEARNED.set(true);
+        Ok(())
+    }
+    let runtime =
+        incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
+    let first = provider_impl(
+        runtime.spawner(),
+        resolve,
+        check,
+        fake_suggest,
+        learn,
+        Execution::Inline,
+        &REVISION,
+    )();
+    let second = provider_impl(
+        runtime.spawner(),
+        resolve,
+        check,
+        fake_suggest,
+        learn,
+        Execution::Inline,
+        &REVISION,
+    )();
+    let locale: Locale = "en-US".parse().unwrap();
+    let fetch = |checker: &dyn SpellCheckService| {
+        let answer = Rc::new(RefCell::new(None));
+        let copy = answer.clone();
+        checker.fetch_spell_check_result(
+            &locale,
+            "wrng",
+            Box::new(move |result| {
+                copy.replace(Some(result.unwrap()));
+            }),
+        );
+        answer.borrow_mut().take().unwrap()
+    };
+    LEARNED.set(false);
+    assert_eq!(fetch(&*first).len(), 1);
+    assert_eq!(fetch(&*second).len(), 1);
+    first.word_action(
+        &locale,
+        "wrng",
+        SpellCheckWordAction::Ignore,
+        Box::new(|r| r.unwrap()),
+    );
+    assert!(fetch(&*first).is_empty());
+    assert_eq!(fetch(&*second).len(), 1);
+    first.word_action(
+        &locale,
+        "wrng",
+        SpellCheckWordAction::Learn,
+        Box::new(|r| r.unwrap()),
+    );
+    // An older menu must not ask for guesses after the mutation.
+    second.fetch_word_suggestions(
+        &locale,
+        "wrng",
+        0..4,
+        Arc::new(AtomicBool::new(false)),
+        Box::new(|result| {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                incular_platform::PlatformOperationErrorKind::StaleResource
+            )
+        }),
+    );
+    assert!(fetch(&*first).is_empty());
+    assert!(fetch(&*second).is_empty());
+}
+
+#[test]
+fn dictionary_mutation_during_native_check_rejects_old_result() {
+    static REVISION: AtomicU64 = AtomicU64::new(0);
+    fn check(
+        _: &Locale,
+        parts: &[String],
+        _: &dyn Fn() -> bool,
+        complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+    ) -> PlatformOperationResult {
+        let changed = REVISION.load(Ordering::Acquire) == 0;
+        if changed {
+            // A native Learn in another checker may finish while this
+            // indivisible native call is still returning old results.
+            REVISION.fetch_add(1, Ordering::AcqRel);
+        }
+        for part in parts {
+            complete(
+                part,
+                if changed {
+                    vec![SuggestionSpan::new(0..part.len(), Vec::<String>::new())]
+                } else {
+                    Vec::new()
+                },
+            );
+        }
+        Ok(())
+    }
+    let runtime =
+        incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
+    let checker = provider_impl(
+        runtime.spawner(),
+        resolve,
+        check,
+        fake_suggest,
+        fake_learn,
+        Execution::Inline,
+        &REVISION,
+    )();
+    let locale: Locale = "en-US".parse().unwrap();
+    checker.fetch_spell_check_result(
+        &locale,
+        "wrng",
+        Box::new(|result| {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                incular_platform::PlatformOperationErrorKind::StaleResource
+            );
+        }),
+    );
+    checker.fetch_spell_check_result(
+        &locale,
+        "wrng",
+        Box::new(|result| assert!(result.unwrap().is_empty())),
+    );
+}
+
+#[test]
+fn dictionary_mutation_retires_pending_ui_batch_before_next_native_call() {
+    static REVISION: AtomicU64 = AtomicU64::new(0);
+    let result = Rc::new(RefCell::new(None));
+    let copy = result.clone();
+    let first = format!("{}\n", "a".repeat(4096));
+    let cache = SharedCache::default();
+    let locale: Locale = "en-US".parse().unwrap();
+    let epoch = {
+        let mut cache = cache_lock(&cache);
+        changes(&mut cache, &locale, &format!("{first}wrng"));
+        cache.epoch
+    };
+    let batch = UiBatch {
+        locale,
+        paragraphs: vec![first.clone(), "wrng".to_owned()],
+        next: 0,
+        check: fake_check,
+        latest: Arc::new(AtomicU64::new(1)),
+        generation: 1,
+        cache,
+        epoch,
+        dictionary: DictionarySnapshot::capture(&REVISION),
+        complete: Box::new(move |answer| {
+            copy.replace(Some(answer));
+        }),
+    };
+    CALLS.with(|calls| calls.borrow_mut().clear());
+    let remaining = batch.advance().unwrap();
+    REVISION.fetch_add(1, Ordering::AcqRel);
+    assert!(remaining.advance().is_none());
+    assert_eq!(
+        result.borrow_mut().take().unwrap().unwrap_err().kind(),
+        incular_platform::PlatformOperationErrorKind::StaleResource
+    );
+    CALLS.with(|calls| assert_eq!(*calls.borrow(), [first]));
 }

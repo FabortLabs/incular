@@ -39,6 +39,28 @@ pub type Suggest = fn(
 ) -> Result<Vec<String>, PlatformOperationError>;
 pub type Learn = fn(&Locale, &str) -> PlatformOperationResult;
 const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
+// Native Learn changes persistent dictionary state shared by editors and
+// windows. Track successful mutations made by this process (not arbitrary
+// external dictionary changes). Ignore intentionally stays field-local.
+static DICTIONARY_REVISION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy)]
+struct DictionarySnapshot {
+    revision: &'static AtomicU64,
+    value: u64,
+}
+impl DictionarySnapshot {
+    fn capture(revision: &'static AtomicU64) -> Self {
+        Self {
+            revision,
+            value: revision.load(Ordering::Acquire),
+        }
+    }
+    fn current(self) -> bool {
+        self.revision.load(Ordering::Acquire) == self.value
+    }
+}
+
 type SharedCache = Arc<Mutex<Cache>>;
 fn cache_lock(cache: &SharedCache) -> MutexGuard<'_, Cache> {
     cache
@@ -54,6 +76,7 @@ struct State {
     task: Option<TaskHandle>,
     suggestion_task: Option<TaskHandle>,
     generation: u64,
+    dictionary_revision: u64,
     ui_pending: Option<UiBatch>,
     ui_scheduled: bool,
     ui_suggestion_pending: Option<Box<dyn FnOnce()>>,
@@ -76,6 +99,12 @@ impl State {
         }
         self.ui_suggestion_pending = None;
     }
+    fn observe_dictionary(&mut self, revision: u64) {
+        if self.dictionary_revision != revision {
+            self.dictionary_revision = revision;
+            cache_lock(&self.cache).invalidate();
+        }
+    }
     fn invalidate(&mut self) {
         self.cancel();
         cache_lock(&self.cache).invalidate();
@@ -96,6 +125,7 @@ struct Checker {
     learn: Learn,
     worker: bool,
     sliced: bool,
+    dictionary_revision: &'static AtomicU64,
 }
 
 /// Native providers use the existing UI runtime's blocking worker only on
@@ -108,7 +138,19 @@ pub fn provider(
     learn: Learn,
     worker: bool,
 ) -> DefaultSpellCheckProvider {
-    provider_impl(spawner, resolve, check, suggest, learn, worker, false)
+    provider_impl(
+        spawner,
+        resolve,
+        check,
+        suggest,
+        learn,
+        if worker {
+            Execution::Worker
+        } else {
+            Execution::Inline
+        },
+        &DICTIONARY_REVISION,
+    )
 }
 
 /// AppKit requires exact-language spelling calls on the UI thread. Changed
@@ -120,7 +162,22 @@ pub fn sliced_provider(
     suggest: Suggest,
     learn: Learn,
 ) -> DefaultSpellCheckProvider {
-    provider_impl(spawner, resolve, check, suggest, learn, false, true)
+    provider_impl(
+        spawner,
+        resolve,
+        check,
+        suggest,
+        learn,
+        Execution::Sliced,
+        &DICTIONARY_REVISION,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Execution {
+    Inline,
+    Worker,
+    Sliced,
 }
 
 fn provider_impl(
@@ -129,8 +186,8 @@ fn provider_impl(
     check: BatchCheck,
     suggest: Suggest,
     learn: Learn,
-    worker: bool,
-    sliced: bool,
+    execution: Execution,
+    dictionary_revision: &'static AtomicU64,
 ) -> DefaultSpellCheckProvider {
     Rc::new(move || {
         Rc::new(Checker {
@@ -141,8 +198,9 @@ fn provider_impl(
             check,
             suggest,
             learn,
-            worker,
-            sliced,
+            worker: matches!(execution, Execution::Worker),
+            sliced: matches!(execution, Execution::Sliced),
+            dictionary_revision,
         })
     })
 }
@@ -157,6 +215,7 @@ struct UiBatch {
     generation: u64,
     cache: SharedCache,
     epoch: u64,
+    dictionary: DictionarySnapshot,
     complete: BatchDone,
 }
 impl UiBatch {
@@ -167,6 +226,10 @@ impl UiBatch {
             if self.latest.load(Ordering::Acquire) != self.generation {
                 return None;
             }
+            if !self.dictionary.current() {
+                (self.complete)(Err(PlatformOperationError::stale_resource()));
+                return None;
+            }
             let part = &self.paragraphs[self.next];
             self.next += 1;
             if !cache_lock(&self.cache).missing(self.epoch, part) {
@@ -175,8 +238,15 @@ impl UiBatch {
             let result = (self.check)(
                 &self.locale,
                 std::slice::from_ref(part),
-                &|| self.latest.load(Ordering::Acquire) != self.generation,
-                &mut |part, spans| cache_lock(&self.cache).commit(self.epoch, part, spans),
+                &|| {
+                    self.latest.load(Ordering::Acquire) != self.generation
+                        || !self.dictionary.current()
+                },
+                &mut |part, spans| {
+                    if self.dictionary.current() {
+                        cache_lock(&self.cache).commit(self.epoch, part, spans);
+                    }
+                },
             );
             if let Err(error) = result {
                 (self.complete)(Err(error));
@@ -268,8 +338,10 @@ impl SpellCheckService for Checker {
             done(Err(PlatformOperationError::stale_resource()));
             return;
         }
+        let dictionary = DictionarySnapshot::capture(self.dictionary_revision);
         let mut state = self.state.borrow_mut();
         let generation = state.cancel();
+        state.observe_dictionary(dictionary.value);
         if text.len() > MAX_DOCUMENT_BYTES {
             cache_lock(&state.cache).invalidate();
             drop(state);
@@ -297,7 +369,11 @@ impl SpellCheckService for Checker {
         if missing.is_empty() {
             let spans = combine(&cache_lock(&state.cache), &locale, text);
             drop(state);
-            done(Ok(spans));
+            done(if dictionary.current() {
+                Ok(spans)
+            } else {
+                Err(PlatformOperationError::stale_resource())
+            });
             return;
         }
         let cache = state.cache.clone();
@@ -319,7 +395,7 @@ impl SpellCheckService for Checker {
             state.task = None;
             let result = result.and_then(|()| {
                 let cache = cache_lock(&state.cache);
-                if cache.epoch != epoch {
+                if cache.epoch != epoch || !dictionary.current() {
                     return Err(PlatformOperationError::stale_resource());
                 }
                 if !cache.ready() {
@@ -328,7 +404,11 @@ impl SpellCheckService for Checker {
                 Ok(combine(&cache, &locale, &text))
             });
             drop(state);
-            done(result);
+            done(if dictionary.current() {
+                result
+            } else {
+                Err(PlatformOperationError::stale_resource())
+            });
         };
         if self.sliced {
             self.state.borrow_mut().ui_pending = Some(UiBatch {
@@ -340,13 +420,15 @@ impl SpellCheckService for Checker {
                 generation,
                 cache,
                 epoch,
+                dictionary,
                 complete: Box::new(complete),
             });
             schedule_ui(&self.state);
             return;
         }
         let work = move || {
-            let cancelled = || latest.load(Ordering::Acquire) != generation;
+            let cancelled =
+                || latest.load(Ordering::Acquire) != generation || !dictionary.current();
             if cancelled() {
                 return Err(PlatformOperationError::stale_resource());
             }
@@ -369,7 +451,9 @@ impl SpellCheckService for Checker {
             check(&work_locale, &missing, &cancelled, &mut |part, spans| {
                 // Same dictionary epoch and current exact paragraph only.
                 // No UI callbacks or stale document geometry are published.
-                cache_lock(&cache).commit(epoch, part, spans);
+                if dictionary.current() {
+                    cache_lock(&cache).commit(epoch, part, spans);
+                }
             })
         };
         if self.worker {
@@ -416,12 +500,14 @@ impl SpellCheckService for Checker {
                 return;
             }
         };
+        let dictionary = DictionarySnapshot::capture(self.dictionary_revision);
         let (generation, latest, gate) = {
             let mut state = self.state.borrow_mut();
-            if !cache_lock(&state.cache)
-                .locale
-                .as_ref()
-                .is_some_and(|current| *current == locale)
+            if state.dictionary_revision != dictionary.value
+                || !cache_lock(&state.cache)
+                    .locale
+                    .as_ref()
+                    .is_some_and(|current| *current == locale)
             {
                 drop(state);
                 done(Err(PlatformOperationError::stale_resource()));
@@ -442,6 +528,7 @@ impl SpellCheckService for Checker {
             let cancelled = || {
                 stop.load(Ordering::Acquire)
                     || generation_token.load(Ordering::Acquire) != generation
+                    || !dictionary.current()
             };
             if cancelled() {
                 return Err(PlatformOperationError::stale_resource());
@@ -455,7 +542,10 @@ impl SpellCheckService for Checker {
             suggest(&locale, &paragraph, range, &cancelled)
         };
         let complete = move |result| {
-            if !cancelled.load(Ordering::Acquire) && latest.load(Ordering::Acquire) == generation {
+            if !cancelled.load(Ordering::Acquire)
+                && latest.load(Ordering::Acquire) == generation
+                && dictionary.current()
+            {
                 done(result);
             }
         };
@@ -503,7 +593,13 @@ impl SpellCheckService for Checker {
                 return;
             }
         };
-        if cache_lock(&self.state.borrow().cache).locale.as_ref() != Some(&locale) {
+        let dictionary = DictionarySnapshot::capture(self.dictionary_revision);
+        let stale = {
+            let state = self.state.borrow();
+            state.dictionary_revision != dictionary.value
+                || cache_lock(&state.cache).locale.as_ref() != Some(&locale)
+        };
+        if stale {
             done(Err(PlatformOperationError::stale_resource()));
             return;
         }
@@ -534,6 +630,7 @@ impl SpellCheckService for Checker {
             let result = learn(&locale, &word);
             // Retire pre-learn results even if the UI callback was superseded.
             if result.is_ok() {
+                dictionary.revision.fetch_add(1, Ordering::AcqRel);
                 cache_lock(&cache).invalidate();
             }
             result

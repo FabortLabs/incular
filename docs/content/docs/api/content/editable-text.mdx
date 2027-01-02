@@ -170,9 +170,12 @@ autofill fields do not send text to any spelling provider.
 
 The desktop provider caches the unchanged paragraphs of the current editor
 only, retaining completed unchanged paragraphs across rapid edits, even if the
-previous request was superseded. Changing the effective locale or dictionary,
-or entering a private field, invalidates that cache. It returns UTF-8 byte
-ranges, including for text with emoji, and never delivers stale answers.
+previous request was superseded. Changing the effective locale or entering a
+private field invalidates that cache. A successful Learn in any editor in this
+process retires older dictionary results and causes all other editors to
+recheck their paragraphs on the next spelling request. External dictionary
+changes are not watched. It returns UTF-8 byte ranges, including for text
+with emoji, and discards stale asynchronous answers.
 Checking the document underlines misspellings without computing replacement
 words. Only opening the suggestions toolbar requests replacements for its
 selected word; dismissal, another word, edits, focus loss and private fields
