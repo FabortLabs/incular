@@ -27,6 +27,7 @@ path = "src/lib.rs"
 thiserror = { workspace = true }
 typed-builder = { workspace = true }
 incular-animation = { workspace = true }
+incular-config = { workspace = true }
 incular-core = { workspace = true }
 incular-widgets = { workspace = true }
 serde = { workspace = true }

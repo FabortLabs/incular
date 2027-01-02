@@ -679,6 +679,7 @@
       "support": "Available; duplicated widget navigation state consolidates in G.",
       "allowed_dependencies": [
         "incular-animation",
+        "incular-config",
         "incular-core",
         "incular-widgets"
       ],

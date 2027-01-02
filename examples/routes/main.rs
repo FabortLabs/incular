@@ -23,6 +23,8 @@ enum AppRoute {
     Notes { sort: Option<Sort> },
     #[route("/notes/{id}")]
     Note { id: usize },
+    #[route("/favorite")]
+    PickFavorite,
     #[route("/{..path}")]
     NotFound { path: String },
 }
@@ -40,7 +42,8 @@ const NOTES: [(&str, &str); 3] = [
 ];
 
 fn main() {
-    let router = AppRouter::new(AppRoute::Home, page);
+    let favorite = Signal::new(None);
+    let router = AppRouter::new(AppRoute::Home, move |route, cx| page(route, &favorite, cx));
     let mut options = WindowOptions::new("Typed routes");
     options.initial_logical_size = Size::new(800.0, 560.0);
     let app = Application::new_with_options(options, move |cx| {
@@ -84,7 +87,7 @@ fn main() {
 }
 
 /// The page of a route. The compiler asks for every route here.
-fn page(route: &AppRoute, cx: &PageContext<'_>) -> Widget {
+fn page(route: &AppRoute, favorite: &Signal<Option<usize>>, cx: &PageContext<'_>) -> Widget {
     let ui = Ui::of(
         Theme::of(cx).expect("the app has a theme").into(),
         MediaQuery::of(cx).viewport.width < 600.0,
@@ -94,7 +97,10 @@ fn page(route: &AppRoute, cx: &PageContext<'_>) -> Widget {
         AppRoute::Home => (
             "Home".to_owned(),
             "Each page has a path that the compiler has checked.",
-            open_routes(&ui, &router),
+            ui.stack([
+                favorite_note(&ui, &router, favorite),
+                open_routes(&ui, &router),
+            ]),
         ),
         AppRoute::Notes { sort } => (
             "Notes".to_owned(),
@@ -110,6 +116,18 @@ fn page(route: &AppRoute, cx: &PageContext<'_>) -> Widget {
             "It may have been deleted.",
             open_routes(&ui, &router),
         ),
+        AppRoute::PickFavorite => (
+            "Favorite".to_owned(),
+            "The page gives the note to the one that opened it.",
+            ui.card(ui.flow((0..NOTES.len()).map(|id| {
+                let router = router.clone();
+                FilledButton::new(NOTES[id].0)
+                    .on_click(move || {
+                        router.pop_with(id);
+                    })
+                    .into()
+            }))),
+        ),
         AppRoute::NotFound { path } => (
             format!("No page /{path}"),
             "A path that no route fits leads here.",
@@ -117,6 +135,25 @@ fn page(route: &AppRoute, cx: &PageContext<'_>) -> Widget {
         ),
     };
     SingleChildScrollView::new(ui.column(&title, text, [content])).into()
+}
+
+/// The favorite note, and a page to pick it.
+fn favorite_note(
+    ui: &Ui,
+    router: &AppRouter<AppRoute>,
+    favorite: &Signal<Option<usize>>,
+) -> Widget {
+    let name = favorite.get().map_or("None yet", |id| NOTES[id].0);
+    let (router, favorite) = (router.clone(), favorite.clone());
+    let pick = OutlinedButton::new("Pick").on_click(move || {
+        let favorite = favorite.clone();
+        router.push_for_result(AppRoute::PickFavorite, move |picked| {
+            if picked.is_some() {
+                favorite.set(picked);
+            }
+        });
+    });
+    ui.card(ui.stack([ui.fact("Favorite", name), ui.flow([pick.into()])]))
 }
 
 /// What is open, and the way back.

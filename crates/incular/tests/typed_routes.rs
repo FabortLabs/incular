@@ -215,6 +215,8 @@ fn logging_router(log: &Log) -> AppRouter<AppRoute> {
         })
         .into()
     })
+    // Pages that leave are gone with the next frame.
+    .transition(|_, _| RouteTransition::None)
 }
 
 impl App {
@@ -673,7 +675,11 @@ fn a_router_in_a_page_leaves_the_address_alone() {
         let inner = AppRouter::new(AppRoute::Home, |_, _| SizedBox::expand().into());
         let outer = AppRouter::new(AppRoute::Home, {
             let inner = inner.clone();
-            move |_, _| inner.clone().into()
+            move |route, _| match route {
+                // Below the one on show. A router is in the tree once.
+                AppRoute::Home | AppRoute::Notes => SizedBox::expand().into(),
+                _ => inner.clone().into(),
+            }
         });
         let outer = if own_provider {
             outer.provider(paths.clone())

@@ -1,25 +1,25 @@
 //! Shows the page of a typed route and keeps the ones below it mounted.
 
-use super::{Routes, parents};
-use incular_core::{
-    FlutterError, FlutterErrorDetails, RestorationKey, hot_reload, reactivity::DependencySource,
+use super::{
+    Routes,
+    pages::{Listener, Pages, Value, Waiter, waiter},
+    parents, report,
 };
+use crate::{PageKey, PopDecision, PopResult, RouteId, RouteTransition};
+use incular_core::{RestorationKey, hot_reload, reactivity::DependencySource};
 use incular_widgets::{
-    BuildContext, Builder, HostRouteInformationProvider, NavigationNotificationKind,
-    NavigationNotificationSubscription, RouteInformation, RouteInformationListener,
+    BuildContext, HostRouteInformationProvider, RouteInformation, RouteInformationListener,
     RouteInformationParser, RouteInformationProvider, RouteInformationReportingType,
     RouteInformationSubscription, Router, RouterConfig, RouterDelegate, RouterDelegateListener,
-    RouterDelegateSubscription, RouterError, Widget, WidgetsAppController,
-    internal::shared_environment_scope,
+    RouterDelegateSubscription, RouterError, Widget, internal::shared_environment_scope,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
     rc::{Rc, Weak},
 };
 
-type PageBuilder<R> = Rc<dyn Fn(&R, &BuildContext<'_>) -> Widget>;
 type Redirect<R> = Rc<dyn Fn(&R) -> Option<R>>;
 
 /// How often a redirect may lead to another one.
@@ -44,8 +44,10 @@ const BELOW: &str = "below";
 /// Pages reach it with [`Self::of`]. Clones are handles to the same router.
 ///
 /// Links that open the app, the system's Back, and in a browser the address
-/// bar and history all work without further code. Pages stay mounted, with
-/// their state, while others cover them.
+/// bar and history all work without further code. Pages move in and out as
+/// [`Self::transition`] says, and stay mounted, with their state, while others
+/// cover them. The [`Navigator`](crate::Navigator) that shows them is there for
+/// dialogs, and a [`Hero`](incular_widgets::Hero) flies from page to page.
 pub struct AppRouter<R: Routes> {
     state: Rc<State<R>>,
     /// Not in the state, which the view owns.
@@ -53,14 +55,10 @@ pub struct AppRouter<R: Routes> {
 }
 
 struct State<R: Routes> {
-    build: PageBuilder<R>,
     redirect: RefCell<Option<Redirect<R>>>,
     address: Address,
     restoration_id: RefCell<Option<RestorationKey>>,
-    /// The pages from the bottom up. Mounted by `pages`, in the same order.
-    stack: RefCell<Vec<R>>,
-    pages: WidgetsAppController,
-    pops: OnceCell<NavigationNotificationSubscription>,
+    pages: Pages<R>,
     changes: DependencySource,
     listeners: RefCell<Vec<Weak<dyn Fn()>>>,
 }
@@ -166,31 +164,28 @@ impl<R: Routes> AppRouter<R> {
     /// state it reads changes.
     #[must_use]
     pub fn new(initial: R, page: impl Fn(&R, &BuildContext<'_>) -> Widget + 'static) -> Self {
+        let build = move |route: &R, context: &BuildContext<'_>| {
+            hot_reload::call(&mut || page(route, context))
+        };
         let state = Rc::new(State {
-            build: Rc::new(move |route, context| hot_reload::call(&mut || page(route, context))),
             redirect: RefCell::default(),
             address: Address::new(),
             restoration_id: RefCell::default(),
-            stack: RefCell::default(),
-            pages: WidgetsAppController::new(),
-            pops: OnceCell::new(),
+            pages: Pages::new(Rc::new(build)),
             changes: DependencySource::default(),
             listeners: RefCell::default(),
         });
-        // The system's Back pops the mounted page by itself.
         let weak = Rc::downgrade(&state);
-        let pops = state.pages.on_navigation_notification(move |event| {
-            if event.kind == NavigationNotificationKind::BackHandled
-                && let Some(state) = weak.upgrade()
-            {
-                let depth = state.pages.route_stack().len();
-                state.stack.borrow_mut().truncate(depth);
-                state.address.moved(RouteInformationReportingType::None);
-                state.changed();
+        state.pages.listen(Rc::new(weak.clone()));
+        state.pages.navigator().set_pop_guard(move |route| {
+            let state = weak.upgrade();
+            if state.is_none_or(|state| state.can_close(route.id)) {
+                PopDecision::Allow
+            } else {
+                PopDecision::Deny
             }
         });
-        let _ = state.pops.set(pops);
-        state.show(with_parents(initial));
+        state.show(with_parents(initial), None);
         Self {
             state,
             view: Rc::default(),
@@ -206,6 +201,28 @@ impl<R: Routes> AppRouter<R> {
     pub fn redirect(self, redirect: impl Fn(&R) -> Option<R> + 'static) -> Self {
         *self.state.redirect.borrow_mut() = Some(Rc::new(redirect));
         self.refresh();
+        self
+    }
+
+    /// How a page moves in over another one, and out again in reverse. `from` is
+    /// the route on show before or, for a page that opens below the shown one,
+    /// the route under it. Without this a page moves as
+    /// [`RouteTransition::platform_default`].
+    ///
+    /// ```ignore
+    /// router.transition(|from, to| match (from, to) {
+    ///     (AppRoute::Notes, AppRoute::Note { .. }) => RouteTransition::open_upwards(),
+    ///     _ => RouteTransition::None,
+    /// })
+    /// ```
+    ///
+    /// Opening several pages at once moves only the one on show. Call it before
+    /// the router is in the tree.
+    #[must_use]
+    pub fn transition(self, transition: impl Fn(&R, &R) -> RouteTransition + 'static) -> Self {
+        let pages = &self.state.pages;
+        *pages.transition.borrow_mut() = Some(Rc::new(transition));
+        pages.choose_transitions();
         self
     }
 
@@ -257,39 +274,56 @@ impl<R: Routes> AppRouter<R> {
 
     /// Opens `route` over the current page, to which Back returns.
     pub fn push(&self, route: R) {
-        let mut stack = self.state.stack.borrow().clone();
-        stack.push(route);
-        self.state
-            .navigate(stack, RouteInformationReportingType::Navigate);
+        self.state.push(route, None);
+    }
+
+    /// Opens `route` as [`Self::push`] does, and calls `then` with the value
+    /// that its page gives to [`Self::pop_with`] once it has closed. The value
+    /// is `None` if it closes in another way, such as the system's Back, or if
+    /// the redirect leads elsewhere.
+    ///
+    /// ```ignore
+    /// router.push_for_result(AppRoute::PickColor, move |picked: Option<Color>| {
+    ///     if let Some(picked) = picked {
+    ///         color.set(picked);
+    ///     }
+    /// });
+    /// ```
+    pub fn push_for_result<T: 'static>(&self, route: R, then: impl FnOnce(Option<T>) + 'static) {
+        self.state.push(route, Some(waiter(then)));
     }
 
     /// Shows `route` in place of the current page. In a browser it takes over
     /// the history entry too.
     pub fn replace(&self, route: R) {
-        let mut stack = self.state.stack.borrow().clone();
+        let mut stack = self.state.pages.routes();
         stack.pop();
         stack.push(route);
         self.state
             .navigate(stack, RouteInformationReportingType::Neglect);
     }
 
-    /// Closes the current page, whatever a `PopScope` in it says. Returns false
-    /// if it is the only one. A browser gets a new entry for the page below, as
-    /// from [`Self::go`].
+    /// Closes what is on top: a dialog over the current page, what the page
+    /// itself keeps for Back with
+    /// [`Navigator::add_local_history_entry`](crate::Navigator::add_local_history_entry),
+    /// or the page. A [`PopScope`](incular_widgets::PopScope) there can't keep
+    /// it open, but hears of it. Returns false if nothing closes, as for the
+    /// only page. A browser gets a new entry for the page below, as from
+    /// [`Self::go`].
     pub fn pop(&self) -> bool {
-        let mut stack = self.state.stack.borrow().clone();
-        if stack.len() < 2 {
-            return false;
-        }
-        stack.pop();
-        self.state
-            .navigate(stack, RouteInformationReportingType::None);
-        true
+        self.state.pop(None)
+    }
+
+    /// Closes what is on top like [`Self::pop`], and gives `value` to the
+    /// [`Self::push_for_result`] that opened the page, or to who opened the
+    /// dialog. A dialog that was opened for another type stays.
+    pub fn pop_with<T: 'static>(&self, value: T) -> bool {
+        self.state.pop(Some(Box::new(value)))
     }
 
     /// Asks the redirect again, for example after signing out.
     pub fn refresh(&self) {
-        let stack = self.state.stack.borrow().clone();
+        let stack = self.state.pages.routes();
         self.state
             .navigate(stack, RouteInformationReportingType::None);
     }
@@ -298,22 +332,21 @@ impl<R: Routes> AppRouter<R> {
     #[must_use]
     pub fn current(&self) -> R {
         let _ = self.state.changes.track();
-        let stack = self.state.stack.borrow();
-        stack.last().expect("the stack is never empty").clone()
+        self.state.pages.current()
     }
 
     /// The open routes, the one on show last. Tracked like [`Self::current`].
     #[must_use]
     pub fn stack(&self) -> Vec<R> {
         let _ = self.state.changes.track();
-        self.state.stack.borrow().clone()
+        self.state.pages.routes()
     }
 
     /// Whether [`Self::pop`] would close a page. Tracked like [`Self::current`].
     #[must_use]
     pub fn can_pop(&self) -> bool {
         let _ = self.state.changes.track();
-        self.state.stack.borrow().len() > 1
+        self.state.pages.len() > 1
     }
 }
 
@@ -326,28 +359,64 @@ fn with_parents<R: Routes>(route: R) -> Vec<R> {
 impl<R: Routes> State<R> {
     /// Shows `stack` for the app.
     fn navigate(&self, stack: Vec<R>, step: RouteInformationReportingType) {
+        self.navigate_for(stack, step, None);
+    }
+
+    /// [`Self::navigate`], with who waits for the page on top.
+    fn navigate_for(
+        &self,
+        stack: Vec<R>,
+        step: RouteInformationReportingType,
+        waiter: Option<Waiter>,
+    ) {
         let before = self.address.step.get();
         self.address.moved(step);
-        if !self.show(stack) {
+        if !self.show(stack, waiter) {
             self.address.step.set(before);
         }
     }
 
+    fn push(&self, route: R, waiter: Option<Waiter>) {
+        let mut stack = self.pages.routes();
+        stack.push(route);
+        self.navigate_for(stack, RouteInformationReportingType::Navigate, waiter);
+    }
+
+    fn pop(&self, value: Option<Value>) -> bool {
+        let navigator = self.pages.navigator();
+        let top = navigator.with_routes(|routes| routes.next_back().map(|route| route.id));
+        top.is_some_and(|top| self.can_close(top))
+            && matches!(
+                navigator.pop_with_any_result(value),
+                PopResult::Popped(_) | PopResult::HandledLocally
+            )
+    }
+
+    /// Whether the navigator can close something at its top route without
+    /// closing the only page.
+    fn can_close(&self, top: RouteId) -> bool {
+        self.pages.len() > 1
+            || self.pages.is_covered()
+            || self.pages.navigator().will_handle_pop_internally(top)
+    }
+
     /// Shows `stack`, or what the redirect makes of it. Returns whether that is
-    /// a change.
-    fn show(&self, stack: Vec<R>) -> bool {
+    /// a change. `waiter` only waits for the page that it asked for.
+    fn show(&self, stack: Vec<R>, waiter: Option<Waiter>) -> bool {
+        let asked = waiter.is_some().then(|| stack.last().map(R::to_path));
         let stack = self.admit(stack);
-        let pages = stack.iter().map(|route| {
-            let (build, page) = (self.build.clone(), route.clone());
-            let page = Builder::new(move |context| build(&page, context));
-            (RouteInformation::new(route.to_path()), page.into())
-        });
-        let changed = self.pages.set_stack(pages);
-        let previous = self.stack.replace(stack);
-        // Dropping an application's route may use the router.
-        drop(previous);
+        let is_admitted = asked.is_none_or(|asked| asked == stack.last().map(R::to_path));
+        let (waiter, turned_away) = if is_admitted {
+            (waiter, None)
+        } else {
+            (None, waiter)
+        };
+        self.pages.turn_away(turned_away);
+        let changed = self.pages.show(stack, waiter);
         if changed {
             self.changed();
+        } else {
+            self.pages.answer();
         }
         changed
     }
@@ -381,6 +450,7 @@ impl<R: Routes> State<R> {
     fn changed(&self) {
         self.tell_router();
         self.changes.notify();
+        self.pages.answer();
     }
 
     fn tell_router(&self) {
@@ -397,7 +467,7 @@ impl<R: Routes> State<R> {
     /// Shows the platform's `stack`, whose entry it already has. `None` keeps
     /// what is on show.
     fn follow(&self, stack: Option<Vec<R>>) {
-        let changed = stack.is_some_and(|stack| self.show(stack));
+        let changed = stack.is_some_and(|stack| self.show(stack, None));
         self.address
             .step
             .set(Some(RouteInformationReportingType::Neglect));
@@ -408,9 +478,26 @@ impl<R: Routes> State<R> {
     }
 }
 
-fn report(message: String) {
-    if cfg!(debug_assertions) {
-        FlutterError::report_error(&FlutterErrorDetails::new(message).library("navigation"));
+impl<R: Routes> Listener for Weak<State<R>> {
+    fn left(&self, page: &PageKey) -> bool {
+        let Some(state) = self.upgrade() else {
+            return false;
+        };
+        let Some(route) = state.pages.remove(page) else {
+            return false;
+        };
+        state.address.moved(RouteInformationReportingType::None);
+        if state.pages.len() == 0 {
+            // Something took the last page out of the navigator.
+            state.pages.show(vec![route], None);
+        }
+        true
+    }
+
+    fn closed(&self) {
+        if let Some(state) = self.upgrade() {
+            state.changed();
+        }
     }
 }
 
@@ -424,7 +511,7 @@ impl<R: Routes> RouterDelegate<Vec<R>> for Delegate<R> {
     fn build(&self) -> Widget {
         let view = self.view.get_or_init(|| {
             let state = self.state.clone();
-            let pages = state.pages.clone().into_widget();
+            let pages = state.pages.widget();
             let router = AppRouter {
                 state: state.clone(),
                 view: Rc::default(),
@@ -435,7 +522,7 @@ impl<R: Routes> RouterDelegate<Vec<R>> for Delegate<R> {
     }
 
     fn current_configuration(&self) -> Option<Vec<R>> {
-        Some(self.state.stack.borrow().clone())
+        Some(self.state.pages.routes())
     }
 
     fn set_new_route_path(&self, stack: Vec<R>) -> Result<(), RouterError> {
@@ -464,7 +551,7 @@ impl<R: Routes> RouterDelegate<Vec<R>> for Delegate<R> {
     }
 
     fn pop_route(&self) -> bool {
-        self.state.pages.dispatch_back()
+        self.state.pages.navigator().handle_mounted_pop_route()
     }
 
     fn subscribe(&self, listener: RouterDelegateListener) -> RouterDelegateSubscription {
@@ -504,7 +591,7 @@ impl<R: Routes> RouteInformationParser<Vec<R>> for Parser<R> {
             }
         };
         let below = information.state().and_then(|state| state.get(BELOW));
-        let Some(below) = below.and_then(Value::as_array) else {
+        let Some(below) = below.and_then(serde_json::Value::as_array) else {
             return Ok(with_parents(route));
         };
         // A saved route may be gone from a newer version of the app.
@@ -538,7 +625,7 @@ impl<R: Routes> Clone for AppRouter<R> {
 
 impl<R: Routes> fmt::Debug for AppRouter<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let stack = self.state.stack.borrow();
+        let stack = self.state.pages.routes();
         f.debug_tuple("AppRouter")
             .field(&stack.iter().map(R::to_path).collect::<Vec<_>>())
             .finish()

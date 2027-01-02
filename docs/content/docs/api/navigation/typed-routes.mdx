@@ -51,7 +51,9 @@ fn main() {
 On every system, with no more code:
 
 - A [link that opens the app](/docs/api/application/router) goes to its route.
-- The system's Back closes the page on show.
+- Pages move in and out as on that system. See [transitions](#transitions).
+- The system's Back closes the page on show, or the dialog over it. Android's
+  Back gesture moves the page with the finger.
 - In a browser, routes are in the address (`#/notes/3?tab=edit`), and its back and
   forward buttons bring back the pages that were open.
 
@@ -128,9 +130,12 @@ lets APIs that take a location take a route.
 | `AppRouter::of(context)` | The router above a page; `maybe_of` returns an `Option` |
 | `go(route)` | Shows a route over the ones its path starts with: `/` and `/notes` for `/notes/3` |
 | `push(route)` | Opens a route over the current page |
+| `push_for_result(route, then)` | The same, and calls `then` with the value its page gives |
 | `replace(route)` | Shows a route in place of the current page |
-| `pop()` | Closes the current page, unless it is the only one. A browser gets a new entry for the page below |
+| `pop()` | Closes what is on top: a dialog, a local history entry of the page, or the page, unless it is the only one. A `PopScope` can't stop it, but hears of it. A browser gets a new entry for the page below |
+| `pop_with(value)` | The same, and gives `value` to who opened the page or the dialog |
 | `current()`, `stack()`, `can_pop()` | What is open. A builder that reads them follows them |
+| `transition(f)` | How a page moves in over another one |
 | `redirect(f)` | Asks `f` before each route. It does not follow signals: call `refresh()` when its answers change |
 | `restoration_id(key)` | Saves the open pages in the surrounding [restoration](/docs/api/application/restoration) scope |
 | `provider(provider)` | Another source of addresses, such as paths instead of `#` in a browser |
@@ -144,10 +149,108 @@ saved pages, then `first`. `#/` names the route `/`, an address without `#` name
 none. With real paths, `/` counts as none.
 
 One router has the browser's address: the first in the tree. Another `AppRouter`
-in one of its pages, for tabs, keeps its routes to itself.
+in one of its pages, for tabs, keeps its routes to itself. Put a router in the
+tree once: two open pages can't show the same one.
 
 A link that no route fits is ignored, and reported in debug builds. End the enum
 with `#[route("/{..path}")]` to show a page for it.
+
+The router shows its pages with a [`Navigator`](/docs/api/navigation/navigator),
+which `Navigator::of(context)` returns. Dialogs open in it, and close with the
+page that opened them.
+
+### Transitions
+
+Pages rise and fade in on Android and slide in on iOS. On the desktop and in
+browsers they change at once. Choose another way for all systems, or for some
+pages:
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/")]
+    Home,
+    #[route("/photos")]
+    Photos,
+    #[route("/photos/{id}")]
+    Photo { id: u64 },
+}
+
+fn main() {
+    let router = AppRouter::new(AppRoute::Home, |route, _context| {
+        let name = Text::new(route.to_path());
+        match route {
+            AppRoute::Home => name.into(),
+            // The picture flies from one page to the other.
+            AppRoute::Photos | AppRoute::Photo { .. } => Hero::new("photo", name).into(),
+        }
+    })
+    .transition(|from, to| match (from, to) {
+        (AppRoute::Photos, AppRoute::Photo { .. }) => RouteTransition::fade(),
+        _ => RouteTransition::platform_default(),
+    });
+    router.go(AppRoute::Photo { id: 3 });
+}
+```
+
+- A page leaves with the reverse of how it came, and unmounts after it.
+- `go` over several pages moves only the one on show.
+- With reduced motion, a transition is over almost at once.
+- A [`Hero`](/docs/api/navigation/hero) flies between pages that have a transition.
+
+`RouteTransition` has `fade`, `fade_upwards`, `open_upwards` and
+`slide_from_end`, and takes your own with `Animated`.
+
+### Results
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/")]
+    Home,
+    #[route("/pick-color")]
+    PickColor,
+}
+
+fn main() {
+    let color = Signal::new(Color::BLACK);
+    let router = AppRouter::new(AppRoute::Home, move |route, context| {
+        let router = AppRouter::of(context);
+        match route {
+            AppRoute::Home => {
+                let color = color.clone();
+                let open = move || {
+                    let color = color.clone();
+                    router.push_for_result(AppRoute::PickColor, move |picked| {
+                        if let Some(picked) = picked {
+                            color.set(picked);
+                        }
+                    });
+                };
+                GestureDetector::new(Text::new("Color")).on_tap(open).into()
+            }
+            AppRoute::PickColor => GestureDetector::new(Text::new("White"))
+                .on_tap(move || {
+                    router.pop_with(Color::WHITE);
+                })
+                .into(),
+        }
+    });
+    let shell = WidgetsApp::empty().router_widget(router);
+    let app = Application::new(move |_cx| shell.clone().into_widget())
+        .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+`then` runs on the UI thread, after the page has closed. It gets `None` when the
+page closes in another way, such as Back. A page
+that a link opened, or that was restored after a restart, has nobody waiting, so
+`pop_with` only closes it.
 
 ### Sign-in
 

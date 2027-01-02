@@ -41,7 +41,7 @@ use super::{
     RouteResult, RouteScopeKey,
 };
 use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
-use crate::presentation::PagePopPolicy;
+use crate::presentation::{PageEnding, PagePopPolicy};
 use crate::route_data::{PageRestorationGroup, RebuiltRestorableRoute};
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
@@ -314,8 +314,29 @@ struct RouteLifetimeState {
 
 trait RouteCompletion {
     fn as_any(&self) -> &dyn Any;
-    fn result_type(&self) -> RouteResultType;
+    /// The only type it takes, if there is one.
+    fn result_type(&self) -> Option<RouteResultType>;
+    /// Called as the route ends, before anybody hears of that.
+    fn left(&self) {}
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>);
+}
+
+impl RouteCompletion for Rc<dyn PageEnding> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn result_type(&self) -> Option<RouteResultType> {
+        None
+    }
+
+    fn left(&self) {
+        (**self).left();
+    }
+
+    fn finish(self: Box<Self>, value: Option<Box<dyn Any>>) {
+        (**self).finish(value);
+    }
 }
 
 type DefaultRouteResult<T> = Box<dyn FnOnce() -> Option<T>>;
@@ -330,8 +351,8 @@ impl<T: 'static> RouteCompletion for TypedRouteCompletion<T> {
         self
     }
 
-    fn result_type(&self) -> RouteResultType {
-        RouteResultType::of::<T>()
+    fn result_type(&self) -> Option<RouteResultType> {
+        Some(RouteResultType::of::<T>())
     }
 
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>) {
@@ -392,7 +413,21 @@ pub struct RouteLifetimeSubscription {
     _callback: Option<RouteLifetimeCallback>,
 }
 
+fn takes(completion: &dyn RouteCompletion, value_type: TypeId) -> bool {
+    let only = completion.result_type();
+    only.is_none_or(|only| only.id == value_type)
+}
+
 impl RouteLifetime {
+    /// Of the route that first shows a page.
+    fn of_page(ending: Option<Rc<dyn PageEnding>>) -> Self {
+        let lifetime = Self::new();
+        if let Some(ending) = ending {
+            lifetime.state.borrow_mut().result = Some(Box::new(ending));
+        }
+        lifetime
+    }
+
     fn new() -> Self {
         Self {
             state: Rc::new(RefCell::new(RouteLifetimeState {
@@ -456,7 +491,7 @@ impl RouteLifetime {
             && state
                 .result
                 .as_ref()
-                .is_some_and(|result| result.result_type().id == value_type)
+                .is_some_and(|result| takes(&**result, value_type))
     }
 
     fn accepts_pop_result(&self, value_type: TypeId, page_type: Option<TypeId>) -> bool {
@@ -465,9 +500,9 @@ impl RouteLifetime {
             && state
                 .result
                 .as_ref()
-                .map(|result| result.result_type().id)
-                .or(page_type)
-                == Some(value_type)
+                .map_or(page_type == Some(value_type), |result| {
+                    takes(&**result, value_type)
+                })
     }
 
     fn expected_pop_type(&self) -> Option<RouteResultType> {
@@ -475,7 +510,7 @@ impl RouteLifetime {
             .borrow()
             .result
             .as_ref()
-            .map(|result| result.result_type())
+            .and_then(|result| result.result_type())
     }
 
     fn handles_pop_internally(&self) -> bool {
@@ -552,6 +587,9 @@ impl RouteLifetime {
             )
         };
         let mut pending = None;
+        if let Some(completion) = &completion {
+            deliver_isolated(&mut pending, || completion.left());
+        }
         for entry in history.into_iter().rev() {
             deliver_isolated(&mut pending, move || {
                 if pop_local_history {
@@ -785,6 +823,7 @@ impl RouteEntry {
                 request_focus: route.request_focus,
                 directional_traversal_edge_behavior: route.directional_traversal_edge_behavior,
                 pop_policy: route.page_pop_policy.clone(),
+                ending: None,
             },
             callback,
         ))
@@ -2482,7 +2521,7 @@ impl Navigator {
                         restorable: None,
                         key: page.key,
                         page_based: true,
-                        lifetime: RouteLifetime::new(),
+                        lifetime: RouteLifetime::of_page(page.ending),
                     });
                 }
             }
@@ -2830,6 +2869,19 @@ impl Navigator {
                 Err(uncommitted_result(&mut result))
             }
         }
+    }
+
+    /// [`Self::pop`], with what came of it, and with a value for the route, if
+    /// that is a type it takes.
+    pub(crate) fn pop_with_any_result(&self, mut value: Option<Box<dyn Any>>) -> PopResult {
+        self.pop_reporting_mounted_scope(false, &mut value)
+    }
+
+    /// Whether the page with this key is the top route.
+    pub(crate) fn has_on_top(&self, page: &PageKey) -> bool {
+        let state = self.state.borrow();
+        let top = state.routes.last();
+        top.is_some_and(|top| top.key.as_ref() == Some(page))
     }
 
     fn pop_reporting_mounted_scope(

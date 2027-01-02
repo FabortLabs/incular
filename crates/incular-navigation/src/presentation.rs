@@ -93,6 +93,18 @@ pub struct Page {
     pub directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     #[builder(default, setter(skip))]
     pub(crate) pop_policy: PagePopPolicy,
+    /// Hears of the end of the route that first shows the page.
+    #[builder(default, setter(skip))]
+    pub(crate) ending: Option<Rc<dyn PageEnding>>,
+}
+
+/// Who a page belongs to. However its route ends, both are called once, in
+/// this order.
+pub(crate) trait PageEnding {
+    /// The route is gone from the stack, and nobody knows yet.
+    fn left(&self);
+    /// The pop scopes in the page know. A pop may have a value, of any type.
+    fn finish(&self, value: Option<Box<dyn Any>>);
 }
 
 /// Rust-native route presentation composition.
@@ -219,6 +231,7 @@ impl Page {
             request_focus: None,
             directional_traversal_edge_behavior: None,
             pop_policy: PagePopPolicy::default(),
+            ending: None,
         }
     }
 
