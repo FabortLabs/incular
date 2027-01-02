@@ -4,15 +4,16 @@
 //! with `adb`, launches it and shows its log.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
     links::Links,
     process,
-    project::{Profile, Project},
+    project::{AndroidPlugins, AndroidService, Profile, Project},
+    shortcuts,
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
-    borrow::Cow,
     collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -124,17 +125,17 @@ pub fn ndk_dir(sdk: &Path) -> Option<PathBuf> {
     {
         return Some(PathBuf::from(ndk));
     }
-    newest_version_dir(&sdk.join("ndk"))
+    newest_version_dir(&sdk.join("ndk"), |_| true)
 }
 
 /// The subdirectory with the highest dotted version number. Version
 /// directories sort numerically only segment by segment.
-fn newest_version_dir(parent: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_version_dir(parent: &Path, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     std::fs::read_dir(parent)
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && usable(path))
         .max_by_key(|path| {
             path.file_name().and_then(|name| name.to_str()).map(|name| {
                 name.split('.')
@@ -164,6 +165,7 @@ pub fn build(
     package: PackageKind,
 ) -> Result<PathBuf> {
     let config = &project.config.android;
+    let files = assets::collect(project)?;
     let signing = config
         .signing
         .as_ref()
@@ -173,11 +175,57 @@ pub fn build(
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
+    let mut bundle_outputs = Vec::new();
+    let objcopy = sdk
+        .ndk
+        .join("toolchains/llvm/prebuilt")
+        .join(host_tag())
+        .join("bin")
+        .join(format!("llvm-objcopy{}", std::env::consts::EXE_SUFFIX));
+    let mut capture = crate::symbols::NativeCapture::new(
+        profile,
+        package == PackageKind::Bundle,
+        false,
+        Some(&objcopy),
+    );
     for &abi in abis {
-        let library = build_library(project, sdk, profile, features, abi)?;
-        process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        let built = capture.build(
+            project,
+            profile,
+            Some(&objcopy),
+            Some(crate::symbols::Strip::Symbols),
+            |capture| build_library(project, sdk, profile, features, abi, false, capture),
+            PathBuf::as_path,
+        )?;
+        let source = if package == PackageKind::Bundle {
+            let captured = built.id.is_some();
+            let id = match built.id.as_ref() {
+                Some(id) => Some(id.clone()),
+                None => crate::symbols::optional_build_id(&built.original)?,
+            };
+            bundle_outputs.push((abi.name().to_owned(), id, captured));
+            // Only if we actually captured symbols, let AGP extract Play
+            // metadata from the original linked image and strip base/lib.
+            if captured {
+                &built.original
+            } else {
+                &built.shipped
+            }
+        } else {
+            &built.shipped
+        };
+        if crate::symbols::enabled(profile, package == PackageKind::Bundle) {
+            crate::symbols::copy_native_if_changed(
+                source,
+                &jni_libs.join(abi.name()).join(LIBRARY),
+            )?;
+        } else {
+            process::copy_if_changed(source, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        }
     }
     remove_other_abis(&jni_libs, abis)?;
+    let packaged = gradle_project.join("app").join("assets");
+    assets::package(&files, &packaged, &[AssetManifestFormat::Binary])?;
     let graph = project.build_graph(abis[0].triple(), features)?;
     if graph.version("incular-android").is_none() {
         bail!(
@@ -186,7 +234,12 @@ pub fn build(
         );
     }
     // Incular's own shell is one of these.
-    let (mut sources, mut dependencies) = graph.android_plugins();
+    let AndroidPlugins {
+        mut sources,
+        mut dependencies,
+        permissions,
+        services,
+    } = graph.android_plugins();
     // rustls-platform-verifier calls a small Kotlin component that ships as
     // a Maven artifact versioned with its `-android` shim crate.
     let verifier = graph.version("rustls-platform-verifier-android");
@@ -213,6 +266,8 @@ pub fn build(
         sources: &sources,
         packages: &packages,
         dependencies: &dependencies,
+        permissions: &permissions,
+        services: &services,
         sdk: &sdk.root,
         verifier,
         signing: signing.as_ref(),
@@ -252,11 +307,21 @@ pub fn build(
             reviewed.join(" and ")
         );
     }
-    Ok(gradle_project
+    if package == PackageKind::Bundle && project.config.background.finish {
+        eprintln!(
+            "note: Google Play asks in its console what the app does in its foreground service, \
+             which `finish` under [background] declares"
+        );
+    }
+    let built = gradle_project
         .join("app")
         .join("build")
         .join("outputs")
-        .join(output))
+        .join(output);
+    if package == PackageKind::Bundle {
+        crate::symbols::verify_android_bundle_outputs(&built, LIBRARY, &bundle_outputs)?;
+    }
+    Ok(built)
 }
 
 /// A release key with its environment variables read.
@@ -270,7 +335,10 @@ impl Signing {
     /// Reads `signing`'s variables and checks that its keystore, beside
     /// `Incular.toml` in `dir`, and the password exist.
     fn resolve(signing: &AndroidSigning, dir: &Path) -> Result<Self> {
-        let keystore = dir.join(&*expand_variable(&signing.keystore)?);
+        let keystore = dir.join(&*process::expand_variable(
+            &signing.keystore,
+            "android.signing",
+        )?);
         if !keystore.is_file() {
             bail!(
                 "android.signing: there is no keystore {}; make one with `keytool -genkeypair \
@@ -283,19 +351,9 @@ impl Signing {
         }
         Ok(Self {
             keystore,
-            alias: expand_variable(&signing.alias)?.into_owned(),
+            alias: process::expand_variable(&signing.alias, "android.signing")?.into_owned(),
         })
     }
-}
-
-/// `value`, or the environment variable it names as `$NAME`.
-fn expand_variable(value: &str) -> Result<Cow<'_, str>> {
-    let Some(name) = value.strip_prefix('$') else {
-        return Ok(value.into());
-    };
-    std::env::var(name)
-        .map(Cow::Owned)
-        .with_context(|| format!("android.signing: cannot read the environment variable {name}"))
 }
 
 /// Adds the packages of the Kotlin and Java files under `dir`.
@@ -346,6 +404,29 @@ fn remove_other_abis(jni_libs: &Path, abis: &[Abi]) -> Result<()> {
     Ok(())
 }
 
+/// Leaves debug info out of the package. Debug builds keep the symbol table,
+/// which names the functions of a backtrace.
+const fn strip(profile: Profile) -> &'static str {
+    if is_release(profile) {
+        "strip=symbols"
+    } else {
+        "strip=debuginfo"
+    }
+}
+
+/// Builds the app's library for `abi` with its function names left in, and
+/// returns its path. [`build`] makes the one for the package.
+pub(crate) fn library_with_names(
+    project: &Project,
+    sdk: &Sdk,
+    profile: Profile,
+    features: Option<&[String]>,
+    abi: Abi,
+) -> Result<PathBuf> {
+    let features = features.unwrap_or(&project.config.mobile_features);
+    build_library(project, sdk, profile, features, abi, true, false)
+}
+
 /// Cross-compiles the app's binary into a shared object. Its C `main` runs
 /// the app's `main` when the activity starts (see `incular-android`).
 fn build_library(
@@ -354,6 +435,8 @@ fn build_library(
     profile: Profile,
     features: &[String],
     abi: Abi,
+    with_names: bool,
+    capture: bool,
 ) -> Result<PathBuf> {
     let min_sdk = project.config.android.min_sdk;
     let bin = sdk
@@ -388,12 +471,14 @@ fn build_library(
     }
     cmake_env(&mut command, &sdk.root, min_sdk);
     // Link the binary as a shared object the activity can load, keep the
-    // JNI entry point, and leave debug info out of the package. Debug builds
-    // keep the symbol table, which names the functions of a backtrace.
-    let strip = if is_release(profile) {
-        "strip=symbols"
+    // JNI entry point, and leave out what the package does not need.
+    let strip = if with_names {
+        "strip=none"
+    } else if capture {
+        crate::symbols::configure(&mut command, profile, false);
+        "strip=none"
     } else {
-        "strip=debuginfo"
+        strip(profile)
     };
     let exports = project.generated_dir("android").join("exports.map");
     process::write_if_changed(&exports, EXPORTS)?;
@@ -435,7 +520,7 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
         return;
     }
     let exe = std::env::consts::EXE_SUFFIX;
-    let Some(bin) = newest_version_dir(&sdk.join("cmake"))
+    let Some(bin) = newest_version_dir(&sdk.join("cmake"), |_| true)
         .map(|version| version.join("bin"))
         .filter(|bin| bin.join(format!("ninja{exe}")).is_file())
     else {
@@ -465,6 +550,10 @@ pub struct GradleProject<'a> {
     pub packages: &'a BTreeSet<String>,
     /// Maven artifacts of the app and of the crates it uses.
     pub dependencies: &'a BTreeSet<String>,
+    /// The permissions that the crates the app uses need, by full name.
+    pub permissions: &'a BTreeSet<String>,
+    /// The services of those crates.
+    pub services: &'a BTreeSet<AndroidService>,
     pub sdk: &'a Path,
     /// The rustls-platform-verifier Maven version, when the app uses it.
     pub verifier: Option<&'a str>,
@@ -525,10 +614,19 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
         .collect::<Vec<_>>()
         .join(", ");
     let version = process::kotlin_string(version);
-    let permissions = uses_permissions(config);
+    let permissions = uses_permissions(config, project.permissions);
     let link_filters = link_filters(&config.links);
+    let shortcut_resources = shortcuts::android_resources(config);
+    let shortcuts = if shortcut_resources.is_some() {
+        "            <meta-data android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\" />\n"
+    } else {
+        ""
+    };
+    let notifies = config.permissions.notifications.is_some();
+    let receiver = if notifies { NOTIFICATION_RECEIVER } else { "" };
     let label = process::xml_escape(&config.name);
     let kotlin_path = |path: &Path| process::kotlin_string(&process::portable(path));
+    let services = config.background.android_services() + &services(project.services);
     let mut source_sets = String::new();
     if let Some(manifest) = &project.manifest {
         // A build type's manifest is merged over the main one.
@@ -640,13 +738,22 @@ android {{
     }}
     sourceSets.getByName("main") {{
         java.srcDirs({sources})
+        assets.srcDirs("assets")
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
+        ndk.debugSymbolLevel = "FULL"
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})
         signingConfig = signingConfigs.getByName("{signing_name}")
+    }}
+    androidResources {{
+        // The app maps its fonts from the package.
+        noCompress += listOf("ttf", "otf", "ttc", "otc")
+        // The default without the rules that drop files other platforms ship:
+        // `_*`, `*.scc`, `CVS` and `*~`.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:.*:!thumbs.db:!picasa.ini"
     }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17
@@ -692,8 +799,8 @@ android {{
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-{link_filters}        </activity>
-        <!-- Images and files that the app copied, for the app they are pasted into. -->
+{link_filters}{shortcuts}        </activity>
+{receiver}{services}        <!-- Images and files that the app copied, for the app they are pasted into. -->
         <provider
             android:name="dev.incular.ClipboardProvider"
             android:authorities="${{applicationId}}.incular.clipboard"
@@ -710,19 +817,39 @@ android {{
         ),
         (Path::new("app").join("incular-rules.pro"), keep_rules),
     ];
+    let resources = Path::new("app").join("src").join("main").join("res");
     if let Some(xml) = network_security {
-        let path = Path::new("app").join("src").join("main").join("res");
-        files.push((path.join("xml").join("incular_network_security.xml"), xml));
+        let path = resources.join("xml").join("incular_network_security.xml");
+        files.push((path, xml));
+    }
+    if let Some((list, strings)) = shortcut_resources {
+        files.push((resources.join("xml").join("incular_shortcuts.xml"), list));
+        files.push((
+            resources.join("values").join("incular_shortcuts.xml"),
+            strings,
+        ));
+    }
+    if notifies {
+        let path = resources.join("raw").join("incular_keep.xml");
+        files.push((path, KEPT_RESOURCES.to_owned()));
     }
     files
 }
 
 /// The manifest's `<uses-permission>`s, and the hardware they would otherwise
 /// make the app require.
-fn uses_permissions(config: &AppConfig) -> String {
+fn uses_permissions(config: &AppConfig, of_crates: &BTreeSet<String>) -> String {
     let mut xml = String::new();
+    let mut extra: Vec<_> = config
+        .android
+        .permissions
+        .iter()
+        .chain(of_crates)
+        .cloned()
+        .collect();
     // Writing to a `String` can't fail.
-    for (name, permission) in config.permissions.android(&config.android.permissions) {
+    extra.extend(config.background.android_permissions());
+    for (name, permission) in config.permissions.android(&extra) {
         let _ = write!(
             xml,
             "    <uses-permission android:name=\"{}\"",
@@ -741,6 +868,28 @@ fn uses_permissions(config: &AppConfig) -> String {
             xml,
             "    <uses-feature android:name=\"{feature}\" android:required=\"false\" />"
         );
+    }
+    xml
+}
+
+/// The manifest's `<service>`s.
+fn services(services: &BTreeSet<AndroidService>) -> String {
+    let mut xml = String::new();
+    for service in services {
+        // Writing to a `String` can't fail.
+        let _ = write!(
+            xml,
+            "        <service\n            android:name=\"{}\"",
+            process::xml_escape(&service.name)
+        );
+        if let Some(kind) = &service.foreground_service_type {
+            let kind = process::xml_escape(kind);
+            let _ = write!(
+                xml,
+                "\n            android:foregroundServiceType=\"{kind}\""
+            );
+        }
+        xml.push_str("\n            android:exported=\"false\" />\n");
     }
     xml
 }
@@ -779,6 +928,26 @@ fn link_filters(links: &Links) -> String {
     }
     filters
 }
+
+/// Shows notifications at their time, also after a restart of the device or an
+/// update of the app.
+const NOTIFICATION_RECEIVER: &str = r#"        <receiver
+            android:name="dev.incular.NotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+"#;
+
+/// Notifications look their icon up by name, which the step that drops unused
+/// resources from release builds can't see.
+const KEPT_RESOURCES: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated by `cargo incular` from Incular.toml; edits are overwritten. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notification*" />
+"#;
 
 /// R8 rules every app needs: native code finds these classes by name.
 const KEEP_RULES: &str = "\

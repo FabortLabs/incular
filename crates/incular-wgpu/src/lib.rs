@@ -55,6 +55,8 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
+#[cfg(not(incular_d3d11))]
+mod backend_turns;
 mod batch_vecs;
 mod batching;
 mod bind_layouts;
@@ -79,6 +81,8 @@ mod glyph_position;
 mod glyph_rasterizer;
 mod glyph_uploads;
 mod glyphs;
+#[cfg(target_os = "linux")]
+mod gpu_preload;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;
@@ -109,8 +113,8 @@ pub use diagnostics::{
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub use external_texture::{DmaBuf, DmaBufPlane};
 pub use external_texture::{
-    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, YuvColor, YuvLayout,
-    YuvMatrix, YuvPlane, YuvRange, external_texture,
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, RgbLayout, TextureAlpha, YuvColor,
+    YuvLayout, YuvMatrix, YuvPlane, YuvRange, external_texture,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyph_rasterizer::GlyphHinting;
@@ -119,8 +123,13 @@ pub use glyphs::{
     GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphPrefetch, GlyphRasterDebug,
     GlyphRasterRequest, GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
+#[cfg(target_os = "linux")]
+pub use gpu_preload::GpuPreload;
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
 pub use present_gate::PresentGate;
+mod picture_capture;
+pub use incular_rendering::PictureCaptureError;
+pub use picture_capture::PictureCapture;
 pub use renderer::{LayerGpuImage, PrefetchBudget, WgpuRenderer};
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 pub use renderer::{ShaderWarmUp, ShaderWarmUpError};

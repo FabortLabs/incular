@@ -1,20 +1,21 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, controller::IncularViewController, environment, launch, links, view::IncularView,
-    with_shell,
+    CONTROLLER, background, content_protection, controller::IncularViewController, environment,
+    icon, launch, links, view::IncularView, with_shell,
 };
+use block2::DynBlock;
 use incular_platform::AppLifecycleState;
 use objc2::{
     DefinedClass, MainThreadOnly, Message, define_class, msg_send,
     rc::{Allocated, Retained},
-    runtime::{AnyObject, NSObject, NSObjectProtocol},
+    runtime::{AnyObject, Bool, NSObject, NSObjectProtocol},
 };
 use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSSet, NSString, NSUserActivity};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIOpenURLContext,
-    UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindow,
-    UIWindowScene, UIWindowSceneDelegate,
+    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationShortcutItem,
+    UIOpenURLContext, UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate,
+    UISceneSession, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use std::cell::RefCell;
 
@@ -126,22 +127,38 @@ define_class!(
             for activity in activities.into_iter().flatten() {
                 links::follow_activity(&activity);
             }
+            if let Some(item) = options.shortcutItem() {
+                icon::follow(&item);
+            }
             let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
-            let view = IncularView::new(mtm, window.bounds());
-            let controller = IncularViewController::new(mtm, &view);
+            // The controller of a scene that iOS took apart is shown again. It
+            // still holds the native views and what the app asked of UIKit.
+            let waiting = super::controller().filter(|controller| {
+                controller
+                    .viewIfLoaded()
+                    .is_some_and(|view| view.window().is_none())
+            });
+            let controller = waiting.unwrap_or_else(|| {
+                IncularViewController::new(mtm, &IncularView::new(mtm, window.bounds()))
+            });
             // Before the view shows: laying it out reports its size.
             CONTROLLER.with_borrow_mut(|current| {
                 current.get_or_insert_with(|| controller.clone());
             });
+            // A view of the same size as before would not be laid out again.
+            if let Some(view) = controller.incular_view() {
+                view.setNeedsLayout();
+            }
             window.setRootViewController(Some(&controller));
             // Before the window shows: UIKit asks the delegate for it.
             self.ivars().replace(Some(window.clone()));
             window.makeKeyAndVisible();
             // UIKit has put the view in by now, and draws neither before this
             // returns.
-            if super::view().is_some_and(|shown| std::ptr::eq(&*shown, &*view)) {
+            if super::controller().is_some_and(|shown| std::ptr::eq(&*shown, &*controller)) {
                 launch::cover(&window, mtm);
             }
+            content_protection::update();
             environment::refresh();
         }
 
@@ -157,11 +174,13 @@ define_class!(
 
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
+            content_protection::set_active(true);
             lifecycle(AppLifecycleState::Resumed);
         }
 
         #[unsafe(method(sceneWillResignActive:))]
         fn will_resign_active(&self, _scene: &UIScene) {
+            content_protection::set_active(false);
             lifecycle(AppLifecycleState::Inactive);
         }
 
@@ -170,6 +189,7 @@ define_class!(
             // The clock's format changes without a notification.
             environment::refresh();
             lifecycle(AppLifecycleState::Inactive);
+            background::enter_foreground();
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]
@@ -185,24 +205,39 @@ define_class!(
         /// later, while the app keeps running.
         #[unsafe(method(sceneDidDisconnect:))]
         fn did_disconnect(&self, _scene: &UIScene) {
-            let ours = self.ivars().take().and_then(|window| window.rootViewController());
-            let shown = CONTROLLER.with_borrow(|current| {
-                current.as_deref().zip(ours.as_deref()).is_some_and(|(current, ours)| {
-                    std::ptr::addr_eq(current, ours)
-                })
+            let window = self.ivars().take();
+            let ours = window.as_ref().and_then(|window| window.rootViewController());
+            let shown = super::controller().zip(ours).filter(|(current, ours)| {
+                std::ptr::addr_eq(&**current, &**ours)
             });
-            if shown {
+            if let Some((controller, _)) = shown {
                 with_shell(|shell| {
                     shell.surface_bound = false;
                     shell.engine.surface_destroyed();
                 });
-                CONTROLLER.take();
+                // The next scene shows it, without what it had in front.
+                if controller.presentedViewController().is_some() {
+                    controller.dismissViewControllerAnimated_completion(false, None);
+                }
+                if let Some(window) = window {
+                    window.setRootViewController(None);
+                }
             }
             lifecycle(AppLifecycleState::Detached);
         }
     }
 
     unsafe impl UIWindowSceneDelegate for IncularSceneDelegate {
+        #[unsafe(method(windowScene:performActionForShortcutItem:completionHandler:))]
+        fn perform_shortcut(
+            &self,
+            _scene: &UIWindowScene,
+            item: &UIApplicationShortcutItem,
+            done: &DynBlock<dyn Fn(Bool)>,
+        ) {
+            done.call((icon::follow(item).into(),));
+        }
+
         #[unsafe(method_id(window))]
         fn window(&self) -> Option<Retained<UIWindow>> {
             self.ivars().borrow().clone()

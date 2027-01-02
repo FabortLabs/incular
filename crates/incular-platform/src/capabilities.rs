@@ -54,6 +54,8 @@ pub struct WindowControlCapabilities {
     pub set_window_icon: CapabilitySupport,
     pub request_user_attention: CapabilitySupport,
     pub content_sensitivity: CapabilitySupport,
+    /// Native requests for an exact preferred cadence, not a hardware guarantee.
+    pub exact_frame_rate: CapabilitySupport,
     /// Restricting the rotations a phone shows the app in.
     pub preferred_orientations: CapabilitySupport,
     /// Showing and hiding a phone's status and navigation bars.
@@ -124,10 +126,6 @@ pub struct ApplicationServiceCapabilities {
     pub global_shortcuts: CapabilitySupport,
     pub single_instance_activation: CapabilitySupport,
     pub tray_or_status_item: CapabilitySupport,
-    pub notifications: CapabilitySupport,
-    pub notification_actions: CapabilitySupport,
-    pub notification_update: CapabilitySupport,
-    pub notification_dismiss: CapabilitySupport,
     pub taskbar_progress: CapabilitySupport,
     pub application_badge: CapabilitySupport,
     pub taskbar_overlay_icon: CapabilitySupport,
@@ -142,6 +140,8 @@ pub struct AdvancedInputCapabilities {
     pub cursor_position: CapabilitySupport,
     pub cursor_confine: CapabilitySupport,
     pub cursor_lock: CapabilitySupport,
+    /// Can confirm a pointer lock and deliver position-free mouse motion.
+    pub relative_mouse_motion: CapabilitySupport,
     pub stylus: CapabilitySupport,
     pub trackpad_gestures: CapabilitySupport,
 }
@@ -185,6 +185,7 @@ impl PlatformCapabilities {
                 set_window_icon: unsupported,
                 request_user_attention: unsupported,
                 content_sensitivity: unsupported,
+                exact_frame_rate: unsupported,
                 preferred_orientations: unsupported,
                 system_ui_mode: unsupported,
                 switcher_description: unsupported,
@@ -224,10 +225,6 @@ impl PlatformCapabilities {
                 global_shortcuts: unsupported,
                 single_instance_activation: unsupported,
                 tray_or_status_item: unsupported,
-                notifications: unsupported,
-                notification_actions: unsupported,
-                notification_update: unsupported,
-                notification_dismiss: unsupported,
                 taskbar_progress: unsupported,
                 application_badge: unsupported,
                 taskbar_overlay_icon: unsupported,
@@ -239,6 +236,7 @@ impl PlatformCapabilities {
                 cursor_position: unsupported,
                 cursor_confine: unsupported,
                 cursor_lock: unsupported,
+                relative_mouse_motion: unsupported,
                 stylus: unsupported,
                 trackpad_gestures: unsupported,
             },

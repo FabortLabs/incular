@@ -119,6 +119,8 @@ impl Clipboard for IosClipboard {
         autoreleasepool(|_| {
             let pasteboard = UIPasteboard::generalPasteboard();
             let mut found = Vec::new();
+            // One format that cannot be read does not take the others along.
+            let mut first_error = None;
             if request.includes(&TransferFormat::PlainText) {
                 // SAFETY: a plain property read.
                 let text = unsafe { pasteboard.string() };
@@ -131,16 +133,22 @@ impl Clipboard for IosClipboard {
                 }));
             }
             if request.includes(&TransferFormat::Rgba8Image) {
-                found.extend(read_image(&pasteboard)?.map(TransferRepresentation::rgba8_image));
+                match read_image(&pasteboard) {
+                    Ok(image) => found.extend(image.map(TransferRepresentation::rgba8_image)),
+                    Err(error) => first_error = Some(error),
+                }
             }
             if request.includes(&TransferFormat::Files) {
-                let files = read_files(&pasteboard)?;
-                if !files.is_empty() {
-                    found.push(TransferRepresentation::files(files));
+                match read_files(&pasteboard) {
+                    Ok(files) if files.is_empty() => {}
+                    Ok(files) => found.push(TransferRepresentation::files(files)),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
                 }
             }
             if found.is_empty() {
-                return Err(ClipboardError::Unavailable);
+                return Err(first_error.unwrap_or(ClipboardError::Unavailable));
             }
             Ok(DataTransfer::single(TransferItem::new(found)?))
         })

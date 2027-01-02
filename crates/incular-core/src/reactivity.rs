@@ -7,7 +7,7 @@ use crate::IdGenerator;
 use crate::context::{Consumer, TrackerInner};
 use std::{
     any::Any,
-    cell::{Cell, Ref, RefCell, RefMut},
+    cell::{BorrowError, Cell, OnceCell, Ref, RefCell, RefMut},
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::{Rc, Weak},
@@ -266,12 +266,18 @@ impl DependencySource {
     /// Returns only live subscriber metadata of the requested host-owned type.
     pub fn subscribers<T: Any + Clone>(&self) -> Vec<T> {
         let mut subscribers = Vec::new();
-        self.for_each_active(u64::MAX, |observer| {
-            if let Some(metadata) = observer.metadata().downcast_ref::<T>() {
+        self.visit_subscribers(|metadata| {
+            if let Some(metadata) = metadata.downcast_ref::<T>() {
                 subscribers.push(metadata.clone());
             }
         });
         subscribers
+    }
+
+    /// Visits the metadata of every live subscriber, outside registry borrows
+    /// and without allocating in the steady state.
+    pub fn visit_subscribers(&self, mut visit: impl FnMut(&dyn Any)) {
+        self.for_each_active(u64::MAX, |observer| visit(observer.metadata()));
     }
 
     /// Records this source in the nearest active collection, if any.
@@ -433,6 +439,12 @@ impl TrackingGuard {
         Self::push(Collector::Ignore)
     }
 
+    /// Whether the innermost guard is one from [`Self::untracked`].
+    #[must_use]
+    pub fn is_untracked() -> bool {
+        TRACKING.with(|stack| matches!(stack.borrow().last(), Some(Collector::Ignore)))
+    }
+
     /// Records reads as dependencies of `consumer` in `tracker`.
     pub(crate) fn enter_context(tracker: Rc<TrackerInner>, consumer: Consumer) -> Self {
         Self::push(Collector::Context(tracker, consumer))
@@ -456,22 +468,44 @@ impl Drop for TrackingGuard {
 /// This is backend infrastructure, not another application signal API.
 pub struct ReactiveCell<T> {
     value: RefCell<T>,
-    source: DependencySource,
+    /// Made for the first observer, as most cells of a large store never get
+    /// one.
+    source: OnceCell<DependencySource>,
 }
 impl<T> ReactiveCell<T> {
     pub fn new(value: T) -> Self {
         Self {
             value: RefCell::new(value),
-            source: DependencySource::default(),
+            source: OnceCell::new(),
         }
     }
     pub fn borrow(&self) -> Ref<'_, T> {
         self.value.borrow()
     }
+    /// [`Self::borrow`] returning an error while the value is being changed.
+    ///
+    /// # Errors
+    ///
+    /// [`BorrowError`] while a [`Self::borrow_mut`] guard is alive.
+    pub fn try_borrow(&self) -> Result<Ref<'_, T>, BorrowError> {
+        self.value.try_borrow()
+    }
     pub fn borrow_mut(&self) -> RefMut<'_, T> {
         self.value.borrow_mut()
     }
     pub fn source(&self) -> &DependencySource {
-        &self.source
+        self.source.get_or_init(DependencySource::default)
+    }
+    /// [`DependencySource::notify`], if anything asked for the source yet.
+    pub fn notify(&self) {
+        if let Some(source) = self.source.get() {
+            source.notify();
+        }
+    }
+    /// The live observers, as [`DependencySource::subscriber_count`].
+    pub fn subscriber_count(&self) -> usize {
+        self.source
+            .get()
+            .map_or(0, DependencySource::subscriber_count)
     }
 }

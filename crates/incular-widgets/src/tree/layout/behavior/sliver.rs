@@ -124,6 +124,63 @@ impl WidgetTree {
         layout
     }
 
+    /// Scrolls to the item that a mounted
+    /// [`ItemScrollController`](incular_scroll::ItemScrollController) asks
+    /// for, by the extents known after `layout`. Returns whether the offset
+    /// moved, so `layout` no longer describes it.
+    fn place_requested_item(
+        config: &crate::scrolling::SliverViewportConfig,
+        layout: &crate::scrolling::SliverViewportLayout,
+        viewport: f32,
+    ) -> bool {
+        let mut wanted = None;
+        config
+            .delegate
+            .visit_item_slivers(viewport, &mut |sliver, place| {
+                sliver.mount(&config.controller, place);
+                if wanted.is_none() {
+                    wanted = sliver.requested_offset();
+                }
+            });
+        let Some((wanted, replaced)) = wanted else {
+            return false;
+        };
+        let offset = config.controller.offset();
+        if replaced {
+            // The end of the content moved with the items, and only the next
+            // layout knows where to. Its publication applies the range.
+            config
+                .controller
+                .apply_layout_correction_by(wanted - offset);
+            return true;
+        }
+        let end = (layout.geometry.scroll_extent - viewport).max(0.);
+        let wanted = wanted.clamp(-layout.leading_extent, end);
+        // Long lists round their offsets; chasing the last bit never ends.
+        let tolerance = (wanted.abs() * f32::EPSILON * 2.).max(0.01);
+        (wanted - offset).abs() > tolerance && config.controller.correct_to(wanted)
+    }
+
+    /// Ends the item requests a layout has resolved and reports the visible
+    /// items to the controllers of this viewport.
+    pub(in crate::tree) fn settle_item_slivers(
+        config: &crate::scrolling::SliverViewportConfig,
+        laid_out: bool,
+    ) {
+        let pixels = config.controller.diagnostic_pixels();
+        let mut changed = Vec::new();
+        config
+            .delegate
+            .visit_item_slivers(config.controller.viewport_extent(), &mut |sliver, place| {
+                changed.extend(sliver.settle(place, pixels, laid_out))
+            });
+        // Listeners may scroll or read the list, so they run without a
+        // borrow of its slivers.
+        for items in changed {
+            items.announce_visible();
+        }
+    }
+
     // These wrappers belong to build, not to wet layout. A dry query
     // can inspect their built children without executing constraint-
     // dependent LayoutBuilders or assigning any render geometry.
@@ -341,16 +398,7 @@ impl WidgetTree {
                         constraints,
                         config.shrink_wrap,
                     )
-                    .map_err(|error| {
-                        TreeError::InvalidWidgetConfiguration {
-                            widget: if config.shrink_wrap {
-                                "RenderShrinkWrappingViewport"
-                            } else {
-                                "RenderViewport"
-                            },
-                            reason: error.to_string(),
-                        }
-                    })?;
+                    .map_err(TreeError::UnboundedViewport)?;
                 }
                 // Axis context publishes with the geometry below — never
                 // ahead of the claim — so a rejected viewport leaves both
@@ -535,6 +583,41 @@ impl WidgetTree {
                         }
                     }
                 }
+                let position_before = incular_scroll::OwnedDrive {
+                    offset: config.controller.offset(),
+                    revision: config.controller.revision(),
+                };
+                let mut item_requested = false;
+                config
+                    .delegate
+                    .visit_item_slivers(viewport_extent, &mut |sliver, place| {
+                        sliver.mount(&config.controller, place);
+                        item_requested |= sliver.has_request();
+                    });
+                // Moves a laid-out attempt to the requested item. The extents
+                // known around it change with the offset, so the place
+                // settles over a few attempts.
+                let place_item =
+                    |tree: &mut Self,
+                     last_published: &mut Option<PublishedViewportAttempt>,
+                     (size, viewport): (Size, f32),
+                     mut layout: crate::scrolling::SliverViewportLayout| {
+                        const ATTEMPTS: usize = 4;
+                        for _ in 0..ATTEMPTS {
+                            if !Self::place_requested_item(config, &layout, viewport) {
+                                break;
+                            }
+                            layout = tree.publish_sliver_attempt(
+                                viewport_element,
+                                config,
+                                last_published,
+                                (size, viewport),
+                                None,
+                                perform_layout(config.controller.offset(), viewport)?,
+                            );
+                        }
+                        Ok::<_, TreeError>(layout)
+                    };
                 let mut last_published: Option<PublishedViewportAttempt> = None;
                 let structural_probe = std::cell::Cell::new(false);
                 let stabilize_range =
@@ -703,6 +786,15 @@ impl WidgetTree {
                     candidate,
                 );
 
+                if item_requested {
+                    sliver_layout = place_item(
+                        self,
+                        &mut last_published,
+                        (size, viewport_extent),
+                        sliver_layout,
+                    )?;
+                }
+
                 const ORDINARY_SWEEPS: usize = 3;
                 const MAX_GROWING_CACHE_SWEEPS: usize = 32;
                 let mut converged = false;
@@ -743,6 +835,17 @@ impl WidgetTree {
                         }
                     }
                     if !pass_changed && !geometry_synced {
+                        if item_requested {
+                            sliver_layout = place_item(
+                                self,
+                                &mut last_published,
+                                (size, viewport_extent),
+                                sliver_layout,
+                            )?;
+                            if config.controller.offset() != offset_before {
+                                continue;
+                            }
+                        }
                         converged = true;
                         break;
                     }
@@ -789,7 +892,15 @@ impl WidgetTree {
                     let is_dry = |child: &crate::scrolling::SliverChildLayout| {
                         child.placement == crate::scrolling::SliverChildPlacement::DryMeasureOnly
                     };
-                    if !structural
+                    if item_requested {
+                        // The requested item is the anchor.
+                        next_layout = place_item(
+                            self,
+                            &mut last_published,
+                            (size, viewport_extent),
+                            next_layout,
+                        )?;
+                    } else if !structural
                         && !externally_scrolled
                         && corrections_before == explicit_corrections.get()
                         && let Some((anchor_id, anchor_offset)) = anchor_before
@@ -830,7 +941,10 @@ impl WidgetTree {
                     // separate three-sweep size convergence contract.
                     let growing = next_layout.children.len() > sliver_layout.children.len();
                     sliver_layout = next_layout;
-                    if sweep >= ORDINARY_SWEEPS && (config.shrink_wrap || !growing) {
+                    if sweep >= ORDINARY_SWEEPS
+                        && !item_requested
+                        && (config.shrink_wrap || !growing)
+                    {
                         break;
                     }
                 }
@@ -956,8 +1070,10 @@ impl WidgetTree {
                     self.mark_render_paint(id);
                 }
                 if explicit_corrections.get() != 0 {
+                    self.rebase_scroll_drives(&config.controller, position_before);
                     config.controller.settle_after_layout_correction();
                 }
+                Self::settle_item_slivers(config, true);
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())
             }

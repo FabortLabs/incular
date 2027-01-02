@@ -10,8 +10,12 @@ mod application_activation;
 mod application_shell;
 #[path = "back_gesture.rs"]
 mod back_gesture;
+#[path = "background.rs"]
+mod background;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "content_sensitivity.rs"]
+mod content_sensitivity;
 #[path = "data_root.rs"]
 mod data_root;
 #[path = "data_transfer.rs"]
@@ -108,17 +112,29 @@ mod flutter350_text_input_wire_errors;
 mod flutter350_undo_channel;
 #[path = "flutter350_window_positioner.rs"]
 mod flutter350_window_positioner;
+#[path = "icon.rs"]
+mod icon;
 #[path = "links.rs"]
 mod links;
+#[path = "network.rs"]
+mod network;
+#[path = "notifications.rs"]
+mod notifications;
 #[path = "permissions.rs"]
 mod permissions;
 #[path = "platform.rs"]
 mod platform;
 #[path = "platform_view.rs"]
 mod platform_view;
+#[path = "screen_and_haptics.rs"]
+mod screen_and_haptics;
+#[path = "share.rs"]
+mod share;
 #[path = "spell_check.rs"]
 mod spell_check;
 #[path = "system_environment.rs"]
 mod system_environment;
 #[path = "system_ui_overlay_style.rs"]
 mod system_ui_overlay_style;
+#[path = "web_auth.rs"]
+mod web_auth;

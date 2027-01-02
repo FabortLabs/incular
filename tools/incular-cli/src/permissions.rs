@@ -1,6 +1,7 @@
 //! `[permissions]` in `Incular.toml`: what the app asks the user for, declared
 //! once by capability, and what that means in an Android manifest and an
-//! Apple `Info.plist`. Windows, Linux and browsers have nothing to declare.
+//! Apple `Info.plist`. Windows, Linux and browsers have nothing to declare,
+//! apart from the sandbox of a Flatpak (see `package::linux`).
 //!
 //! The names are those of `incular::permissions::Permission`.
 
@@ -246,8 +247,8 @@ impl Permissions {
         Ok(())
     }
 
-    /// The `<uses-permission>`s, by full name. `extra` are the ones
-    /// `[android] permissions` names, which apply to every Android version.
+    /// The `<uses-permission>`s, by full name. `extra` are the ones that
+    /// `[android] permissions` and the app's crates name, which apply to every Android version.
     #[must_use]
     pub fn android(&self, extra: &[String]) -> BTreeMap<String, AndroidPermission> {
         let mut manifest = BTreeMap::new();
@@ -256,6 +257,8 @@ impl Permissions {
             merge(&mut manifest, name, max_sdk);
         };
         declare("INTERNET", None);
+        // To tell whether there is a network. The user is asked for neither.
+        declare("ACCESS_NETWORK_STATE", None);
         if self.camera.is_some() {
             declare("CAMERA", None);
         }
@@ -295,6 +298,8 @@ impl Permissions {
         }
         if self.notifications.is_some() {
             declare("POST_NOTIFICATIONS", None);
+            // Those to show later are forgotten when the device restarts.
+            declare("RECEIVE_BOOT_COMPLETED", None);
         }
         if let Some(bluetooth) = &self.bluetooth {
             declare("BLUETOOTH_SCAN", None);

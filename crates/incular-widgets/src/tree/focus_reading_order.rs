@@ -37,6 +37,14 @@ impl WidgetTree {
             None
         })
     }
+
+    /// The text direction around `element`: that of the nearest
+    /// `Directionality` above it, or else the app's.
+    pub(super) fn text_direction_at(&self, element: ElementId) -> TextDirection {
+        self.direction_ancestors(Some(element))
+            .next()
+            .map_or(self.environment.text_direction, |scope| scope.direction)
+    }
 }
 
 struct Entry {

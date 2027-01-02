@@ -1,4 +1,5 @@
 use super::layout::{SliverSafePadding, fill_viewport_extent};
+use super::masonry::{Masonry, MasonryRenderSliver};
 use super::*;
 use incular_config::AxisDirection;
 use incular_core::finite_non_negative;
@@ -173,6 +174,7 @@ pub struct SliverToBoxAdapter {
 
 impl SliverToBoxAdapter {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -256,6 +258,7 @@ impl SliverList {
     /// Builds a lazy item list with a separator between each pair of items.
     /// Item and separator builders both receive logical item indices.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn separated<W, S>(
         item_count: usize,
         item_builder: impl Fn(usize) -> W + 'static,
@@ -307,6 +310,10 @@ impl SliverList {
         )
     }
 
+    pub(super) const fn slots_per_item(&self) -> usize {
+        if self.separated { 2 } else { 1 }
+    }
+
     /// Adds an offset to the accessibility index of each logical item.
     /// Separator slots remain unindexed.
     #[must_use]
@@ -322,7 +329,7 @@ impl SliverList {
         mut self,
         callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
     ) -> Self {
-        let stride = if self.separated { 2 } else { 1 };
+        let stride = self.slots_per_item();
         self.find_child_index = Some(Rc::new(move |key| callback(key)?.checked_mul(stride)));
         self
     }
@@ -331,6 +338,7 @@ impl SliverList {
 impl SliverList {
     /// Flutter's `SliverList.list`: uses the standard static child delegate.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn list(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self::delegate(SliverChildListDelegate::new(
             children.into_iter().map(Into::into),
@@ -414,6 +422,7 @@ pub struct SliverGrid {
 #[derive(Clone)]
 enum GridLayoutPolicy {
     Regular(SliverGridDelegate),
+    Masonry(SliverGridDelegate, Masonry),
     Custom(SliverGridLayoutFactory),
 }
 
@@ -476,6 +485,31 @@ impl SliverGrid {
         }
     }
 
+    /// Places tiles of different heights in columns. See
+    /// [`GridView::masonry`]. A [`custom_layout`](Self::custom_layout) places
+    /// its own tiles and ignores this.
+    #[must_use]
+    pub fn masonry(self) -> Self {
+        self.with_masonry(Masonry::default())
+    }
+
+    /// A masonry grid whose tile heights are known before they are built.
+    /// See [`GridView::masonry_extents`].
+    #[must_use]
+    pub fn masonry_extents(self, extent: impl Fn(usize, f32) -> f32 + 'static) -> Self {
+        self.with_masonry(Masonry::with_extents(extent))
+    }
+
+    fn with_masonry(mut self, masonry: Masonry) -> Self {
+        self.layout = match self.layout {
+            GridLayoutPolicy::Regular(delegate) | GridLayoutPolicy::Masonry(delegate, _) => {
+                GridLayoutPolicy::Masonry(delegate, masonry)
+            }
+            custom => custom,
+        };
+        self
+    }
+
     /// Resolves the current slot of an existing keyed child on rebuild.
     #[must_use]
     pub fn find_child_index_callback(
@@ -488,6 +522,7 @@ impl SliverGrid {
 
     /// Flutter's `SliverGrid.list`: tiles supplied through the static delegate.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn list(
         grid_delegate: SliverGridDelegate,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -553,6 +588,14 @@ impl Sliver for SliverGrid {
                 grid.find_child_index = find_child_index;
                 Box::new(grid)
             }
+            GridLayoutPolicy::Masonry(delegate, masonry) => Box::new(MasonryRenderSliver::new(
+                self.item_count,
+                self.unbounded,
+                delegate.clone(),
+                masonry.clone(),
+                self.builder.clone(),
+                find_child_index,
+            )),
             GridLayoutPolicy::Custom(layout) => Box::new(super::layout::CustomGridRenderSliver {
                 item_count: self.item_count,
                 open_end_lower_bound: self.unbounded.then_some(0),
@@ -665,6 +708,7 @@ impl SliverPersistentHeader {
     /// Flutter `SliverPersistentHeader(delegate: ...)` with variable extents:
     /// see [`SliverResizingHeader::with_delegate`].
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_delegate<W>(
         min_extent: f32,
         max_extent: f32,
@@ -677,6 +721,7 @@ impl SliverPersistentHeader {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(height: f32, child: impl Into<Widget>) -> Self {
         Self {
             height: height.max(0.0),
@@ -755,6 +800,7 @@ pub struct SliverAppBar {
 
 impl SliverAppBar {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<Widget>) -> Self {
         Self {
             expanded_height: 56.0,
@@ -1092,6 +1138,7 @@ impl CustomScrollView {
 }
 
 impl From<CustomScrollView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CustomScrollView) -> Self {
         let policy = value.keyboard_dismiss_behavior;
         value
@@ -1101,6 +1148,7 @@ impl From<CustomScrollView> for Widget {
 }
 
 impl CustomScrollView {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn into_viewport(mut self, ambient_horizontal_axis: bool) -> Widget {
         let implicit = self.controller.is_none() && self.page_storage_key.is_none();
         let always_scrollable = ambient_horizontal_axis
@@ -1135,7 +1183,9 @@ impl CustomScrollView {
             config.preserve_scroll_position_on_rebuild = implicit;
             config.restoration_id = restoration_id;
         }
-        keep_scroll_offset(super::inherit_physics(viewport, inherit), &controller, key)
+        let viewport = super::inherit_physics(viewport, inherit)
+            .written_as("CustomScrollView", crate::CreationSite::here());
+        keep_scroll_offset(viewport, &controller, key)
     }
 }
 fn custom_scroll_view_widget(
@@ -1271,6 +1321,7 @@ impl crate::tree::RetainedState for RetainedScrollableController {
 
 impl Scrollable {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(viewport_builder: impl Fn(&ScrollController) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -1327,6 +1378,7 @@ impl Scrollable {
 }
 
 impl From<Scrollable> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Scrollable) -> Self {
         let Scrollable {
             controller,
@@ -1421,6 +1473,7 @@ pub struct NestedScrollView {
 
 impl NestedScrollView {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         header_slivers: impl IntoIterator<Item = Box<dyn Sliver>>,
         body: impl Into<Widget>,
@@ -1489,6 +1542,7 @@ impl NestedScrollView {
 }
 
 impl From<NestedScrollView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: NestedScrollView) -> Self {
         let controller = value.controller.unwrap_or_default();
         // Scope just the body: its first mounted vertical position is
@@ -1507,7 +1561,8 @@ impl From<NestedScrollView> for Widget {
                 value.clip_behavior,
                 value.physics,
                 value.restoration_id,
-            );
+            )
+            .written_as("NestedScrollView", crate::CreationSite::here());
         };
         let revision = Rc::new(std::cell::Cell::<u64>::new(0));
         let inner_scrolled = Rc::new(std::cell::Cell::new(false));
@@ -1526,7 +1581,7 @@ impl From<NestedScrollView> for Widget {
                 )
             }
         });
-        NotificationListener::new(dynamic_viewport)
+        let widget: Widget = NotificationListener::new(dynamic_viewport)
             .on_notification(move |_| {
                 let next = coordinator.inner().is_some_and(|inner| {
                     inner.has_clients() && inner.offset() > inner.min_offset()
@@ -1541,7 +1596,8 @@ impl From<NestedScrollView> for Widget {
                 }
                 false
             })
-            .into()
+            .into();
+        widget.written_as("NestedScrollView", crate::CreationSite::here())
     }
 }
 
@@ -1562,7 +1618,9 @@ fn build_nested_viewport(
     if let Some(physics) = physics {
         viewport = viewport.physics(physics);
     }
-    Widget::from(viewport).with_sliver_restoration_id(restoration_id)
+    Widget::from(viewport)
+        .with_sliver_restoration_id(restoration_id)
+        .written_as("NestedScrollView", crate::CreationSite::default())
 }
 
 /// A viewport bounding visible slivers.
@@ -1747,6 +1805,7 @@ impl Viewport {
 }
 
 impl From<Viewport> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Viewport) -> Self {
         let controller = value.controller.unwrap_or_default();
         let fixed = controller.is_fixed_viewport_offset();
@@ -1768,6 +1827,7 @@ impl From<Viewport> for Widget {
         }
         view.into_viewport(false)
             .with_sliver_cross_axis_direction(value.cross_axis_direction)
+            .written_as("Viewport", crate::CreationSite::here())
     }
 }
 
@@ -1871,6 +1931,7 @@ impl ShrinkWrappingViewport {
 }
 
 impl From<ShrinkWrappingViewport> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ShrinkWrappingViewport) -> Self {
         let controller = value.controller.unwrap_or_default();
         let physics = if controller.is_fixed_viewport_offset() {
@@ -1897,6 +1958,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             crate::gestures::HitTestBehavior::DeferToChild,
             Rc::new(SequenceViewportDelegate::new(render_slivers)),
         )
+        .written_as("ShrinkWrappingViewport", crate::CreationSite::here())
         .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
 }
@@ -1923,11 +1985,12 @@ impl Default for ListBody {
 
 impl ListBody {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             main_axis: Axis::Vertical,
             reverse: false,
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
         }
     }
 
@@ -1946,6 +2009,7 @@ impl ListBody {
 }
 
 impl From<ListBody> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ListBody) -> Self {
         Widget::from_kind(WidgetKind::ListBody {
             axis: value.main_axis,
@@ -1968,6 +2032,7 @@ pub struct SliverFixedExtentList {
 impl SliverFixedExtentList {
     /// Flutter's `SliverFixedExtentList.list`: supplied children share an extent.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn list(item_extent: f32, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self::delegate(
             item_extent,
@@ -2038,6 +2103,7 @@ impl SliverFixedExtentList {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(
         item_count: usize,
         item_extent: f32,
@@ -2117,6 +2183,7 @@ pub struct SliverVariedExtentList {
 
 impl SliverVariedExtentList {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(
         item_count: usize,
         extent_builder: impl Fn(usize) -> f32 + 'static,
@@ -2143,6 +2210,7 @@ impl SliverVariedExtentList {
     /// Creates a varied-extent sliver whose item callback receives live
     /// scroll, preceding, viewport and cross-axis dimensions.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_layout_dimensions<W>(
         item_count: usize,
         extent_builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
@@ -2237,6 +2305,7 @@ pub struct SliverPrototypeExtentList {
 impl SliverPrototypeExtentList {
     /// A counted list using a required row builder, without delegate wrappers.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(
         item_count: usize,
         prototype_item: impl Into<Widget>,
@@ -2259,6 +2328,7 @@ impl SliverPrototypeExtentList {
     /// Flutter-style lazy builder with an optional child count and standard
     /// repaint, keep-alive and semantic-index wrappers.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn builder<W>(
         prototype_item: impl Into<Widget>,
         item_count: Option<usize>,
@@ -2277,6 +2347,7 @@ impl SliverPrototypeExtentList {
 
     /// Lays out an explicit sequence with the prototype's measured extent.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn list(
         prototype_item: impl Into<Widget>,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -2289,6 +2360,7 @@ impl SliverPrototypeExtentList {
 
     /// Delegates child creation, retention and wrapping.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn delegate(
         prototype_item: impl Into<Widget>,
         delegate: impl SliverChildDelegate + 'static,
@@ -2365,6 +2437,7 @@ pub struct SliverFillRemaining {
 
 impl SliverFillRemaining {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -2447,9 +2520,10 @@ impl Default for SliverFillViewport {
 
 impl SliverFillViewport {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: Rc::new(children.into_iter().map(Into::into).collect()),
+            children: Rc::new(crate::util::widgets(children)),
             builder: None,
             item_count: None,
             find_child_index: None,
@@ -2635,6 +2709,7 @@ enum SliverLayoutCallback {
 
 impl SliverLayoutBuilder {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(builder: impl Fn(SliverConstraints) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -2679,6 +2754,7 @@ impl SliverLayoutBuilder {
     /// Inherited values read by the callback invalidate it independently
     /// of changes to the sliver constraints.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_context<W>(
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, SliverConstraints) -> W + 'static,
     ) -> Self
@@ -2893,6 +2969,16 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        for (sliver, _) in &self.children {
+            sliver.visit_item_slivers(place, visit);
+        }
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         for (lane, (sliver, _)) in self.children.iter().enumerate() {
             super::geometry::append_scoped_packed_grids(&**sliver, lane, out);
@@ -3933,6 +4019,7 @@ pub struct PinnedHeaderSliver {
 
 impl PinnedHeaderSliver {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -4011,6 +4098,7 @@ pub struct SliverFloatingHeader {
 
 impl SliverFloatingHeader {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -4277,6 +4365,7 @@ impl SliverResizingHeader {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(min_extent: f32, max_extent: f32, child: impl Into<Widget>) -> Self {
         Self {
             min_extent: Self::normalize_extent(min_extent),
@@ -4298,6 +4387,7 @@ impl SliverResizingHeader {
     /// the maximum defaults to the child's dry size. Supplied prototypes
     /// are laid out without painting or participating in hit testing.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_prototypes(
         child: impl Into<Widget>,
         min_extent_prototype: Option<Widget>,
@@ -4330,6 +4420,7 @@ impl SliverResizingHeader {
     /// `pinned: false, floating: false`; choose another behavior with
     /// [`scroll_behavior`](Self::scroll_behavior).
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_delegate<W>(
         min_extent: f32,
         max_extent: f32,
@@ -4538,6 +4629,7 @@ pub struct SliverNaturalHeader {
 
 impl SliverNaturalHeader {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),

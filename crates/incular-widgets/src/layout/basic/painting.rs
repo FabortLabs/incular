@@ -34,6 +34,7 @@ pub struct ColoredBox {
 impl ColoredBox {
     /// Creates a ColoredBox wrapping a child with a background color.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(color: Color, child: impl Into<Widget>) -> Self {
         Self::empty(color).child(child)
     }
@@ -74,6 +75,7 @@ impl ColoredBox {
 
     /// Sets the child widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -94,6 +96,7 @@ pub struct RepaintBoundary {
 impl RepaintBoundary {
     /// Creates a RepaintBoundary.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -111,6 +114,7 @@ impl RepaintBoundary {
 }
 
 impl From<RepaintBoundary> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RepaintBoundary) -> Self {
         Widget::repaint_boundary_with(value.child, value.enabled, None)
     }
@@ -201,6 +205,7 @@ impl CustomPaint {
 
     /// Sets the child widget, which determines the size.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -230,6 +235,7 @@ enum CustomPaintSlot {
 }
 
 impl From<CustomPaint> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CustomPaint) -> Self {
         let background_semantics = value
             .painter
@@ -401,6 +407,7 @@ impl Placeholder {
 
     /// Paints the outline behind a child without blocking its hit targets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -452,6 +459,7 @@ impl crate::CustomPainter for PlaceholderPainter {
 }
 
 impl From<Placeholder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Placeholder) -> Self {
         let painter = PlaceholderPainter {
             color: value.color,

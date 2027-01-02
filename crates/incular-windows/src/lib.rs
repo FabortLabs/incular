@@ -2,17 +2,31 @@
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
+mod badge;
+#[doc(hidden)]
+pub mod badge_picture;
+#[cfg(target_os = "windows")]
 mod clipboard;
+#[cfg(target_os = "windows")]
+mod content_protection;
 #[cfg(target_os = "windows")]
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
+#[cfg(target_os = "windows")]
+mod jump_list;
 #[doc(hidden)]
 pub mod link_command;
 #[cfg(target_os = "windows")]
 mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
+#[cfg(target_os = "windows")]
+mod mouse_look;
+#[cfg(target_os = "windows")]
+mod network;
+#[cfg(target_os = "windows")]
+mod notifications;
 #[cfg(target_os = "windows")]
 mod owned_windows;
 #[cfg(target_os = "windows")]
@@ -22,9 +36,23 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
+mod power;
+#[cfg(target_os = "windows")]
 mod resize;
 #[cfg(target_os = "windows")]
+mod screen;
+#[cfg(target_os = "windows")]
+mod share;
+#[cfg(target_os = "windows")]
+mod store_review;
+#[cfg(target_os = "windows")]
 mod system_listener;
+#[doc(hidden)]
+pub mod toast;
+#[cfg(target_os = "windows")]
+mod trackpad;
+#[cfg(target_os = "windows")]
+mod trackpad_state;
 
 pub use incular_desktop::RunError;
 
@@ -67,6 +95,7 @@ struct WindowsDesktopPlatformServices {
     menus: std::rc::Rc<platform_menus::WindowsPlatformMenuDelegate>,
     environment: environment::WindowsEnvironmentState,
     pointer: pointer::WindowsPointerState,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_os = "windows")]
@@ -83,9 +112,34 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         resize::align(&self.resize, window, gate);
     }
 
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        _sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window))
+    }
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
+    }
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
+    fn content_sensitivity_backend(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Box<dyn incular_platform::ContentSensitivityBackend> {
+        content_protection::backend(window)
+    }
+
     fn window_system_alert(
         &self,
         _window: &std::sync::Arc<winit::window::Window>,
@@ -104,12 +158,31 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        if system == incular_platform::NativeWindowSystem::Win32 {
+            capabilities.advanced_input.relative_mouse_motion =
+                incular_platform::CapabilitySupport::Supported;
+        }
         capabilities.advanced_input.stylus =
             if system == incular_platform::NativeWindowSystem::Win32 {
                 incular_platform::CapabilitySupport::Supported
             } else {
                 incular_platform::CapabilitySupport::Unsupported
             };
+        capabilities.advanced_input.trackpad_gestures = capabilities.advanced_input.stylus;
+    }
+
+    fn install_native_trackpad(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeTrackpadSink,
+    ) -> Option<incular_platform::CapabilitySupport> {
+        Some(incular_platform::CapabilitySupport::from_supported(
+            trackpad::install(window, sink),
+        ))
+    }
+
+    fn uninstall_native_trackpad(&self, window: &winit::window::Window) {
+        trackpad::uninstall(window);
     }
 
     #[cfg(feature = "media")]
@@ -127,6 +200,36 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install(declared);
+        incular_platform::web_auth::install_host(incular_platform::web_auth::loopback::open);
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
+    }
+
+    fn install_icon_services(&self, application: &incular_runtime::Application) {
+        jump_list::install(
+            application.declared_links(),
+            application.declared_icon_shortcuts(),
+        );
+        badge::install();
+        store_review::install();
+    }
+
+    fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install(app);
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
@@ -516,23 +619,15 @@ impl incular_desktop::DesktopApplicationShellServices for WindowsDesktopPlatform
     fn start_application_shell_watch(
         &self,
         deliver: std::sync::Arc<dyn Fn(incular_runtime::NativeApplicationShellEvent) + Send + Sync>,
-        _complete: std::sync::Arc<
-            dyn Fn(incular_runtime::NativeApplicationShellCompletion) + Send + Sync,
-        >,
     ) {
         self.application_shell.start_watch(deliver);
-    }
-    fn set_application_shell_notification_identity(&self, identity: Option<String>) {
-        self.application_shell.set_notification_identity(identity);
     }
     fn apply_application_shell_request(
         &self,
         system: incular_platform::NativeWindowSystem,
         request: incular_runtime::NativeApplicationShellRequest,
         target_window: Option<&winit::window::Window>,
-    ) -> incular_runtime::NativeApplicationShellApplyResult {
-        self.application_shell
-            .apply(system, request, target_window)
-            .into()
+    ) -> Result<(), incular_platform::ApplicationShellError> {
+        self.application_shell.apply(system, request, target_window)
     }
 }

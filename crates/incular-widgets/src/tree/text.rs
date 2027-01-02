@@ -2688,9 +2688,40 @@ impl WidgetTree {
         None
     }
 
+    /// What `pick` takes from the nearest [`CopyScope`](crate::CopyScope)
+    /// around `target` that has it, unless a selectable region comes first.
+    fn find_in_copy_scope<T>(
+        &self,
+        target: ElementId,
+        pick: impl Fn(&crate::copy_scope::CopyCallbacks) -> Option<T>,
+    ) -> Option<T> {
+        let mut element = Some(target);
+        while let Some(id) = element {
+            let node = self.elements.get(id.0)?;
+            if let Some(picked) = node.widget.environment_value().and_then(&pick) {
+                return Some(picked);
+            }
+            if matches!(node.widget.kind(), WidgetKind::SelectionArea { .. })
+                || node
+                    .widget
+                    .environment_value::<crate::selection_surface::CustomSelectionKeyboard>()
+                    .is_some()
+            {
+                return None;
+            }
+            element = node.parent;
+        }
+        None
+    }
+
     /// Dispatches Select All to the custom selectable containing focus.
     #[doc(hidden)]
     pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
+        if let Some(select_all) = self.find_in_copy_scope(target, |scope| scope.select_all.clone())
+        {
+            select_all();
+            return true;
+        }
         let Some((_, surface)) = self.custom_selection_keyboard(target) else {
             return false;
         };
@@ -2702,6 +2733,9 @@ impl WidgetTree {
     /// is its live payload, which may be absent without ignoring Copy.
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
+        if let Some(copy) = self.find_in_copy_scope(target, |scope| Some(scope.copy.clone())) {
+            return Some(copy());
+        }
         self.custom_selection_keyboard(target).map(|(_, surface)| {
             surface
                 .selected_content()
@@ -4166,11 +4200,12 @@ impl WidgetTree {
         }
         let (entries, proxies) = self.selection_command_members(area, true, selection.is_some());
         self.sync_selection_keep_alive(area, &entries, selection);
-        if selection.is_some() {
+        let painted = if selection.is_some() {
             self.selection_paint_order.insert(area, entries.clone());
+            true
         } else {
-            self.selection_paint_order.remove(&area);
-        }
+            self.selection_paint_order.remove(&area).is_some()
+        };
         let indexes = if proxies.is_empty() {
             None
         } else {
@@ -4229,6 +4264,9 @@ impl WidgetTree {
             .map(|parts| self.combine_selection_fragments(area, parts));
         self.update_selection_snapshot(area, &entries, selection, content);
         drop(fragments);
+        if !painted {
+            return;
+        }
         for member in entries {
             if let Some(render) = self.render_id(member.element) {
                 self.mark_render_paint(render);
@@ -4627,9 +4665,28 @@ impl WidgetTree {
                 }
             }
         }
-        for area in areas {
-            if self.selection_command_owner(area) == area {
-                self.sync_static_selection(area);
+        let owners: Vec<_> = areas
+            .iter()
+            .map(|&area| self.selection_command_owner(area))
+            .collect();
+        let projected: FastHashSet<_> = std::iter::zip(&areas, &owners)
+            .filter_map(|(area, owner)| (area != owner).then_some(*owner))
+            .collect();
+        for (area, owner) in std::iter::zip(areas, owners) {
+            if owner == area {
+                // Without a selection, now or in the last frame, only what
+                // observes the area is left to tell.
+                if self.static_selections.contains_key(&area)
+                    || self.selection_paint_order.contains_key(&area)
+                    || projected.contains(&area)
+                {
+                    self.sync_static_selection(area);
+                } else {
+                    self.paragraph_word_origins.remove(&area);
+                    self.keyboard_selection_carets.remove(&area);
+                    self.selection_keep_alives.remove(&area);
+                    self.update_selection_snapshot(area, &[], None, None);
+                }
             } else {
                 self.static_selections.remove(&area);
                 self.paragraph_word_origins.remove(&area);
@@ -6039,10 +6096,12 @@ impl WidgetTree {
     /// `on_submit` with the committed text. Focus is owned by the caller.
     pub fn submit_text_field(&self, id: ElementId) -> bool {
         self.submit_text_field_with_errors(id, |error| {
-            incular_core::console_error!(
-                "Editable text callback {:?} failed: {}",
-                error.callback,
-                error.message
+            incular_core::FlutterError::report_unhandled(
+                "incular-widgets",
+                format!(
+                    "Editable text callback {:?} failed: {}",
+                    error.callback, error.message
+                ),
             );
         })
     }
@@ -6242,12 +6301,16 @@ pub(super) fn with_text_field_display<R>(
     let preedit = controller.preedit();
     controller.with_value(|value| {
         if let Some(preedit) = preedit {
-            let range = value.selection.range();
-            let mut text = value.text.clone();
-            text.replace_range(range.as_range(), &preedit);
+            let range = value.selection.range().as_range();
             if let Some(glyph) = mask {
-                with_obscured(glyph, utf16_units(&text), f)
+                // The length is enough, so make no copy of the secret.
+                let units = utf16_units(&value.text[..range.start])
+                    + utf16_units(&preedit)
+                    + utf16_units(&value.text[range.end..]);
+                with_obscured(glyph, units, f)
             } else {
+                let mut text = value.text.clone();
+                text.replace_range(range, &preedit);
                 f(&text)
             }
         } else if value.text.is_empty() {

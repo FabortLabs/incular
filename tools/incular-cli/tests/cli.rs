@@ -2,10 +2,11 @@
 
 use incular_cli::{
     android,
-    cli::{Cli, Command, InitArgs, NewArgs, Platform, TemplateArgs},
+    cli::{Cli, Command, HotPlatform, InitArgs, NewArgs, Platform, TemplateArgs},
     config::{Abi, AppConfig, Defaults, RawConfig},
     new::{ExistingPackage, NewApp},
     project::Profile,
+    test::Pictures,
 };
 use std::path::PathBuf;
 
@@ -81,6 +82,15 @@ fn hot_run_and_the_new_commands_parse() {
     // Hot patching needs a debug build and this computer.
     assert!(parse(&["hot-run", "--release"]).is_err());
     assert!(parse(&["hot-run", "android"]).is_err());
+    assert_eq!(args.platform, HotPlatform::Desktop);
+    let Command::HotRun(args) = parse(&["hot-run", "web", "--port", "9000"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected hot-run");
+    };
+    assert_eq!(args.platform, HotPlatform::Web);
+    assert_eq!(args.serve.port, Some(9000));
 
     let Command::Init(args) = parse(&["init"]).unwrap().command else {
         panic!("expected init");
@@ -142,6 +152,30 @@ fn run_options_parse() {
 }
 
 #[test]
+fn options_of_another_platform_are_refused_before_any_build() {
+    for (arguments, message) in [
+        (&["run", "--no-logs"][..], "--no-logs"),
+        (&["run", "web", "--no-logs"], "--no-logs"),
+        (&["run", "web", "--", "x"], "desktop"),
+        (&["run", "web", "--device", "x"], "Android"),
+        (&["run", "android", "--port", "80"], "run web"),
+        (
+            &["run", "web", "--no-open", "--screenshot", "a.png"],
+            "--no-open",
+        ),
+        (&["hot-run", "--no-open"], "hot-run web"),
+        (&["hot-run", "web", "--", "x"], "desktop"),
+        (&["build", "web", "--bundle"], "Android"),
+    ] {
+        let error = incular_cli::run(parse(arguments).unwrap()).unwrap_err();
+        assert!(
+            error.to_string().contains(message),
+            "{arguments:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn conflicting_options_are_rejected() {
     for arguments in [
         &["run", "--bin", "a", "--example", "b"][..],
@@ -178,10 +212,33 @@ fn new_app_files_are_valid() {
 
     let manifest: toml::Table = toml::from_str(text("Cargo.toml")).unwrap();
     assert_eq!(manifest["package"]["name"].as_str(), Some("weather_app"));
+    assert_eq!(
+        manifest["lints"]["clippy"]["disallowed_methods"].as_str(),
+        Some("warn")
+    );
+    let clippy: toml::Table = toml::from_str(text("clippy.toml")).unwrap();
+    let rules = clippy["disallowed-methods"].as_array().unwrap();
+    for method in [
+        "std::time::Instant::now",
+        "std::thread::sleep",
+        "std::thread::spawn",
+    ] {
+        let rule = rules
+            .iter()
+            .find(|r| r["path"].as_str() == Some(method))
+            .unwrap();
+        assert!(!rule["reason"].as_str().unwrap().is_empty());
+    }
+    assert!(
+        !rules
+            .iter()
+            .any(|r| r["path"].as_str() == Some("incular::time::now"))
+    );
+
     let incular = &manifest["dependencies"]["incular"];
     assert_eq!(incular["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(incular["default-features"].as_bool(), Some(false));
-    for feature in ["desktop", "mobile", "hot-reload"] {
+    for feature in ["desktop", "mobile", "web", "hot-reload"] {
         assert!(manifest["features"].get(feature).is_some(), "{feature}");
     }
     let dist = &manifest["profile"]["dist"];
@@ -193,6 +250,7 @@ fn new_app_files_are_valid() {
     let defaults = Defaults {
         target: "weather_app",
         version: "0.1.0",
+        description: None,
         has_mobile_feature: true,
     };
     let config = AppConfig::resolve(
@@ -204,6 +262,20 @@ fn new_app_files_are_valid() {
     assert_eq!(config.name, "Weather App");
     assert_eq!(config.id, "com.example.weather_app");
     assert!(text("src/main.rs").contains("incular::run"));
+}
+
+/// Cargo resolves every feature a manifest names, also those only tests use.
+#[test]
+fn a_new_app_asks_only_for_features_that_are_published() {
+    let app = NewApp::with_package("demo".to_owned(), &TemplateArgs::default()).unwrap();
+    let files = app.files().unwrap();
+    let (_, manifest) = files
+        .iter()
+        .find(|(name, _)| *name == "Cargo.toml")
+        .unwrap();
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let has_testing = env!("CARGO_PKG_VERSION") != "0.1.6";
+    assert_eq!(manifest.contains_key("dev-dependencies"), has_testing);
 }
 
 #[test]
@@ -225,6 +297,30 @@ fn agents_guide_names_real_commands() {
     for command in commands {
         assert!(parse(&command).is_ok(), "{command:?} does not parse");
     }
+}
+
+#[test]
+fn a_checkout_is_named_by_a_path_cargo_takes() {
+    let checkout = tempfile::tempdir().unwrap();
+    let template = TemplateArgs {
+        incular_path: Some(checkout.path().to_owned()),
+        ..TemplateArgs::default()
+    };
+    let app = NewApp::with_package("demo".to_owned(), &template).unwrap();
+    let (_, manifest) = &app.files().unwrap()[0];
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let path = manifest["dependencies"]["incular"]["path"]
+        .as_str()
+        .unwrap();
+    assert!(std::path::Path::new(path).is_absolute(), "{path}");
+    // What `canonicalize` puts before every path on Windows.
+    assert!(!path.starts_with("//?/"), "{path}");
+
+    let missing = TemplateArgs {
+        incular_path: Some(checkout.path().join("missing")),
+        ..TemplateArgs::default()
+    };
+    NewApp::with_package("demo".to_owned(), &missing).unwrap_err();
 }
 
 #[test]
@@ -281,14 +377,34 @@ fn init_creates_an_app_around_the_files_there() {
     );
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
-        "*.log\n/target\n"
+        "*.log\n/target\n*.key\n"
     );
     assert_eq!(
         std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
         "Ours.\n"
     );
+    assert!(app.join("clippy.toml").is_file());
     // A second init would overwrite the config.
     assert!(init(&app).unwrap_err().to_string().contains("already has"));
+}
+
+#[test]
+fn init_preserves_both_existing_clippy_config_spellings() {
+    for filename in ["clippy.toml", ".clippy.toml"] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("notes");
+        std::fs::create_dir_all(&app).unwrap();
+        let existing = "# User-specific lints\ndisallowed-methods = []\n";
+        std::fs::write(app.join(filename), existing).unwrap();
+        init(&app).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.join(filename)).unwrap(),
+            existing
+        );
+        if filename == ".clippy.toml" {
+            assert!(!app.join("clippy.toml").exists());
+        }
+    }
 }
 
 #[test]
@@ -297,6 +413,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let manifest = "[package]\nname = \"shop\"\nversion = \"0.2.0\"\n";
     std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
     init(dir.path()).unwrap();
+    assert!(!dir.path().join("clippy.toml").exists());
     assert_eq!(
         std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
         manifest
@@ -307,6 +424,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let defaults = Defaults {
         target: "shop",
         version: "0.2.0",
+        description: None,
         has_mobile_feature: false,
     };
     let config = AppConfig::resolve(config, defaults, true).unwrap();
@@ -332,13 +450,14 @@ fn init_lists_what_an_existing_manifest_lacks() {
         "[dependencies]",
         "incular = {",
         "mobile = [\"incular/mobile\"]",
+        "web = [\"incular/web\"]",
         "hot-reload",
     ] {
         assert!(missing.contains(line), "{line} in {missing}");
     }
     let ready = ExistingPackage::parse(
         "[package]\nname = \"a\"\n[dependencies]\nui = { package = \"incular\", version = \"0.1\" }\n\
-         [features]\ndefault = []\ndesktop = []\nmobile = []\nhot-reload = []\n",
+         [features]\ndefault = []\ndesktop = []\nmobile = []\nweb = []\nhot-reload = []\n",
     )
     .unwrap();
     assert!(ready.missing().is_empty(), "{:?}", ready.missing());
@@ -397,4 +516,50 @@ fn add_needs_a_component_and_update_does_not() {
     };
     assert!(update.items.is_empty());
     assert_eq!(update.registry.registry.as_deref(), Some("../registry"));
+}
+
+#[test]
+fn test_takes_a_filter_and_arguments_for_the_tests() {
+    let Command::Test(args) = parse(&["test", "card", "-u", "-p", "shop", "--", "--nocapture"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected test");
+    };
+    assert_eq!(args.filter.as_deref(), Some("card"));
+    assert!(args.update);
+    assert_eq!(args.package.as_deref(), Some("shop"));
+    assert_eq!(args.args, ["--nocapture"]);
+}
+
+#[test]
+fn test_lists_the_pictures_to_look_at() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name).display().to_string();
+    for name in ["same.png", "card.png", "new.png", "old.png"] {
+        std::fs::write(path(name), []).unwrap();
+    }
+    let log = format!(
+        "matched\t{}\t\nfailed\t{}\t{}\nmatched\t{}\t\nadded\t{}\t\n",
+        path("same.png"),
+        path("card.png"),
+        path("card.diff.png"),
+        path("card.png"),
+        path("new.png"),
+    );
+    let mut pictures = Pictures::parse(&log);
+    std::fs::create_dir(directory.path().join("gone")).unwrap();
+    std::fs::write(directory.path().join("gone/card.png"), []).unwrap();
+    pictures.find_unused(directory.path()).unwrap();
+    // Paths read as they do on the system.
+    assert_eq!(
+        pictures.summary(directory.path()).replace('\\', "/"),
+        "\nchanged  card.png\n         see card.diff.png\nadded    new.png\nunused   gone/card.png\nunused   old.png\n\
+         1 of 3 pictures matched; 1 saved\nAccept the changes with `cargo incular test --update`\n"
+    );
+    // Also when the last test with a picture is gone.
+    let mut none = Pictures::parse("");
+    assert_eq!(none.summary(directory.path()), "");
+    none.find_unused(&directory.path().join("gone")).unwrap();
+    assert!(none.summary(directory.path()).contains("unused   gone"));
 }

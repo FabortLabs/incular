@@ -1,9 +1,10 @@
 //! Shared behavior and keyboard-navigation primitives used by compound
 //! controls. These types intentionally do not paint anything.
 
-use incular_config::Axis;
-use incular_widgets::Widget;
+use crate::direction::text_direction;
+use incular_config::{Axis, TextDirection};
 use incular_widgets::internal::ExplicitSemantics;
+use incular_widgets::{BuildContext, Widget};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -49,6 +50,7 @@ impl Slot {
 }
 
 impl From<Slot> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Slot) -> Self {
         value.into_child()
     }
@@ -86,7 +88,7 @@ pub struct CompositeController {
     active: Rc<Cell<Option<usize>>>,
     orientation: CompositeOrientation,
     loop_navigation: bool,
-    rtl: bool,
+    rtl: Option<bool>,
 }
 
 impl Default for CompositeController {
@@ -103,7 +105,7 @@ impl CompositeController {
             active: Rc::new(Cell::new(None)),
             orientation: CompositeOrientation::Horizontal,
             loop_navigation: true,
-            rtl: false,
+            rtl: None,
         }
     }
 
@@ -132,9 +134,22 @@ impl CompositeController {
         self.loop_navigation = value;
         self
     }
+    /// Sets whether a horizontal row of items runs from right to left. By
+    /// default it follows the direction of [`Self::in_context`].
     #[must_use]
     pub fn rtl(mut self, value: bool) -> Self {
-        self.rtl = value;
+        self.rtl = Some(value);
+        self
+    }
+
+    /// Takes the reading direction of `context`, unless [`Self::rtl`] set one.
+    /// Tabs, toolbars and groups do this to the controller that their parts read
+    /// from the context.
+    #[must_use]
+    pub fn in_context(mut self, context: &BuildContext<'_>) -> Self {
+        if self.rtl.is_none() {
+            self.rtl = Some(text_direction(context) == TextDirection::Rtl);
+        }
         self
     }
     #[must_use]
@@ -149,11 +164,12 @@ impl CompositeController {
         if self.items.is_empty() {
             return None;
         }
-        let direction = if self.rtl && self.orientation == CompositeOrientation::Horizontal {
-            -direction
-        } else {
-            direction
-        };
+        let direction =
+            if self.rtl == Some(true) && self.orientation == CompositeOrientation::Horizontal {
+                -direction
+            } else {
+                direction
+            };
         let Some(origin) = start else {
             return if direction >= 0 {
                 self.first()

@@ -202,6 +202,8 @@ struct FocusState {
     // without discarding the old path needed to restore scope history.
     hosted_focus_leaf: RefCell<Option<Weak<FocusState>>>,
     requested: Cell<Option<(u64, bool)>>,
+    /// The request is for the first focusable element below this node.
+    requested_inside: Cell<bool>,
     authority: Cell<FocusAuthority>,
     host_attachment_count: Cell<usize>,
     schedule_host_frame: Cell<Option<fn()>>,
@@ -361,6 +363,7 @@ impl FocusNode {
                 descendant_focused: Cell::new(false),
                 hosted_focus_leaf: RefCell::new(None),
                 requested: Cell::new(None),
+                requested_inside: Cell::new(false),
                 authority: Cell::new(FocusAuthority::Unattached),
                 host_attachment_count: Cell::new(0),
                 schedule_host_frame: Cell::new(None),
@@ -497,6 +500,26 @@ impl FocusNode {
         self.request_focus_with_origin(true);
     }
 
+    /// Requests focus for the first focusable element inside the mounted
+    /// widget that holds this node, such as the button in a labelled group.
+    /// The element does not need a node of its own.
+    pub fn request_focus_inside(&self) {
+        if self.is_attached() {
+            let request = FOCUS_EPOCH.get().wrapping_add(1);
+            self.state.requested.set(Some((request, false)));
+            self.state.requested_inside.set(true);
+            FOCUS_EPOCH.set(request);
+            self.state.schedule_host_frame();
+        }
+    }
+
+    /// Whether the pending request came from [`Self::request_focus_inside`].
+    #[doc(hidden)]
+    #[must_use]
+    pub fn requests_focus_inside(&self) -> bool {
+        self.state.requested_inside.get()
+    }
+
     fn request_focus_with_origin(&self, from_editor: bool) {
         if self.can_request_focus() {
             if self.state.host_attachment_count.get() == 0 && self.remember_unmounted_scope_path() {
@@ -506,6 +529,7 @@ impl FocusNode {
             }
             let request = FOCUS_EPOCH.get().wrapping_add(1);
             self.state.requested.set(Some((request, from_editor)));
+            self.state.requested_inside.set(false);
             FOCUS_EPOCH.set(request);
             self.state.schedule_host_frame();
             if self.state.authority.get() == FocusAuthority::Standalone {
@@ -521,6 +545,7 @@ impl FocusNode {
     /// mounted scope, the fallback is queued for the next focus update.
     pub fn unfocus_with_disposition(&self, disposition: UnfocusDisposition) {
         let request_was_pending = self.state.requested.take().is_some();
+        self.state.requested_inside.set(false);
         let focus_was_held = self.state.focused.get();
         if !request_was_pending && !focus_was_held && !self.state.descendant_focused.get() {
             return;
@@ -590,6 +615,13 @@ impl FocusNode {
     #[must_use]
     pub fn has_pending_focus_request(&self) -> bool {
         self.state.requested.get().is_some()
+    }
+
+    /// Whether a mounted widget holds this node, so that a focus request
+    /// takes effect now instead of waiting for one.
+    #[must_use]
+    pub fn is_attached(&self) -> bool {
+        self.state.host_attachment_count.get() > 0
     }
 
     /// Whether multiple retained targets currently observe this node.
@@ -782,6 +814,7 @@ impl FocusNode {
     #[doc(hidden)]
     pub fn clear_pending_focus_request(&self) {
         self.state.requested.set(None);
+        self.state.requested_inside.set(false);
     }
 
     /// Records the focus a host (the runtime) granted or removed. Unlike
@@ -2456,6 +2489,7 @@ struct FocusScopeState {
     _allocation: incular_core::memory::allocations::ObjectLifetime,
     traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
     directional_traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
+    modal: Cell<bool>,
     anchor: OnceCell<ScopeFocusAnchor>,
     hosted_history: RefCell<Vec<Weak<FocusState>>>,
     manager: RefCell<FocusManager>,
@@ -2507,6 +2541,7 @@ impl FocusScopeNode {
                 ),
                 traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::ClosedLoop),
                 directional_traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::Stop),
+                modal: Cell::new(false),
                 anchor: OnceCell::new(),
                 hosted_history: RefCell::new(Vec::new()),
                 manager: RefCell::new(FocusManager::create(
@@ -2532,6 +2567,22 @@ impl FocusScopeNode {
         if self.state.traversal_edge_behavior.replace(behavior) != behavior {
             self.state.bump_revision();
         }
+    }
+
+    /// The scope of a dialog or a sheet: the host gives the focus back to
+    /// whatever had it once this scope unmounts.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn modal() -> Self {
+        let scope = Self::new();
+        scope.state.modal.set(true);
+        scope
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_modal(&self) -> bool {
+        self.state.modal.get()
     }
 
     /// Discards the focused-child memory after traversal unfocuses this scope.

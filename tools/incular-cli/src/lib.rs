@@ -1,5 +1,5 @@
-//! `cargo incular`: create, build and run Incular apps on desktop, Android
-//! and iOS.
+//! `cargo incular`: create, build, run and test Incular apps on desktop, Android,
+//! iOS and the web.
 //!
 //! ```text
 //! cargo incular new my_app          # a counter app with an Incular.toml
@@ -9,10 +9,17 @@
 //! cargo incular hot-run             # desktop, patching edits in under dx
 //! cargo incular run android         # build, install, launch, show the log
 //! cargo incular build ios           # an .app bundle for the simulator
+//! cargo incular run web             # serve it here and open the browser
+//! cargo incular build web           # a site for any static web server
+//! cargo incular test --update        # run the tests, saving changed pictures
+//! cargo incular package             # an installer for this system
+//! cargo incular size                # what makes the built app big
 //! cargo incular info                # the app and config resolved here
-//! cargo incular devices             # phones, emulators and simulators
+//! cargo incular assets              # the files and fonts that ship with it
+//! cargo incular devices             # phones, emulators, simulators, browser
+//! cargo incular release sign        # the feed that updates installed copies
 //! cargo incular add button          # copy components in from the registry
-//! cargo incular clean               # delete the generated native projects
+//! cargo incular clean               # delete generated projects and installers
 //! cargo incular doctor              # what each platform still needs
 //! ```
 //!
@@ -28,6 +35,8 @@
 //! §14 and §15 for the design.
 
 pub mod android;
+pub mod assets;
+pub mod background;
 pub mod cli;
 pub mod config;
 pub mod desktop;
@@ -35,15 +44,26 @@ pub mod devices;
 pub mod doctor;
 pub mod ios;
 pub mod links;
+pub mod mcp;
 pub mod new;
+pub mod package;
 pub mod permissions;
 pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
+pub mod releases;
+pub mod shortcuts;
+pub mod size;
+pub mod symbols;
+pub mod test;
+pub mod updates;
+pub mod web;
 
 use anyhow::{Result, bail};
-use cli::{BuildArgs, CleanArgs, Cli, Command, HotRunArgs, InfoArgs, Platform, RunArgs};
+use cli::{
+    BuildArgs, CleanArgs, Cli, Command, HotPlatform, HotRunArgs, InfoArgs, Platform, RunArgs,
+};
 use project::Project;
 use std::{path::PathBuf, time::Duration};
 
@@ -79,11 +99,21 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Init(args) => new::init(&args),
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
+        Command::Mcp(args) => mcp::serve(&args),
         Command::HotRun(args) => hot_run(&args),
+        Command::Test(args) => test::run(&args),
+        Command::Package(args) => package::run(&args),
+        Command::Release(args) => releases::run(&args),
+        Command::Size(args) => size::run(&args),
+        Command::Symbolize(args) => symbols::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,
         )?),
+        Command::Api => {
+            print!("{}", new::API_MD);
+            Ok(())
+        }
         Command::Search(args) => Ok(registry::search(&args)?),
         Command::Icons(args) => Ok(registry::icons(&args)?),
         Command::View(args) => Ok(registry::view(&args)?),
@@ -96,6 +126,7 @@ pub fn run(cli: Cli) -> Result<()> {
             &args,
         )?),
         Command::Info(args) => info(&args),
+        Command::Assets(args) => assets::run(&args),
         Command::Devices => devices::list(),
         Command::Clean(args) => clean(&args),
         Command::Doctor => {
@@ -145,27 +176,46 @@ fn build(args: &BuildArgs) -> Result<()> {
             };
             ios::build(&project, profile, features, destination)?
         }
+        Platform::Web => web::build(&project, profile, features, web::Purpose::Publish)?,
     };
     println!("{}", built.display());
     Ok(())
 }
 
 fn run_app(args: &RunArgs) -> Result<()> {
-    let mobile = args.platform != Platform::Desktop;
-    if !mobile && (args.screenshot.is_some() || args.no_logs) {
-        bail!("--screenshot and --no-logs are for Android and iOS");
+    let mobile = [Platform::Android, Platform::Ios].contains(&args.platform);
+    if args.no_logs && !mobile {
+        bail!("--no-logs is for Android and iOS");
     }
-    if mobile && !args.args.is_empty() {
+    if args.platform != Platform::Desktop && !args.args.is_empty() {
         bail!("arguments after -- are for desktop runs");
+    }
+    if args.serve.is_set() && (args.platform != Platform::Web || args.screenshot.is_some()) {
+        bail!("--port and --no-open are for `run web` without --screenshot");
     }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
+    }
+    if args.platform == Platform::Desktop
+        && let Some(path) = &args.screenshot
+    {
+        return mcp::desktop_screenshot(
+            &args.app,
+            &args.args,
+            path,
+            Duration::from_secs(args.wait),
+        );
     }
     let project = Project::find(&args.app.selection())?;
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     match args.platform {
-        Platform::Desktop => desktop::run(&project, profile, features, &args.args),
+        Platform::Desktop => {
+            // The app reads its files in place, and reports a mistake in
+            // their list. Here one stops the run.
+            assets::collect(&project)?;
+            desktop::run(&project, profile, features, &args.args)
+        }
         Platform::Android => {
             let sdk = android::Sdk::find()?;
             // Find the device first: there is no point building without
@@ -186,12 +236,34 @@ fn run_app(args: &RunArgs) -> Result<()> {
             let app = ios::build(&project, profile, features, ios::Destination::Simulator)?;
             ios::run(&project, &app, &Attach::from_args(args))
         }
+        Platform::Web => match Attach::from_args(args) {
+            Attach::Screenshot { path, wait } => {
+                web::screenshot(&project, profile, features, &path, wait)
+            }
+            Attach::Logs | Attach::Detach => web::run(&project, profile, features, &args.serve),
+        },
     }
 }
 
 fn hot_run(args: &HotRunArgs) -> Result<()> {
-    let project = Project::find(&args.which.selection())?;
-    desktop::hot_run(&project, args.features.as_deref(), &args.args)
+    let selection = args.which.selection();
+    let features = args.features.as_deref();
+    match args.platform {
+        HotPlatform::Desktop => {
+            if args.serve.is_set() {
+                bail!("--port and --no-open are for `hot-run web`");
+            }
+            let project = Project::find(&selection)?;
+            assets::collect(&project)?;
+            desktop::hot_run(&project, features, &args.args)
+        }
+        HotPlatform::Web => {
+            if !args.args.is_empty() {
+                bail!("arguments after -- are for desktop runs");
+            }
+            web::hot_run(&selection, features, &args.serve)
+        }
+    }
 }
 
 fn info(args: &InfoArgs) -> Result<()> {
@@ -218,6 +290,8 @@ fn info(args: &InfoArgs) -> Result<()> {
         .map(|scheme| format!("{scheme}:"))
         .chain(config.links.domains.iter().cloned())
         .collect();
+    let shortcuts = config.shortcuts.iter();
+    let shortcuts: Vec<_> = shortcuts.map(|shortcut| shortcut.title.as_str()).collect();
     let rows = [
         (
             "Package",
@@ -235,9 +309,12 @@ fn info(args: &InfoArgs) -> Result<()> {
             format!("{} build {}", config.version, config.build),
         ),
         ("Mobile features", config.mobile_features.join(", ")),
+        ("Files", assets::summary(&assets::collect(&project)?)),
         ("Hot reload", hot_reload),
         ("Permissions", list_or_none(&config.permissions.names())),
         ("Links", list_or_none(&links)),
+        ("Shortcuts", list_or_none(&shortcuts)),
+        ("Background", list_or_none(&config.background.names())),
         (
             "Android",
             format!(
@@ -249,6 +326,21 @@ fn info(args: &InfoArgs) -> Result<()> {
         (
             "iOS",
             format!("deployment target {}", config.ios.deployment_target),
+        ),
+        (
+            "Web",
+            format!(
+                "features {}, base {}",
+                project.web_features().join(", "),
+                config.web.base.as_deref().unwrap_or("any folder")
+            ),
+        ),
+        (
+            "Updates",
+            config
+                .updates
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), |updates| updates.url.clone()),
         ),
         ("Generated", project.generated_dir("").display().to_string()),
     ];

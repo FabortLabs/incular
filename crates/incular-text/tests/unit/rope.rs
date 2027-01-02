@@ -110,3 +110,52 @@ fn snapshot_comparisons_follow_the_bytes_across_different_tree_shapes() {
     edit(0, usize::MAX, "");
     edit(0, 0, "");
 }
+
+#[test]
+fn utf16_positions_agree_with_a_scan_of_the_text() {
+    use crate::TextAffinity::{Downstream, Upstream};
+
+    for (piece, pieces) in [("plain ascii ", 900), ("aé🙂தமிழ்\n", 700), ("🙂", 2_500)]
+    {
+        let text = piece.repeat(pieces);
+        let root = Rope::new(&text);
+        check(&root);
+        assert_eq!(utf16_len(&text), text.encode_utf16().count());
+        let mut units = 0;
+        for (byte, scalar) in text.char_indices() {
+            assert_eq!(root.units_before(byte), units);
+            assert_eq!(root.project(units, Downstream), Some((byte, None)));
+            if scalar.len_utf16() == 2 {
+                let end = byte + 4;
+                let cut = Some(crate::TextRange::new(byte, end));
+                assert_eq!(root.project(units + 1, Downstream), Some((end, cut)));
+                assert_eq!(root.project(units + 1, Upstream), Some((byte, cut)));
+            }
+            units += scalar.len_utf16();
+        }
+        assert_eq!(root.units_before(text.len()), units);
+        assert_eq!(root.project(units, Downstream), Some((text.len(), None)));
+        assert_eq!(root.project(units + 1, Downstream), None);
+    }
+}
+
+#[test]
+fn lines_read_in_order_are_those_of_the_text() {
+    let long = "ம".repeat(BLOCK);
+    for text in [
+        String::new(),
+        "\n".into(),
+        "one\n\nthree\r\n".into(),
+        "short\n".repeat(3 * BLOCK),
+        format!("{long}\n{long}{long}\nend"),
+    ] {
+        let root = Rope::new(&text);
+        let mut lines = Lines::new(&root);
+        let mut start = 0;
+        for line in text.split('\n') {
+            assert_eq!(lines.from(start), line);
+            start += line.len() + 1;
+        }
+        assert_eq!(start, text.len() + 1);
+    }
+}

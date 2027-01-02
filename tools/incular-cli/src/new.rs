@@ -15,6 +15,9 @@ use std::{
 /// The Incular release this tool belongs to, which new apps depend on.
 const INCULAR_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The last published version whose facade has no `testing` feature.
+const WITHOUT_TESTING: &str = "0.1.6";
+
 /// What to create.
 #[derive(Clone, Debug)]
 pub struct NewApp {
@@ -63,7 +66,11 @@ impl NewApp {
             .incular_path
             .as_deref()
             .map(|path| {
-                std::fs::canonicalize(path)
+                // Not `canonicalize`: Cargo takes none of the `\\?\` paths that
+                // it makes on Windows.
+                std::path::absolute(path)
+                    .ok()
+                    .filter(|path| path.is_dir())
                     .with_context(|| format!("cannot find Incular checkout {}", path.display()))
             })
             .transpose()?;
@@ -82,13 +89,15 @@ impl NewApp {
             (config::FILE_NAME, self.incular_toml()),
             ("src/main.rs", MAIN_RS.to_owned()),
             (AGENTS_FILE, AGENTS_MD.to_owned()),
-            (".gitignore", "/target\n".to_owned()),
+            // `cargo incular release keygen` writes a key.
+            (".gitignore", "/target\n*.key\n".to_owned()),
+            (CLIPPY_FILE, CLIPPY_TOML.to_owned()),
         ])
     }
 
     fn cargo_toml(&self) -> Result<String> {
         let features = "default-features = false, features = [\"controls\", \"material\"]";
-        let mut dependency = format!("incular = {{ version = \"{INCULAR_VERSION}\", {features} }}");
+        let mut source = format!("version = \"{INCULAR_VERSION}\"");
         let mut patches = String::new();
         if let Some(checkout) = &self.incular_path {
             let facade = checkout.join("crates").join("incular");
@@ -97,12 +106,20 @@ impl NewApp {
             } else {
                 checkout.clone()
             };
-            dependency = format!(
-                "incular = {{ path = {}, {features} }}",
-                toml_string(&process::portable(&facade))
-            );
+            source = format!("path = {}", toml_string(&process::portable(&facade)));
             patches = checkout_patches(checkout)?;
         }
+        let tests = format!(
+            "[dev-dependencies]\nincular = {{ {source}, default-features = false, features = \
+             [\"testing\"] }}"
+        );
+        let tests = if self.incular_path.is_none() && INCULAR_VERSION == WITHOUT_TESTING {
+            // Cargo refuses a feature that the published crate does not have.
+            let tests = tests.replace('\n', "\n# ");
+            format!(" They need a release after {WITHOUT_TESTING}.\n# {tests}")
+        } else {
+            format!("\n{tests}")
+        };
         let package = &self.package;
         Ok(format!(
             r#"[package]
@@ -111,7 +128,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-{dependency}
+incular = {{ {source}, {features} }}
+
+# `TestApp` and picture tests.{tests}
 
 [features]
 default = ["desktop"]
@@ -120,8 +139,15 @@ desktop = ["incular/desktop"]
 # The Android and iOS embedders: `cargo incular` builds mobile targets with
 # default features off and these on (build.mobile-features in Incular.toml).
 mobile = ["incular/mobile"]
+# The browser: `cargo incular` builds the web with default features off and
+# this on (build.web-features in Incular.toml).
+web = ["incular/web"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
+
+[lints.clippy]
+# The generated clippy.toml explains risky UI-thread/browser calls.
+disallowed_methods = "warn"
 
 # `cargo incular build --dist`: optimized for size, slower to compile.
 [profile.dist]
@@ -163,6 +189,12 @@ permissions = []
 deployment-target = "16.0"
 # Info.plist entries, like NSCameraUsageDescription = "Scans receipts".
 info = {{}}
+
+# `cargo incular package`: installers for Windows, macOS and Linux.
+[package]
+# A square PNG of 512 pixels or more.
+# icon = "icon.png"
+category = "Utility"
 "#
         )
     }
@@ -270,7 +302,7 @@ pub fn create(args: &NewArgs) -> Result<()> {
 /// Makes `args.path` an app. With a `Cargo.toml` there, only an
 /// `Incular.toml` is added and the manifest is left as it is; what it
 /// still needs is printed. Without one, the counter app is created around
-/// any `src/main.rs`, `AGENTS.md` and `.gitignore` already there.
+/// any `src/main.rs`, `AGENTS.md`, Clippy configuration and `.gitignore` already there.
 pub fn init(args: &InitArgs) -> Result<()> {
     let dir = &args.path;
     if dir.join(config::FILE_NAME).exists() {
@@ -322,7 +354,8 @@ pub fn init(args: &InitArgs) -> Result<()> {
     for (path, contents) in app.files()? {
         let file = dir.join(path);
         match path {
-            "src/main.rs" | AGENTS_FILE if file.exists() => kept.push(path),
+            "src/main.rs" | AGENTS_FILE | CLIPPY_FILE if file.exists() => kept.push(path),
+            CLIPPY_FILE if dir.join(".clippy.toml").exists() => kept.push(".clippy.toml"),
             ".gitignore" if file.exists() => {
                 let text = std::fs::read_to_string(&file)
                     .with_context(|| format!("cannot read {}", file.display()))?;
@@ -363,6 +396,7 @@ fn place(path: &Path, dir: &Path) -> String {
 const NEXT_STEPS: &str = "    cargo incular run          # on this computer, like cargo run
     cargo incular hot-run      # the same, patching code edits into the running app
     cargo incular run android  # on a phone or emulator
+    cargo incular run web      # in the browser
     cargo incular doctor       # what each platform still needs";
 
 /// Says how to add the app to the workspace around it, which Cargo
@@ -457,6 +491,7 @@ impl ExistingPackage {
             ("default", "default = [\"desktop\"]"),
             ("desktop", "desktop = [\"incular/desktop\"]"),
             ("mobile", "mobile = [\"incular/mobile\"]"),
+            ("web", "web = [\"incular/web\"]"),
             ("hot-reload", "hot-reload = [\"incular/hot-reload\"]"),
         ];
         let absent: Vec<&str> = wanted
@@ -478,8 +513,13 @@ const AGENTS_FILE: &str = "AGENTS.md";
 /// `agents_guide` test runs its Rust example.
 const AGENTS_MD: &str = include_str!("templates/AGENTS.md");
 
-const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+/// What `cargo incular api` prints.
+pub(crate) const API_MD: &str = include_str!("templates/API.md");
+
+const CLIPPY_FILE: &str = "clippy.toml";
+const CLIPPY_TOML: &str = include_str!("templates/clippy.toml");
+
+const MAIN_RS: &str = r#"use incular::material_prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // State lives outside the build closure and survives every rebuild and
@@ -487,29 +527,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count = Signal::new(0_u32);
 
     let app = Application::new(move |_cx| {
-        let increment = count.clone();
-        let rows: Vec<Widget> = vec![
-            // Reading the signal subscribes this build to it.
-            Text::new(format!("Clicked {} times", count.get())).into(),
-            PrimaryButton::builder()
-                .label("Click me")
-                .on_click(move || increment.update(|n| *n += 1))
-                .build()
-                .into(),
-        ];
-        Directionality::new(
-            TextDirection::Ltr,
-            Container::builder()
-                .alignment(Alignment::CENTER)
-                .child(
-                    Column::builder()
-                        .main_axis_size(MainAxisSize::Min)
-                        .spacing(12.0)
-                        .children(rows)
-                        .build(),
-                )
-                .build(),
-        )
+        MaterialApp::new(Scaffold::new(
+            Column::new(widgets![
+                // Only this text rebuilds when the signal changes.
+                count.watch(|n| Text::new(format!("Clicked {n} times"))),
+                FilledButton::new("Click me").on_pressed(count.update_with(|n| *n += 1)),
+            ])
+            .main_min()
+            .spacing(12.0)
+            .centered(),
+        ))
         .into()
     })?;
 

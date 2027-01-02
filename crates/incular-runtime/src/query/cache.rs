@@ -9,6 +9,10 @@ use std::{
 };
 
 use incular_core::{ConsumerId, time::SystemTime};
+use incular_platform::{
+    device::DeviceEvents,
+    network::{self, Status},
+};
 use incular_widgets::{BuildContext, Widget};
 use serde::Serialize;
 
@@ -22,8 +26,9 @@ use crate::tasks::{RuntimeSpawner, TaskScope};
 /// The loaded data of every [`Query`], one value per key.
 ///
 /// Create one for the app and put it above everything with
-/// [`QueryCache::provide`]. Builders reach it through [`Query::watch`], and
-/// callbacks through [`QueryCache::of`] or a clone.
+/// [`QueryCache::provide`]. Builders reach it through [`Query::watch`].
+/// Callbacks have no context: move a clone into them, or what
+/// [`QueryCache::of`] returned in the builder.
 ///
 /// Clones are cheap and share the data. Loads in progress end with the last
 /// clone, handle and provider. The cache stays on the UI thread.
@@ -33,12 +38,29 @@ pub struct QueryCache(Rc<CacheInner>);
 /// Work that needs the task executor of the application.
 type Job = Box<dyn FnOnce(&RuntimeSpawner, &TaskScope)>;
 
+/// What a builder watched with `keep_previous` from one function, in order.
+#[derive(Default)]
+struct Turns {
+    /// In the build before the latest.
+    before: Vec<Turn>,
+    /// In the latest build, which may still run.
+    now: Vec<Turn>,
+}
+
+struct Turn {
+    entry: Weak<dyn AnyEntry>,
+    /// The data of an earlier key, while there is none for this one.
+    stand_in: Option<Rc<dyn Any>>,
+}
+
 type EntriesByKey = HashMap<String, Rc<dyn AnyEntry>>;
 
 #[derive(Default)]
 pub(super) struct CacheInner {
     /// By the type of the entry, then by key.
     entries: RefCell<HashMap<TypeId, EntriesByKey>>,
+    /// By builder and by the type of the loader.
+    turns: RefCell<HashMap<(ConsumerId, TypeId), Turns>>,
     /// Known once a builder used the cache.
     executor: RefCell<Option<(RuntimeSpawner, TaskScope)>>,
     waiting: RefCell<Vec<Job>>,
@@ -56,11 +78,21 @@ pub(crate) fn resume_all() {
         caches.clone()
     });
     for cache in caches.iter().filter_map(Weak::upgrade) {
-        cache.sweep();
-        for entry in cache.all() {
-            entry.resume();
-        }
+        cache.resume();
     }
+}
+
+/// Waits until there is a network again after there was none. `None` where the
+/// system does not tell.
+async fn network_is_back(mut changes: DeviceEvents<Status>) -> Option<DeviceEvents<Status>> {
+    let mut was_online = true;
+    while let Ok(Some(status)) = changes.try_next().await {
+        if status.online && !was_online {
+            return Some(changes);
+        }
+        was_online = status.online;
+    }
+    None
 }
 
 impl QueryCache {
@@ -108,14 +140,22 @@ impl QueryCache {
         Some(cache)
     }
 
-    /// The data of `query`, to load, read or change it from a callback. This
-    /// loads nothing by itself.
+    /// The data of `query`, to load, read or change it from a callback or a
+    /// test. This loads nothing by itself: builders use [`Query::watch`].
+    ///
+    /// Loads that the handle starts use the loader and settings of the builder
+    /// that watches this key. Only if there is none do they use those of
+    /// `query`.
     #[must_use]
     pub fn entry<T: PartialEq + 'static, E: Send + 'static>(
         &self,
         query: &Query<T, E>,
     ) -> QueryHandle<T, E> {
-        let entry = self.0.find::<T, E>(&query.key).unwrap_or_else(|| {
+        let known = self.0.find::<T, E>(&query.key);
+        if let Some(entry) = known.as_ref().filter(|entry| !entry.is_watched()) {
+            entry.describe(query);
+        }
+        let entry = known.unwrap_or_else(|| {
             self.0.sweep();
             let entry = Rc::new(Entry::new(query.clone(), Rc::downgrade(&self.0)));
             self.0
@@ -149,9 +189,12 @@ impl QueryCache {
         }
     }
 
-    /// Forgets all data, for example when the user signs out. What builders
-    /// watch loads again from nothing.
+    /// Forgets all data, for example when the user signs out. Loads in progress
+    /// end. What is still watched in the next frame then loads from nothing,
+    /// with the loaders of that build.
     pub fn clear(&self) {
+        let turns = self.0.turns.take();
+        drop(turns);
         for entry in self.0.all() {
             entry.reset();
         }
@@ -169,6 +212,37 @@ impl CacheInner {
             .collect()
     }
 
+    /// Loads what is on screen again where it is stale or failed.
+    fn resume(&self) {
+        self.sweep();
+        for entry in self.all() {
+            entry.resume();
+        }
+    }
+
+    /// Resumes each time the device is connected again.
+    fn follow_network(
+        self: Rc<Self>,
+        spawner: &RuntimeSpawner,
+        scope: &TaskScope,
+        changes: DeviceEvents<Status>,
+    ) {
+        let (cache, again) = (Rc::downgrade(&self), spawner.clone());
+        let _task = spawner.spawn_into_in(scope, network_is_back(changes), move |changes, _| {
+            let (Some(cache), Ok(Some(changes))) = (cache.upgrade(), changes) else {
+                return;
+            };
+            for entry in cache.all() {
+                entry.forgive();
+            }
+            cache.resume();
+            let executor = cache.executor.borrow().clone();
+            if let Some((_, scope)) = executor {
+                cache.follow_network(&again, &scope, changes);
+            }
+        });
+    }
+
     fn find<T: PartialEq + 'static, E: Send + 'static>(
         &self,
         key: &str,
@@ -178,30 +252,72 @@ impl CacheInner {
         downcast(entry.clone())
     }
 
-    /// The data that `consumer` watched so far from the same function as
-    /// `entry`.
-    pub(super) fn watched_before<T: PartialEq + 'static, E: Send + 'static>(
+    /// Records that `consumer` turns to `entry`, and returns what to show there
+    /// until it has data: what the last build showed in the same place.
+    pub(super) fn stand_in<T: PartialEq + 'static, E: Send + 'static>(
         &self,
-        entry: &Entry<T, E>,
+        entry: &Rc<Entry<T, E>>,
+        origin: TypeId,
         consumer: ConsumerId,
     ) -> Option<Rc<T>> {
-        let entries = self.entries.borrow();
-        entries
-            .get(&TypeId::of::<Entry<T, E>>())?
-            .values()
-            .filter_map(|other| downcast::<Entry<T, E>>(other.clone()))
-            .find(|other| {
-                !std::ptr::eq(&raw const **other, entry)
-                    && other.is_like(entry)
-                    && other.is_watched_by(consumer)
-            })?
-            .visible()
+        let (before, outdated) = {
+            let mut turns = self.turns.borrow_mut();
+            let turns = turns.entry((consumer, origin)).or_default();
+            let first = turns.now.first().and_then(|turn| turn.entry.upgrade());
+            let outdated = if first.is_some_and(|first| first.is_watched_now()) {
+                Vec::new()
+            } else {
+                std::mem::replace(&mut turns.before, std::mem::take(&mut turns.now))
+            };
+            let before = turns.before.get(turns.now.len());
+            let before = before.map(|turn| (turn.entry.clone(), turn.stand_in.clone()));
+            (before, outdated)
+        };
+        // Dropping data can run code that uses this cache.
+        drop(outdated);
+        let stand_in = before
+            .filter(|_| !entry.is_settled())
+            .and_then(|(before, stand_in)| {
+                let before = before.upgrade()?;
+                if !before.is_watched_by(consumer) {
+                    return None;
+                }
+                let before = downcast::<Entry<T, E>>(before)?;
+                let stand_in = stand_in.and_then(|data| data.downcast::<T>().ok());
+                if Rc::ptr_eq(&before, entry) {
+                    stand_in
+                } else if before.is_watched_now() {
+                    // It is on screen next to this one.
+                    None
+                } else {
+                    before.shown().or(stand_in)
+                }
+            });
+        let turn = Turn {
+            entry: Rc::downgrade(entry) as Weak<dyn AnyEntry>,
+            stand_in: stand_in.clone().map(|data| data as Rc<dyn Any>),
+        };
+        let mut turns = self.turns.borrow_mut();
+        let turns = turns.entry((consumer, origin)).or_default();
+        turns.now.push(turn);
+        stand_in
     }
 
     /// Drops what nobody used for as long as its query keeps it.
     fn sweep(&self) {
         let now = SystemTime::now();
         self.remove(|entry| entry.is_expired(now));
+        let outdated = {
+            let mut turns = self.turns.borrow_mut();
+            let gone = turns.extract_if(|(consumer, _), turns| {
+                !turns.now.iter().any(|turn| {
+                    let entry = turn.entry.upgrade();
+                    entry.is_some_and(|entry| entry.is_watched_by(*consumer))
+                })
+            });
+            gone.collect::<Vec<_>>()
+        };
+        drop(outdated);
     }
 
     /// Entries that a handle refers to stay, so there is one for each key.
@@ -230,7 +346,7 @@ impl CacheInner {
         }
     }
 
-    fn bind(&self) {
+    fn bind(self: &Rc<Self>) {
         let bound = self
             .executor
             .borrow()
@@ -248,7 +364,7 @@ impl CacheInner {
             .replace(Some((spawner.clone(), scope.clone())));
         drop(previous);
         if bound.is_some() {
-            // The application that ran these loads is gone.
+            // The application that ran these loads and saves is gone.
             for entry in self.all() {
                 entry.abandon();
             }
@@ -256,6 +372,8 @@ impl CacheInner {
         for job in self.waiting.take() {
             job(&spawner, &scope);
         }
+        self.clone()
+            .follow_network(&spawner, &scope, network::changes());
     }
 }
 

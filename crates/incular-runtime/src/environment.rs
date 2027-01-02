@@ -1,9 +1,8 @@
-use crate::reactive;
+use crate::reactive::{self, ReactiveBinding, RunningBuilder};
 use crate::scheduler_counters;
-use crate::tasks;
 use incular_config::RuntimeEnvironment;
-use incular_core::IdGenerator;
 use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
+use incular_core::{ConsumerId, IdGenerator};
 use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
@@ -14,7 +13,7 @@ use std::any::{Any, TypeId};
 #[cfg(feature = "devtools")]
 use std::cell::Cell;
 use std::{
-    cell::RefCell,
+    cell::{Ref, RefCell},
     collections::VecDeque,
     rc::{Rc, Weak},
     sync::atomic::Ordering,
@@ -47,6 +46,7 @@ bitflags::bitflags! {
         const VIEW_INSETS = 1 << 6;
         const LOCALE = 1 << 7;
         const DIRECTION = 1 << 8;
+        /// Reduced motion or disabled animations.
         const REDUCED_MOTION = 1 << 9;
         const INPUT = 1 << 10;
         const WINDOW_FOCUS = 1 << 11;
@@ -95,7 +95,9 @@ pub(crate) fn environment_change_mask(
     if previous.text_direction != next.text_direction {
         mask |= EnvironmentFields::DIRECTION;
     }
-    if previous.reduced_motion != next.reduced_motion {
+    if previous.reduced_motion != next.reduced_motion
+        || previous.animations_disabled() != next.animations_disabled()
+    {
         mask |= EnvironmentFields::REDUCED_MOTION;
     }
     if previous.input != next.input {
@@ -151,11 +153,13 @@ pub(crate) type OwnerElements = SmallVec<[ElementId; 1]>;
 pub(crate) trait ReactiveNode {
     fn id(&self) -> ReactiveNodeId;
     fn mark_dirty(&self);
-    fn run(&self, root: ReactiveRootId);
-    fn record_dependency(&self, dependency: TrackedDependency);
+    /// Brings the node up to date in the flush of `root`. `is_dirty` tells
+    /// whether a build that is already due reads everything again anyway.
+    fn run(&self, root: ReactiveRootId, is_dirty: &dyn Fn(ConsumerId) -> bool);
+    fn record_dependency(&self, root: ReactiveRootId, dependency: TrackedDependency);
     fn dispose(&self, root: ReactiveRootId);
-    /// The elements that keep this node mounted, if any do.
-    fn owner_elements(&self) -> Option<OwnerElements> {
+    /// The elements in `root` that keep this node mounted, if any do.
+    fn owner_elements(&self, _root: ReactiveRootId) -> Option<OwnerElements> {
         None
     }
     /// Ends the ownership of an element that left the tree. True if it was
@@ -170,6 +174,11 @@ pub(crate) trait Dependency {
         false
     }
     fn source(&self) -> &incular_core::reactivity::DependencySource;
+    /// Recomputes a derived value whose own sources changed.
+    fn refresh(&self) {}
+    /// Follows the sources of a derived value for another root too, so that
+    /// it stays current when the first one closes.
+    fn follow_in(&self, _binding: &Rc<ReactiveBinding>) {}
     fn prepare_subscription(&self, _queue: &Rc<RefCell<ReactiveQueue>>) {}
     fn is_signal(&self) -> bool {
         false
@@ -182,6 +191,8 @@ pub(crate) trait Dependency {
 
 pub(crate) struct ReactiveQueue {
     pub(crate) root: ReactiveRootId,
+    #[cfg(debug_assertions)]
+    pub(super) build_warnings: super::build_warnings::Warnings,
     pub(crate) queued: FastHashSet<ElementId>,
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) queued_nodes: FastHashSet<ReactiveNodeId>,
@@ -216,6 +227,8 @@ impl ReactiveQueue {
     pub(crate) fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             root: NEXT_REACTIVE_ROOT.next(),
+            #[cfg(debug_assertions)]
+            build_warnings: Default::default(),
             queued: FastHashSet::default(),
             order: VecDeque::new(),
             queued_nodes: FastHashSet::default(),
@@ -242,7 +255,8 @@ impl ReactiveQueue {
     pub(crate) fn install_wake(&mut self, wake: impl Fn() + 'static) {
         self.wake = Some(Rc::new(wake));
     }
-    /// Queues a node, and wakes the host if nothing was waiting before.
+    /// Queues a node, and wakes the host if no other node waited. A queued
+    /// element says nothing about the host: it may not have been told.
     pub(crate) fn enqueue_node(
         queue: &Rc<RefCell<Self>>,
         id: ReactiveNodeId,
@@ -250,15 +264,19 @@ impl ReactiveQueue {
     ) {
         let wake = {
             let mut queue = queue.borrow_mut();
-            let idle = !queue.has_work();
+            let idle = queue.queued_nodes.is_empty();
             queue.register_node(id, node);
-            if queue.queued_nodes.insert(id) {
-                queue.node_order.push_back(id);
-            }
+            queue.queue_node(id);
             queue.wake.clone().filter(|_| idle)
         };
         if let Some(wake) = wake {
             wake();
+        }
+    }
+    /// Queues a registered node without waking the host.
+    pub(crate) fn queue_node(&mut self, id: ReactiveNodeId) {
+        if self.queued_nodes.insert(id) {
+            self.node_order.push_back(id);
         }
     }
     pub(crate) fn register_node(&mut self, id: ReactiveNodeId, node: Weak<dyn ReactiveNode>) {
@@ -310,14 +328,17 @@ impl ReactiveQueue {
         remove_rare(&mut self.dependencies, &id);
         remove_rare(&mut self.focus_scopes, &id);
     }
+    /// Keeps the subscription to a source that `id` does not follow yet.
     pub(crate) fn record(&mut self, id: ElementId, dep: TrackedDependency) {
-        let entries = self.dependencies.entry(id).or_default();
-        if !entries
-            .iter()
-            .any(|current| current.source_id == dep.source_id)
-        {
-            entries.push(dep);
-        }
+        self.dependencies.entry(id).or_default().push(dep);
+    }
+
+    /// Whether `id` follows the source already, so that reading it once more
+    /// needs no subscription.
+    pub(crate) fn follows(&self, id: ElementId, source_id: u64) -> bool {
+        self.dependencies
+            .get(&id)
+            .is_some_and(|entries| entries.iter().any(|known| known.source_id == source_id))
     }
 
     pub(crate) fn watch_focus_scope(
@@ -328,6 +349,8 @@ impl ReactiveQueue {
         self.focus_scopes.entry(id).or_default().push(subscription);
     }
     pub(crate) fn forget(&mut self, id: ElementId) {
+        #[cfg(debug_assertions)]
+        self.build_warnings.forget(id);
         self.refresh(id);
         if let Some(owned) = remove_rare(&mut self.owned_nodes, &id) {
             for node_id in owned {
@@ -352,6 +375,8 @@ impl ReactiveQueue {
     }
 
     pub(crate) fn clear(&mut self) {
+        #[cfg(debug_assertions)]
+        self.build_warnings.clear();
         // Clearing both maps wholesale drops every subscription token,
         // including focus-only owners that have no dependency entry.
         self.dependencies.clear();
@@ -403,18 +428,17 @@ impl InitialBuildDependencies {
     }
 }
 pub(crate) struct BuildScope {
-    pub(crate) root: ReactiveRootId,
     pub(crate) element: Option<ElementId>,
-    pub(crate) queue: Weak<RefCell<ReactiveQueue>>,
+    pub(crate) binding: Rc<ReactiveBinding>,
     pub(crate) initial_dependencies: Option<Rc<RefCell<InitialBuildDependencies>>>,
-    pub(crate) spawner: tasks::RuntimeSpawner,
-    pub(crate) owner_scope: tasks::TaskScope,
 }
 thread_local! { pub(crate) static BUILD_SCOPE: RefCell<Option<BuildScope>> = const { RefCell::new(None) }; }
 
 /// Restores the previous builder scope even when user code panics.
 pub(crate) struct BuildScopeGuard {
     previous: Option<BuildScope>,
+    #[cfg(debug_assertions)]
+    _warning_scope: super::build_warnings::RegisteredBuild,
     _tracking: incular_core::reactivity::TrackingGuard,
 }
 
@@ -423,8 +447,17 @@ impl BuildScopeGuard {
         let previous = BUILD_SCOPE.with(|scope| scope.replace(Some(next)));
         Self {
             previous,
+            #[cfg(debug_assertions)]
+            _warning_scope: super::build_warnings::RegisteredBuild::enter(),
             _tracking: incular_core::reactivity::TrackingGuard::enter(reactive::track_source),
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn enter_cleanup(next: BuildScope) -> Self {
+        let guard = Self::enter(next);
+        guard._warning_scope.suppress();
+        guard
     }
 }
 
@@ -440,37 +473,36 @@ thread_local! {
     /// Invalidations of signals written while a builder ran, applied at
     /// the start of the next frame.
     static DEFERRED_INVALIDATIONS: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
-    /// Build owners already reported for a write during their build.
-    static REPORTED_BUILD_WRITES: RefCell<std::collections::HashSet<Option<ElementId>>> =
+    /// Builders already reported for a write while they ran.
+    static REPORTED_BUILD_WRITES: RefCell<std::collections::HashSet<RunningBuilder>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-/// Whether a reactive write happens while a builder runs. Builders must stay
-/// free of side effects, but like Flutter's `setState` during build, a
-/// stray write is reported (once per build owner) instead of closing the
-/// application: the value changes at once and its dependents rebuild in
-/// the next frame.
+/// Whether a reactive write happens while a builder runs, the application
+/// root's or one nested below it. Builders must stay free of side effects,
+/// but like Flutter's `setState` during build, a stray write is reported
+/// (once per builder) instead of closing the application, which a panic
+/// would do on the web: the value changes at once and its dependents rebuild
+/// in the next frame. A write in a memo is rejected.
 fn reactive_mutation_in_build() -> bool {
-    incular_core::reactivity::assert_mutation_allowed();
-    BUILD_SCOPE.with(|scope| {
-        let current = scope.borrow();
-        let Some(scope) = current.as_ref() else {
-            return false;
+    let Some(builder) = reactive::running_builder() else {
+        incular_core::reactivity::assert_mutation_allowed();
+        return false;
+    };
+    if REPORTED_BUILD_WRITES.with(|reported| reported.borrow_mut().insert(builder)) {
+        let owner = match builder {
+            RunningBuilder::ApplicationRoot => "the application root".to_owned(),
+            RunningBuilder::Element(id) => format!("element {id:?}"),
         };
-        let first =
-            REPORTED_BUILD_WRITES.with(|reported| reported.borrow_mut().insert(scope.element));
-        if first {
-            let owner = scope.element.map_or_else(
-                || "the application root".to_owned(),
-                |id| format!("element {id:?}"),
-            );
-            tracing::error!(owner = %owner, "reactive state was mutated while building");
-            incular_core::console_error!(
+        tracing::error!(owner = %owner, "reactive state was mutated while building");
+        incular_core::FlutterError::report_unhandled(
+            "incular-runtime",
+            format!(
                 "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
-            );
-        }
-        true
-    })
+            ),
+        );
+    }
+    true
 }
 
 /// Queues a deferred invalidation for the next frame.
@@ -500,6 +532,8 @@ pub(crate) fn flush_deferred_invalidations() {
 thread_local! { pub(crate) static DEV_TASK_COMPLETION: Cell<bool> = const { Cell::new(false) }; }
 struct SignalInner<T> {
     value: incular_core::reactivity::ReactiveCell<T>,
+    #[cfg(debug_assertions)]
+    _creation: Option<super::build_warnings::CreationToken>,
     /// DevTools write counter; always present, only read under the feature.
     dev_write_count: std::cell::Cell<u64>,
     #[cfg(feature = "devtools")]
@@ -552,10 +586,19 @@ impl<T> Dependency for SignalInner<T> {
 ///     alias.set(short);
 /// }
 /// ```
-#[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,
 }
+
+/// Another handle to the same value, which itself need not be `Clone`.
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
 #[cfg(feature = "devtools")]
 type DevSummarizer<T> = Box<dyn Fn(&T) -> String>;
 
@@ -595,11 +638,39 @@ impl<T: 'static> Signal<T> {
     /// Creates single-threaded application state. It attaches to the runtime
     /// that reads it during a build. Clones may be explicitly shared between
     /// windows or independent applications on the same UI thread.
+    /// Keep state outside a repeatedly executing builder or initialize it once
+    /// as mounted local state; debug builds warn when retained state is recreated.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: T) -> Self {
+        Self::new_inner(
+            value,
+            #[cfg(debug_assertions)]
+            super::build_warnings::signal_created(std::panic::Location::caller()),
+        )
+    }
+
+    /// Internal state of an abstraction, not an application-authored Signal
+    /// declaration. Its owner determines its initialization lifetime.
+    #[inline]
+    pub(crate) fn new_framework(value: T) -> Self {
+        Self::new_inner(
+            value,
+            #[cfg(debug_assertions)]
+            None,
+        )
+    }
+
+    #[inline]
+    fn new_inner(
+        value: T,
+        #[cfg(debug_assertions)] creation: Option<super::build_warnings::CreationToken>,
+    ) -> Self {
         Self {
             inner: Rc::new(SignalInner {
                 value: incular_core::reactivity::ReactiveCell::new(value),
+                #[cfg(debug_assertions)]
+                _creation: creation,
                 dev_write_count: std::cell::Cell::new(0),
                 #[cfg(feature = "devtools")]
                 dev_signal_id: std::cell::Cell::new(None),
@@ -716,26 +787,49 @@ impl<T: 'static> Signal<T> {
         self
     }
 
+    /// Reads the value and registers a dependency.
+    ///
+    /// # Panics
+    ///
+    /// Panics inside this signal's own [`Self::update`] or
+    /// [`Self::update_if_changed`].
+    #[track_caller]
     pub fn get(&self) -> T
     where
         T: Clone,
     {
         scheduler_counters::SIGNAL_READS.fetch_add(1, Ordering::Relaxed);
         reactive::track_dependency(self.inner.clone());
-        self.inner.value.borrow().clone()
+        self.value().clone()
     }
     /// Reads by reference and registers a dependency, as [`Self::get`] does
     /// without cloning. `read` must not write this signal.
+    #[track_caller]
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
         scheduler_counters::SIGNAL_READS.fetch_add(1, Ordering::Relaxed);
         reactive::track_dependency(self.inner.clone());
-        read(&self.inner.value.borrow())
+        read(&self.value())
+    }
+    #[track_caller]
+    fn value(&self) -> Ref<'_, T> {
+        match self.inner.value.try_borrow() {
+            Ok(value) => value,
+            Err(_) => panic!(
+                "a signal was read inside its own `update`: read it before, or use the value `update` passes in"
+            ),
+        }
     }
     /// Replaces the value and invalidates dependents when it changed.
     ///
-    /// Reactive state must be changed from an event callback, effect, or
-    /// action. Mutating a signal while a widget builder is running is
-    /// rejected because builders must remain side-effect free.
+    /// Change reactive state from an event callback, effect, or action. A
+    /// write while a widget builder runs is reported as an error, since
+    /// builders must stay free of side effects; the value changes at once
+    /// and its dependents rebuild in the next frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics in the computation of a [`Memo`](crate::Memo), which may not
+    /// change state.
     pub fn set(&self, value: T) -> bool
     where
         T: PartialEq,
@@ -767,14 +861,15 @@ impl<T: 'static> Signal<T> {
         true
     }
     pub fn dependent_count(&self) -> usize {
-        self.inner.source().subscriber_count()
+        self.inner.value.subscriber_count()
     }
     /// Reads the value without registering a dependency.
+    #[track_caller]
     pub fn get_untracked(&self) -> T
     where
         T: Clone,
     {
-        self.inner.value.borrow().clone()
+        self.value().clone()
     }
     pub(crate) fn with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
         read(&self.inner.value.borrow())
@@ -782,7 +877,9 @@ impl<T: 'static> Signal<T> {
 
     /// Mutates the value once and schedules only the Elements that read it.
     ///
-    /// See [`Signal::set`] for the builder-side-effect rule.
+    /// `update` must not read this signal, directly or through a memo or
+    /// [`Store::get`](crate::Store::get): it already has the value. See
+    /// [`Signal::set`] for the builder-side-effect rule.
     pub fn update(&self, update: impl FnOnce(&mut T)) {
         let in_build = reactive_mutation_in_build();
         #[cfg(feature = "devtools")]
@@ -810,7 +907,8 @@ impl<T: 'static> Signal<T> {
 
     /// Mutates the value and invalidates dependents only when the value
     /// changed. This is the equality-aware counterpart to [`Signal::update`]
-    /// for mutable values that implement [`Clone`] and [`PartialEq`].
+    /// for mutable values that implement [`Clone`] and [`PartialEq`]. As there,
+    /// `update` must not read this signal.
     pub fn update_if_changed(&self, update: impl FnOnce(&mut T)) -> bool
     where
         T: Clone + PartialEq,
@@ -862,7 +960,7 @@ impl<T: 'static> Signal<T> {
             .dev_write_count
             .set(self.inner.dev_write_count.get() + 1);
         scheduler_counters::SIGNAL_WRITES.fetch_add(1, Ordering::Relaxed);
-        self.inner.source().notify();
+        self.inner.value.notify();
     }
 }
 

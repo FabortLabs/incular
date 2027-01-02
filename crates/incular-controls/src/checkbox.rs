@@ -270,6 +270,7 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let value = Rc::new(value);
         let initialized = Rc::new(Cell::new(false));
@@ -315,6 +316,7 @@ impl Indicator {
     }
 }
 impl From<Indicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Indicator) -> Self {
         value
             .child
@@ -385,6 +387,7 @@ impl Group {
     }
 }
 impl From<Group> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Group) -> Self {
         let child = value
             .child
@@ -396,9 +399,9 @@ impl From<Group> for Widget {
             revision: revision.clone(),
         };
         let controller = value.controller;
-        Widget::stateful_builder(revision, move |_| {
+        Widget::stateful_builder(revision, move |context| {
             Widget::environment_scope(
-                controller.clone(),
+                controller.clone().in_context(context),
                 Widget::environment_scope(scope.clone(), child.clone()),
             )
         })

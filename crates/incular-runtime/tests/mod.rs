@@ -14,6 +14,8 @@ mod app_lifecycle;
 mod app_log;
 #[path = "application_activation.rs"]
 mod application_activation;
+#[path = "application_error_hook.rs"]
+mod application_error_hook;
 #[path = "application_shell.rs"]
 mod application_shell;
 #[path = "build_time_writes.rs"]
@@ -1712,6 +1714,10 @@ mod selectable_text_shortcuts;
 mod semantic_action_dispatch;
 #[path = "semantic_set_text_user_edit.rs"]
 mod semantic_set_text_user_edit;
+#[path = "shortcut_keyboard_layouts.rs"]
+mod shortcut_keyboard_layouts;
+#[path = "signal_creation_warnings.rs"]
+mod signal_creation_warnings;
 #[path = "simulation.rs"]
 mod simulation;
 #[path = "stack_over_scroll_hits.rs"]
@@ -1738,6 +1744,8 @@ mod text_input_gating;
 mod text_logical_arrows;
 #[path = "text_long_press.rs"]
 mod text_long_press;
+#[path = "text_ranges.rs"]
+mod text_ranges;
 #[path = "text_selection_handles.rs"]
 mod text_selection_handles;
 #[path = "text_shortcuts.rs"]
@@ -1755,11 +1763,18 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "latest_tasks.rs"]
+mod latest_tasks;
 #[path = "link_routes.rs"]
 mod link_routes;
 #[path = "nested_reactivity.rs"]
 mod nested_reactivity;
+#[path = "reactive_graph.rs"]
+mod reactive_graph;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]
 mod window_id_snapshots;
+
+#[path = "relative_mouse_motion.rs"]
+mod relative_mouse_motion;

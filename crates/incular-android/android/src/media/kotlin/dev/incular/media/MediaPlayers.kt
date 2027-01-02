@@ -60,7 +60,7 @@ internal object MediaPlayers {
 
     /** The screen stays on while a picture plays, and may turn off for sound alone. */
     fun keepScreenOn() {
-        IncularNative.input?.keepScreenOn = players.values.any { it.player.isPlaying && it.hasPicture }
+        IncularNative.videoKeepsScreenOn = players.values.any { it.player.isPlaying && it.hasPicture }
     }
 
     /** [event] is one of [MediaPlayer]'s; it uses the other arguments as documented there. */

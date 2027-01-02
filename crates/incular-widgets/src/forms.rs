@@ -936,6 +936,7 @@ fn notify_form_listeners(form: &Rc<RefCell<FormRegistry>>) {
 }
 
 impl From<Form> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: Form) -> Self {
         value.state.borrow_mut().autovalidate_mode = value.autovalidate_mode;
         let child = value
@@ -1163,6 +1164,7 @@ impl<T: Clone + 'static> crate::tree::RetainedState for MountedFormField<T> {
 }
 
 impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: GenericFormField<T>) -> Self {
         if let Some(state) = value.state.clone() {
             return value.widget_with_state(state, true);
@@ -1738,6 +1740,7 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
 }
 
 impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawAutocomplete<T>) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(
@@ -2000,6 +2003,7 @@ impl AutocompleteHighlightedOption {
 }
 
 impl From<AutocompleteHighlightedOption> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AutocompleteHighlightedOption) -> Self {
         value.child
     }
@@ -2035,6 +2039,7 @@ impl AutofillGroup {
 }
 
 impl From<AutofillGroup> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AutofillGroup) -> Self {
         struct GroupScope;
         Widget::environment_scope(GroupScope, value.child).with_autofill_group(value.action)

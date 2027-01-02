@@ -138,6 +138,7 @@ fn source(gpu: &GpuDevice, luma: u8, chroma: [u8; 2]) -> Option<Source> {
                 format,
                 external: 0,
                 chroma_offsets: [chroma_offset; 2],
+                components: Default::default(),
             },
             size: SIZE,
         }
@@ -228,4 +229,31 @@ fn the_passes_copy_every_sample_unchanged() {
     converter.release_textures();
     assert!(converter.targets.is_empty());
     check(&second, 90, [3, 60]);
+}
+
+#[test]
+fn sources_of_two_sizes_keep_their_textures() {
+    let Some(gpu) = device() else {
+        eprintln!("Not tested: no Vulkan device with sampler conversions");
+        return;
+    };
+    let mut converter = Converter::default();
+    let mut encoder = gpu.device().create_command_encoder(&Default::default());
+    let mut target = |width| {
+        let size = PhysicalSize::new(width, 4);
+        let target = converter.target(&gpu, size, &mut encoder).unwrap();
+        assert_eq!(target.size(), size);
+        (Arc::as_ptr(&target.shared), converter.targets.len())
+    };
+    let (small, _) = target(6);
+    let (large, _) = target(8);
+    for _ in 0..4 {
+        assert_eq!(target(6), (small, 2));
+        assert_eq!(target(8), (large, 2));
+    }
+    // One source has stopped.
+    for _ in 0..KEPT_FOR {
+        assert_eq!(target(6), (small, 2));
+    }
+    assert_eq!(target(6), (small, 1));
 }

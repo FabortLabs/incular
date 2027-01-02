@@ -105,5 +105,18 @@ fn sleep_is_reported_once_and_in_order() {
         );
     }
     assert!(wakes.load(Ordering::Relaxed) > 0, "the event loop wakes");
+    assert!(
+        state.take_settings_change(),
+        "refresh preferences once after actual resume"
+    );
     assert!(!state.take_settings_change());
+}
+
+#[test]
+fn clock_format_decodes_only_valid_native_values() {
+    assert_eq!(decode_clock_format([b'0' as u16, 0], 2), Some(false));
+    assert_eq!(decode_clock_format([b'1' as u16, 0], 2), Some(true));
+    assert_eq!(decode_clock_format([b'2' as u16, 0], 2), None);
+    assert_eq!(decode_clock_format([b'1' as u16, 1], 2), None);
+    assert_eq!(decode_clock_format([b'1' as u16, 0], 0), None);
 }

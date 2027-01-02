@@ -1,3 +1,4 @@
+use super::masonry::{Masonry, MasonryRenderSliver};
 use super::*;
 use incular_core::finite_non_negative;
 use std::rc::Weak;
@@ -48,6 +49,7 @@ pub struct SingleChildScrollView {
 impl SingleChildScrollView {
     /// Creates a scrollable single-child viewport.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -235,6 +237,7 @@ pub(super) fn scroll_view_controller(
 }
 
 impl From<SingleChildScrollView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: SingleChildScrollView) -> Self {
         let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller =
@@ -253,7 +256,9 @@ impl From<SingleChildScrollView> for Widget {
             *primary_selection = primary;
             *owns_scroll_position = true;
         }
-        keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
+        let viewport = inherit_physics(viewport, inherit)
+            .written_as("SingleChildScrollView", crate::CreationSite::here());
+        keep_scroll_offset(viewport, &controller, key)
     }
 }
 fn single_child_scroll_view_widget(value: SingleChildScrollView) -> Widget {
@@ -561,6 +566,8 @@ pub struct ListView {
     add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(transform = |items: &ItemScrollController| Some(items.clone())))]
+    item_controller: Option<ItemScrollController>,
     #[builder(default, setter(strip_option))]
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
@@ -624,9 +631,10 @@ impl ListView {
 
     /// Creates a ListView from an explicit collection of child widgets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             item_extent: None,
             item_extent_builder: None,
@@ -639,6 +647,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -686,6 +695,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -730,6 +740,7 @@ impl ListView {
 
     /// Creates a lazily virtualized ListView with alternating separator items.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn separated<W, S>(
         item_count: usize,
         item_builder: impl Fn(usize) -> W + 'static,
@@ -759,6 +770,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -830,6 +842,14 @@ impl ListView {
     #[must_use]
     pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
         self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Lets `items` scroll to an item by its index, start at one, and report
+    /// the items on screen. Works beside [`controller`](Self::controller).
+    #[must_use]
+    pub fn item_controller(mut self, items: &ItemScrollController) -> Self {
+        self.item_controller = Some(items.clone());
         self
     }
 
@@ -1073,6 +1093,7 @@ impl ListView {
 }
 
 impl From<ListView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: ListView) -> Self {
         value.assert_valid_semantic_child_count();
         let always_scrollable = value.physics.is_none()
@@ -1101,7 +1122,9 @@ impl From<ListView> for Widget {
             config.preserve_scroll_position_on_rebuild = key.is_none();
             config.start_fresh_scroll_position = true;
         }
-        keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
+        let viewport =
+            inherit_physics(viewport, inherit).written_as("ListView", crate::CreationSite::here());
+        keep_scroll_offset(viewport, &controller, key)
     }
 }
 fn list_view_widget(value: ListView) -> Widget {
@@ -1275,6 +1298,13 @@ fn list_view_widget(value: ListView) -> Widget {
         ),
     };
 
+    if let Some(items) = value.item_controller {
+        sliver = super::item_scroll::ItemRenderSliver::wrap(
+            items,
+            if separated { 2 } else { 1 },
+            sliver,
+        );
+    }
     let implicit_media_padding = value.padding.is_none();
     sliver = Box::new(PaddingRenderSliver {
         inner: RefCell::new(sliver),
@@ -1456,6 +1486,8 @@ pub struct GridView {
     strategy: Option<GridViewStrategy>,
     #[builder(default, setter(skip))]
     find_child_index: Option<FindChildIndex>,
+    #[builder(default, setter(skip))]
+    masonry: Option<Masonry>,
     #[builder(default)]
     grid_delegate: SliverGridDelegate,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
@@ -1472,6 +1504,8 @@ pub struct GridView {
     add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(transform = |items: &ItemScrollController| Some(items.clone())))]
+    item_controller: Option<ItemScrollController>,
     #[builder(default, setter(strip_option))]
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
@@ -1518,14 +1552,16 @@ impl GridView {
     /// Creates a grid from a Flutter-style sliver grid delegate and static
     /// children.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         grid_delegate: SliverGridDelegate,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             find_child_index: None,
+            masonry: None,
             grid_delegate,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1534,6 +1570,7 @@ impl GridView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -1573,6 +1610,7 @@ impl GridView {
     /// Creates a grid whose column count is derived from the available
     /// cross-axis extent.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn extent(
         max_cross_axis_extent: f32,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -1585,6 +1623,7 @@ impl GridView {
 
     /// Creates a fixed cross-axis count grid from static children.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn count(
         cross_axis_count: usize,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -1599,14 +1638,62 @@ impl GridView {
     /// independently of the aspect ratio, including on `count` and `extent`.
     #[must_use]
     pub fn main_axis_extent(mut self, extent: f32) -> Self {
-        let delegate = match self.strategy.as_mut() {
+        self.active_delegate().set_main_axis_extent(extent);
+        self
+    }
+
+    /// Sets the same gap between rows and between columns.
+    #[must_use]
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate
+            .clone()
+            .main_axis_spacing(spacing)
+            .cross_axis_spacing(spacing);
+        self
+    }
+
+    /// Sets the width of a cell divided by its height, 1 by default.
+    #[must_use]
+    pub fn child_aspect_ratio(mut self, ratio: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate.clone().child_aspect_ratio(ratio);
+        self
+    }
+
+    /// The delegate that lays the cells out, whichever constructor made it.
+    fn active_delegate(&mut self) -> &mut SliverGridDelegate {
+        match self.strategy.as_mut() {
             Some(
                 GridViewStrategy::Count { delegate, .. }
                 | GridViewStrategy::Builder { delegate, .. },
             ) => delegate,
             None => &mut self.grid_delegate,
-        };
-        delegate.set_main_axis_extent(extent);
+        }
+    }
+
+    /// Gives each tile its natural height instead of one height per row: the
+    /// next tile goes to the column that ends first, like photos on a pin
+    /// board. The grid delegate still sets the columns and the spacing, and
+    /// its tile size is the estimate for tiles nobody has seen yet.
+    ///
+    /// Only tiles near the viewport are built. After a jump over tiles that
+    /// were never measured, those at the start of the grid may change columns
+    /// once when they come into view. [`masonry_extents`](Self::masonry_extents)
+    /// avoids that.
+    #[must_use]
+    pub fn masonry(mut self) -> Self {
+        self.masonry = Some(Masonry::default());
+        self
+    }
+
+    /// A [`masonry`](Self::masonry) grid whose tile heights are known before
+    /// they are built, as for photos: `extent` returns the height of a tile
+    /// from its index and width. Tiles get exactly that height and nothing is
+    /// measured. In a horizontal grid, the two change places.
+    #[must_use]
+    pub fn masonry_extents(mut self, extent: impl Fn(usize, f32) -> f32 + 'static) -> Self {
+        self.masonry = Some(Masonry::with_extents(extent));
         self
     }
 
@@ -1644,6 +1731,7 @@ impl GridView {
                 custom_delegate: false,
             }),
             find_child_index: None,
+            masonry: None,
             grid_delegate: SliverGridDelegate::default(),
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1652,6 +1740,7 @@ impl GridView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -1697,6 +1786,14 @@ impl GridView {
         callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
     ) -> Self {
         self.find_child_index = Some(Rc::new(callback));
+        self
+    }
+
+    /// Lets `items` scroll to an item by its index, start at one, and report
+    /// the items on screen. Works beside [`controller`](Self::controller).
+    #[must_use]
+    pub fn item_controller(mut self, items: &ItemScrollController) -> Self {
+        self.item_controller = Some(items.clone());
         self
     }
 
@@ -1871,6 +1968,7 @@ impl GridView {
 }
 
 impl From<GridView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: GridView) -> Self {
         let explicit_controller = value.controller.is_some();
         let always_scrollable = value.physics.is_none()
@@ -1937,7 +2035,8 @@ impl From<GridView> for Widget {
                             .with_sliver_default_scrollability(always_scrollable)
                             .with_sliver_restoration_id(restoration_id),
                         inherit,
-                    ),
+                    )
+                    .written_as("GridView", crate::CreationSite::default()),
                     &controller,
                     key.clone(),
                 );
@@ -1948,6 +2047,7 @@ impl From<GridView> for Widget {
                 }
             },
         )
+        .written_as("GridView", crate::CreationSite::here())
     }
 }
 
@@ -1963,51 +2063,67 @@ fn grid_view_widget(value: GridView) -> Widget {
             ..
         })
     );
-    let mut grid = match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
-        delegate: value.grid_delegate,
-        children: value.children,
-    }) {
-        GridViewStrategy::Count { delegate, children } => {
-            let children = Rc::new(children);
-            let explicit_children = children.clone();
-            let mut sliver = GridRenderSliver::from_builder(
-                children.len(),
-                delegate,
-                LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
-                    .with_automatic_keep_alive(automatic)
-                    .with_repaint_boundaries(repaint_boundaries)
-                    .with_automatic_semantic_indexes(semantic_indexes),
-                value.scroll_direction,
-            );
-            sliver.explicit_children = Some(explicit_children);
-            sliver
-        }
-        GridViewStrategy::Builder {
-            item_count,
-            unbounded,
-            delegate,
-            builder,
-            custom_delegate,
-        } => {
-            let mut sliver = GridRenderSliver::from_builder(
+    let (item_count, unbounded, delegate, builder, explicit_children) =
+        match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
+            delegate: value.grid_delegate,
+            children: value.children,
+        }) {
+            GridViewStrategy::Count { delegate, children } => {
+                let children = Rc::new(children);
+                let explicit_children = children.clone();
+                (
+                    children.len(),
+                    false,
+                    delegate,
+                    LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
+                        .with_automatic_keep_alive(automatic)
+                        .with_repaint_boundaries(repaint_boundaries)
+                        .with_automatic_semantic_indexes(semantic_indexes),
+                    Some(explicit_children),
+                )
+            }
+            GridViewStrategy::Builder {
                 item_count,
+                unbounded,
+                delegate,
+                builder,
+                custom_delegate,
+            } => (
+                item_count,
+                unbounded,
                 delegate,
                 builder
                     .with_automatic_keep_alive(automatic)
                     .with_repaint_boundaries(repaint_boundaries && !custom_delegate)
                     .with_automatic_semantic_indexes(semantic_indexes || custom_delegate),
-                value.scroll_direction,
-            );
-            sliver.open_end_lower_bound = unbounded.then_some(0);
-            sliver
-        }
-    };
-    grid.layout_keyed_tiles = value.find_child_index.is_some();
-    grid.find_child_index = value.find_child_index.map(|index| ListIndexLookup {
+                None,
+            ),
+        };
+    let find_child_index = value.find_child_index.map(|index| ListIndexLookup {
         index,
         include_active: true,
     });
-    let mut sliver: Box<dyn RenderSliver> = Box::new(grid);
+    let mut sliver: Box<dyn RenderSliver> = if let Some(masonry) = value.masonry {
+        Box::new(MasonryRenderSliver::new(
+            item_count,
+            unbounded,
+            delegate,
+            masonry,
+            builder,
+            find_child_index,
+        ))
+    } else {
+        let mut grid =
+            GridRenderSliver::from_builder(item_count, delegate, builder, value.scroll_direction);
+        grid.explicit_children = explicit_children;
+        grid.open_end_lower_bound = unbounded.then_some(0);
+        grid.layout_keyed_tiles = find_child_index.is_some();
+        grid.find_child_index = find_child_index;
+        Box::new(grid)
+    };
+    if let Some(items) = value.item_controller {
+        sliver = super::item_scroll::ItemRenderSliver::wrap(items, 1, sliver);
+    }
 
     if let Some(padding) = value.padding {
         sliver = Box::new(PaddingRenderSliver {
@@ -2562,9 +2678,10 @@ impl Default for PageView {
 impl PageView {
     /// Creates a PageView from static children pages.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             layout_observer: None,
             controller: None,
@@ -2919,6 +3036,7 @@ impl crate::tree::RetainedState for MountedPageView {
 }
 
 impl From<PageView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PageView) -> Self {
         debug_assert!(
             value
@@ -2939,7 +3057,8 @@ impl From<PageView> for Widget {
                 storage: RefCell::new(None),
             },
             move |state, context| build_mounted_page_view(value.clone(), state, context),
-        );
+        )
+        .written_as("PageView", crate::CreationSite::here());
         if let Some(key) = key {
             widget.with_key(key)
         } else {
@@ -3104,4 +3223,5 @@ fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {
     .with_sliver_child_layout_observer(value.layout_observer)
     .with_exact_sliver_cache_window()
     .with_ambient_sliver_axis()
+    .written_as("PageView", crate::CreationSite::default())
 }

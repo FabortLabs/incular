@@ -47,6 +47,17 @@ Android platform integration for Incular.
 - A link arrives as the `VIEW` intent of the activity and goes to the router and
   `incular::links`. `links::open` starts only activities that accept links from a
   browser (`BROWSABLE`).
+- `incular::icon_shortcuts` are dynamic shortcuts (`IconShortcuts`) that view a link. With the
+  `store-review` feature, `incular::store_review` asks Google Play (`StoreReview`).
+- `Notifications.kt` shows notifications. Alarms wake its receiver for later
+  ones, in a process that need not have the native library, and it sets them
+  again after a restart. A tap starts the activity with a token that only the
+  app knows, so that other apps can't fake a response.
+- `BackgroundTasks.kt` has a job of Android's `JobScheduler` for each task of
+  `incular::background`. A job may start the process without an activity: the
+  shell then runs `main` and the engine as usual, and an activity that comes
+  later shows that engine. `BackgroundWorkService.kt` is the foreground service
+  of `background::finish`. Both need `[background]` in `Incular.toml`.
 - `native` is for crates that call Android: a JNI environment on any thread
   that finds the app's classes, the current activity, `start_activity_for_result`
   and the intents that open the app. An answer survives an activity that Android
@@ -66,6 +77,10 @@ Android platform integration for Incular.
   (`SystemClipboard`, on a background thread). Images and files cross between
   apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
   and what it pastes is copied into its cache directory.
+- `incular::share` opens the chooser (`ShareSheet`). `ClipboardProvider` serves the
+  files too, without a copy of those that have a path.
+- `incular::network` follows the default network (`NetworkWatcher`). It needs
+  `ACCESS_NETWORK_STATE`, which `cargo incular` declares.
 - Password managers see each field of the focused `AutofillGroup` as a virtual
   view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:

@@ -39,17 +39,23 @@ incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = { workspace = true }
+dispatch2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-av-foundation = { workspace = true, optional = true }
+objc2-core-bluetooth = { workspace = true, optional = true }
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"], optional = true }
 objc2-core-location = { workspace = true, optional = true }
 objc2-core-media = { workspace = true, optional = true }
 objc2-core-video = { workspace = true, optional = true }
-objc2-foundation = { workspace = true, features = ["NSDictionary", "NSError", "NSRunLoop", "NSTimer", "NSURL", "NSValue"] }
-objc2-user-notifications = { workspace = true, features = ["UNNotificationSettings"], optional = true }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSRunLoop", "NSSet", "NSTimer", "NSURL", "NSValue"] }
+objc2-user-notifications = { workspace = true, features = ["UNNotificationSettings", "UNNotificationSound"], optional = true }
 tracing = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { workspace = true }
+
 [features]
+devtools = ["incular-runtime/devtools"]
 # What the shells' players of videos and sounds share: AVPlayer on
 # macOS and iOS, and the way of events between threads elsewhere.
 media = [
@@ -62,6 +68,7 @@ media = [
 ]
 # What an app on iOS and macOS may ask the user for. Apple refuses apps that
 # contain the code for one of these without its text in `Info.plist`.
+permission-bluetooth = ["dep:objc2-core-bluetooth"]
 permission-camera = ["dep:objc2-av-foundation", "objc2-av-foundation/AVCaptureDevice", "objc2-av-foundation/block2"]
 permission-location = ["dep:objc2-core-location"]
 permission-microphone = ["dep:objc2-av-foundation", "objc2-av-foundation/AVCaptureDevice", "objc2-av-foundation/block2"]

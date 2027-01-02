@@ -1,7 +1,7 @@
 //! Slider anatomy and value constraints.
 
-use crate::theme::ControlTheme;
-use incular_config::Axis;
+use crate::{direction::text_direction, theme::ControlTheme};
+use incular_config::{Axis, TextDirection};
 use incular_core::{Color, KeyboardKey, NamedKey, Offset, Rect, Size};
 use incular_rendering::{Border, Canvas, DisplayList, RRect};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
@@ -285,8 +285,8 @@ pub struct Root {
     semantic_value: Option<String>,
     #[builder(default, setter(strip_option))]
     track_extent: Option<f32>,
-    #[builder(default)]
-    rtl: bool,
+    #[builder(default, setter(strip_option))]
+    rtl: Option<bool>,
     #[builder(default = FocusNode::new(), setter(skip))]
     focus_node: FocusNode,
     #[builder(default)]
@@ -387,7 +387,7 @@ impl CustomPainter for SliderPainter {
         let Some(track) = &self.track else {
             return DisplayList::default();
         };
-        let rtl = track.rtl && self.orientation == Axis::Horizontal;
+        let rtl = track.rtl;
         let mut canvas = Canvas::default();
         let mut bar = |ratio: f32, color| {
             let length = (extent * ratio).max(track.thickness).min(extent);
@@ -531,12 +531,13 @@ impl Root {
         self
     }
 
-    /// Mirrors Flutter's direction-aware slider behavior. In right-to-left
-    /// horizontal layouts the logical left/right keys are reversed while the
-    /// visual track remains unchanged.
+    /// Sets whether a horizontal slider grows from right to left: its track,
+    /// taps, drags and the left and right arrow keys. By default it follows
+    /// the text direction around it. Assistive technology asks for more or
+    /// less, which means the same in both directions.
     #[must_use]
     pub fn rtl(mut self, value: bool) -> Self {
-        self.rtl = value;
+        self.rtl = Some(value);
         self
     }
 
@@ -581,8 +582,17 @@ impl Root {
     /// Resolves the default slider anatomy from the active control theme.
     /// Applications can still replace the complete visual with [`Root::child`]
     /// while retaining the descriptor's value and callback policy.
+    ///
+    /// It knows no text direction around it: without [`Root::rtl`] it grows
+    /// from left to right.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_in(theme, TextDirection::Ltr)
+    }
+
+    fn build_in(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
+        let rtl = self.orientation == Axis::Horizontal
+            && self.rtl.unwrap_or(direction == TextDirection::Rtl);
         let current_value = self.range.clamp(self.value.get());
         self.value.set(current_value);
         let part = |value: f32| {
@@ -595,7 +605,7 @@ impl Root {
         let track = self.child.is_none().then(|| Look {
             ratio: part(current_value),
             secondary_ratio: self.secondary_value.map(part),
-            rtl: self.rtl,
+            rtl,
             thickness: theme.slider.track_height.max(1.),
             radius: theme.slider.radius,
             thumb_size: theme.slider.thumb_size.max(theme.slider.track_height),
@@ -662,7 +672,6 @@ impl Root {
             let value = value.clone();
             let revision = revision.clone();
             let callback = callback.clone();
-            let rtl = self.rtl;
             let laid_out = laid_out.clone();
             move |details: TapUpDetails| {
                 let track_extent = laid_out.get();
@@ -672,7 +681,7 @@ impl Root {
                     track_extent - details.local_position.y
                 };
                 let mut tapped_ratio = (axis_position / track_extent).clamp(0.0, 1.0);
-                if rtl && orientation == Axis::Horizontal {
+                if rtl {
                     tapped_ratio = 1.0 - tapped_ratio;
                 }
                 let next = range.clamp(range.min + tapped_ratio * (range.max - range.min));
@@ -684,7 +693,6 @@ impl Root {
         let drag_callback = callback.clone();
         let drag_start_callback = self.on_change_start.clone();
         let drag_end_callback = self.on_change_end.clone();
-        let drag_rtl = self.rtl;
         let drag_started = Rc::new(Cell::new(false));
         let drag_started_for_update = drag_started.clone();
         // Flutter's `_currentDragValue`: seeded from the value where the drag
@@ -700,7 +708,7 @@ impl Root {
             let primary = details.primary_delta.unwrap_or(0.);
             let track_extent = laid_out.get();
             let travel = if orientation == Axis::Horizontal {
-                let direction = if drag_rtl { -1.0 } else { 1.0 };
+                let direction = if rtl { -1.0 } else { 1.0 };
                 direction * primary / track_extent
             } else {
                 -primary / track_extent
@@ -784,7 +792,6 @@ impl Root {
             let keyboard_callback = callback.clone();
             let keyboard_range = range;
             let keyboard_orientation = orientation;
-            let keyboard_rtl = self.rtl;
             let focus_node = self.focus_node.clone();
             let keyboard = KeyboardListener::new(interactive)
                 .focus_node(focus_node)
@@ -797,12 +804,12 @@ impl Root {
                         KeyboardKey::Named(NamedKey::ArrowLeft)
                             if keyboard_orientation == Axis::Horizontal =>
                         {
-                            Some(if keyboard_rtl { 1.0 } else { -1.0 })
+                            Some(if rtl { 1.0 } else { -1.0 })
                         }
                         KeyboardKey::Named(NamedKey::ArrowRight)
                             if keyboard_orientation == Axis::Horizontal =>
                         {
-                            Some(if keyboard_rtl { -1.0 } else { 1.0 })
+                            Some(if rtl { -1.0 } else { 1.0 })
                         }
                         KeyboardKey::Named(NamedKey::ArrowUp)
                             if keyboard_orientation == Axis::Vertical =>
@@ -814,11 +821,9 @@ impl Root {
                         {
                             Some(-1.0)
                         }
-                        // Semantic Increment/Decrement synthesizes
-                        // ArrowRight/ArrowLeft; honor them as value steps
-                        // even for vertical sliders so the shared fallback
-                        // reaches value logic in both orientations. Visual
-                        // RTL mapping stays on the horizontal arms above.
+                        // Across a vertical slider, right is more in every
+                        // direction of text. Assistive technology doesn't
+                        // come here: it has `on_increase` below.
                         KeyboardKey::Named(NamedKey::ArrowRight) => Some(1.0),
                         KeyboardKey::Named(NamedKey::ArrowLeft) => Some(-1.0),
                         KeyboardKey::Named(NamedKey::Home) => None,
@@ -913,11 +918,12 @@ fn update_value(
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
+            value.build_in(&theme, text_direction(context))
         })
     }
 }
@@ -935,6 +941,7 @@ impl Control {
     }
 }
 impl From<Control> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Control) -> Self {
         value.child
     }
@@ -953,6 +960,7 @@ impl Track {
     }
 }
 impl From<Track> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Track) -> Self {
         value.child
     }
@@ -971,6 +979,7 @@ impl Indicator {
     }
 }
 impl From<Indicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Indicator) -> Self {
         value.child
     }
@@ -989,6 +998,7 @@ impl Thumb {
     }
 }
 impl From<Thumb> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Thumb) -> Self {
         value.child
     }

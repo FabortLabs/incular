@@ -1,5 +1,16 @@
 //! Controlled BUILD → LAYOUT → PAINT coordination and local reactive state.
 
+// #349's specialized callback paths dispatch the application error before
+// their fallback trace. Keep the normal log, but don't count that same
+// framework report a second time in the DevTools error history.
+macro_rules! framework_fallback_error {
+    ($($tokens:tt)*) => {{
+        #[cfg(feature = "devtools")]
+        let _guard = incular_core::error_diagnostics::suppress_duplicate_trace();
+        tracing::error!($($tokens)*);
+    }};
+}
+
 mod app_log;
 mod application;
 mod application_activations;
@@ -12,6 +23,7 @@ mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
+mod picture_capture;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
@@ -27,6 +39,8 @@ pub use flutter_navigation::{
     FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers,
     FlutterRouteSubscription,
 };
+#[cfg(debug_assertions)]
+mod build_warnings;
 mod first_frame;
 mod flutter_restoration_binding;
 mod flutter_text_input;
@@ -34,6 +48,7 @@ mod focus_keys;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
+mod latest_tasks;
 mod preferences;
 mod profile_overlay;
 mod profiling;
@@ -54,13 +69,20 @@ mod semantics_activation;
 mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
+mod signal_widgets;
 mod simulation;
 mod store;
 mod system_assets;
+mod typed_form;
 mod ui_cache;
+#[doc(hidden)]
+pub use incular_animation::frame_request_count;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 pub use translations::{TranslationContext, Translations};
+#[doc(hidden)]
+pub use typed_form::{ErrorSource, FormControl, FormLink};
+pub use typed_form::{Field, ShowErrors, TextValue, TypedForm, TypedFormState};
 pub use ui_cache::UiCacheUsage;
 mod tasks;
 mod text_shortcuts;
@@ -92,9 +114,8 @@ pub use application_activations::{
 };
 pub use application_shell::{
     ApplicationShellRequestId, ApplicationShellService, MemoryApplicationShellAdapter,
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-    NotificationHandle, TrayItemHandle,
+    NativeApplicationShellCompletion, NativeApplicationShellEvent, NativeApplicationShellOperation,
+    NativeApplicationShellRequest, TrayItemHandle,
 };
 pub use application_types::{
     ApplicationLifecycle, LastWindowPolicy, LifecycleTransition, RestorableWindowFactory,
@@ -156,6 +177,7 @@ pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
+pub use latest_tasks::{LatestTasks, LatestTasksError};
 pub use preferences::{Preferences, PreferencesError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
@@ -195,7 +217,7 @@ pub use service_extensions::{
     ServiceExtensionError, ServiceExtensionParameters, ServiceExtensionReply,
     ServiceExtensionResult, ServicesServiceExtensions, WidgetsServiceExtensions,
 };
-pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
+pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError, simulated_key};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{
@@ -260,3 +282,8 @@ pub fn scheduler_counters() -> SchedulerCounters {
         frames_skipped: scheduler_counters::load(&scheduler_counters::FRAMES_SKIPPED),
     }
 }
+
+#[cfg(feature = "devtools")]
+pub use incular_core::error_diagnostics;
+/// HTTP observation support shared with app transport adapters.
+pub use incular_core::http_diagnostics;

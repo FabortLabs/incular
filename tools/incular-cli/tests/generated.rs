@@ -5,7 +5,8 @@ use incular_cli::{
     config::{AppConfig, Defaults, RawConfig},
     desktop,
     ios::{self, Destination},
-    project::{AndroidPlugin, Profile},
+    project::{AndroidPlugin, AndroidService, Profile},
+    shortcuts,
 };
 use std::{
     collections::BTreeSet,
@@ -16,6 +17,7 @@ fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
         target: "demo",
         version: "1.0.0",
+        description: None,
         has_mobile_feature: true,
     };
     AppConfig::resolve(RawConfig::parse(text).unwrap(), defaults, true).unwrap()
@@ -39,6 +41,8 @@ fn gradle<'a>(config: &'a AppConfig, names: &'a BTreeSet<String>) -> GradleProje
         sources: &[],
         packages: names,
         dependencies: names,
+        permissions: names,
+        services: const { &BTreeSet::new() },
         sdk: Path::new("/sdk"),
         verifier: None,
         signing: None,
@@ -110,6 +114,7 @@ fn gradle_project_uses_the_config() {
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
+    assert!(app.contains("assets.srcDirs(\"assets\")"), "{app}");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }
@@ -257,6 +262,7 @@ fn plain_http_is_off_until_asked_for() {
     assert!(
         !ios::info_plist(&config, "demo", Destination::Device).contains("NSAppTransportSecurity")
     );
+    assert!(!desktop::info_plist(&config, "demo").contains("NSAppTransportSecurity"));
 }
 
 #[test]
@@ -266,9 +272,10 @@ fn plain_http_to_any_host() {
     let manifest = file(&files, MANIFEST);
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     let plist = ios::info_plist(&config, "demo", Destination::Device);
-    assert!(plist.contains(
-        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>"
-    ));
+    let security =
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>";
+    assert!(plist.contains(security));
+    assert!(desktop::info_plist(&config, "demo").contains(security));
 }
 
 #[test]
@@ -341,7 +348,7 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         let enabled = enabled.iter().copied().collect();
         plugin
             .parts(&enabled)
-            .flat_map(|(sources, _)| sources.to_vec())
+            .flat_map(|part| part.sources.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
@@ -349,6 +356,41 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         sources(&["default", "media"]),
         [Path::new("kotlin"), Path::new("media")]
     );
+}
+
+#[test]
+fn a_plugin_brings_its_permissions_and_services() {
+    const NAME: &str = "android.permission.FOREGROUND_SERVICE";
+    let plugin: AndroidPlugin = toml::from_str(&format!(
+        "permissions = ['{NAME}']\n\
+         services = [{{ name = 'a.Capture', foreground-service-type = 'mediaProjection' }}]\n\
+         [features.sync]\nservices = [{{ name = 'a.Sync' }}]\n"
+    ))
+    .unwrap();
+    let enabled = BTreeSet::from(["sync"]);
+    let parts = || plugin.parts(&enabled);
+    let permissions: BTreeSet<String> = parts().flat_map(|part| part.permissions.clone()).collect();
+    let services: BTreeSet<AndroidService> =
+        parts().flat_map(|part| part.services.clone()).collect();
+    // The app may name the same permission.
+    let config = config(&format!("{APP}[android]\npermissions = ['{NAME}']\n"));
+    let files = GradleProject {
+        permissions: &permissions,
+        services: &services,
+        ..gradle(&config, &BTreeSet::new())
+    }
+    .files();
+    let manifest = file(&files, MANIFEST);
+    assert_eq!(permission(manifest, "FOREGROUND_SERVICE"), "");
+    let attributes = |name: &str| {
+        let start = format!("<service\n            android:name=\"{name}\"");
+        let rest = manifest.split_once(&start).expect("the service is there").1;
+        rest.split_once("/>").unwrap().0.to_owned()
+    };
+    let capture = attributes("a.Capture");
+    assert!(capture.contains("android:foregroundServiceType=\"mediaProjection\""));
+    assert!(capture.contains("android:exported=\"false\""));
+    assert!(!attributes("a.Sync").contains("foregroundServiceType"));
 }
 
 fn manifest(sections: &str) -> String {
@@ -371,8 +413,9 @@ fn permission<'a>(manifest: &'a str, name: &str) -> &'a str {
 #[test]
 fn an_app_that_declares_nothing_asks_for_nothing() {
     let manifest = manifest("");
-    assert_eq!(manifest.matches("<uses-permission").count(), 1);
+    assert_eq!(manifest.matches("<uses-permission").count(), 2);
     assert_eq!(permission(&manifest, "INTERNET"), "");
+    assert_eq!(permission(&manifest, "ACCESS_NETWORK_STATE"), "");
     assert!(!manifest.contains("uses-feature"), "{manifest}");
     assert!(!manifest.contains("BROWSABLE"), "{manifest}");
     let config = config(APP);
@@ -380,7 +423,9 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("UsageDescription"), "{plist}");
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
-    assert_eq!(desktop::desktop_entry(&config, Path::new("/a")), None);
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("MimeType"));
+    assert_eq!(desktop::app_variable(&config), None);
+    assert!(!manifest.contains("<receiver"), "{manifest}");
 }
 
 #[test]
@@ -400,6 +445,19 @@ fn permissions_reach_the_android_manifest() {
         "<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />"
     ));
     assert!(!manifest.contains("Scan codes."), "{manifest}");
+}
+
+#[test]
+fn notifications_reach_android_and_desktops() {
+    let declared = "[permissions]\nnotifications = {}\n";
+    let manifest = manifest(declared);
+    // They outlive a restart of the device.
+    assert_eq!(permission(&manifest, "RECEIVE_BOOT_COMPLETED"), "");
+    assert!(manifest.contains("android:name=\"dev.incular.NotificationReceiver\""));
+    assert!(manifest.contains("android.intent.action.BOOT_COMPLETED"));
+    let config = config(&format!("{APP}{declared}"));
+    let app = desktop::app_variable(&config).expect("the app is declared");
+    assert_eq!(app, format!("{} {}", config.id, config.name));
 }
 
 #[test]
@@ -468,6 +526,38 @@ fn permissions_reach_both_apple_plists() {
     assert!(macos.contains("<string>Find friends.</string>"));
 }
 
+#[test]
+fn background_work_reaches_phones() {
+    let nothing = manifest("");
+    assert!(!nothing.contains("<service"), "{nothing}");
+    let tasks = manifest("[background]\ntasks = true\n");
+    assert!(tasks.contains("dev.incular.BackgroundTaskService"));
+    assert!(tasks.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    assert!(!tasks.contains("FOREGROUND_SERVICE"));
+    let finish = manifest("[background]\nfinish = true\n");
+    assert!(finish.contains("dev.incular.BackgroundWorkService"));
+    assert!(finish.contains("android:foregroundServiceType=\"dataSync\""));
+    assert!(finish.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"));
+    assert!(!finish.contains("RECEIVE_BOOT_COMPLETED"));
+
+    let plist = |background: &str| {
+        let config = config(&format!("{APP}[background]\n{background}\n"));
+        ios::info_plist(&config, "demo", Destination::Device)
+    };
+    let id = config(APP).ios_bundle_id();
+    let both = plist("tasks = true\nfinish = true");
+    assert!(both.contains(
+        "<key>UIBackgroundModes</key><array><string>fetch</string>\
+         <string>processing</string></array>"
+    ));
+    assert!(both.contains(&format!(
+        "<key>BGTaskSchedulerPermittedIdentifiers</key><array>\
+         <string>{id}.incular.refresh</string><string>{id}.incular.process</string>\
+         <string>{id}.incular.charge</string><string>{id}.incular.finish.*</string></array>"
+    )));
+    assert!(!plist("finish = true").contains("UIBackgroundModes"));
+}
+
 const LINKS: &str = "[links]\nschemes = [\"notes\", \"notes-beta\"]\n\
                      domains = [\"example.com\", \"*.example.com\"]\n";
 
@@ -505,12 +595,74 @@ fn links_reach_apple_and_linux() {
         desktop::links_variable(&config).as_deref(),
         Some("com.example.app notes notes-beta")
     );
-    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"), "$a");
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
         "{entry}"
     );
     assert!(entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"));
+}
+
+const SHORTCUTS: &str = "[[shortcuts]]\ntitle = \"New \\\"note\\\" & more\"\nlink = \"notes://new?a=1&b=100%25\"\n\
+                         [[shortcuts]]\ntitle = \"@home's\"\nlink = \"notes-beta:home\"\n";
+
+#[test]
+fn shortcuts_reach_every_system() {
+    let config = config(&format!("{APP}{LINKS}{SHORTCUTS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let activity =
+        "android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\"";
+    assert!(file(&files, MANIFEST).contains(activity));
+    let list = file(&files, "app/src/main/res/xml/incular_shortcuts.xml");
+    assert!(
+        list.contains("android:data=\"notes://new?a=1&amp;b=100%25\" />"),
+        "{list}"
+    );
+    assert!(list.contains("android:targetPackage=\"com.example.app\""));
+    let strings = file(&files, "app/src/main/res/values/incular_shortcuts.xml");
+    assert!(
+        strings.contains(">&quot;New \\&quot;note\\&quot; &amp; more&quot;</string>"),
+        "{strings}"
+    );
+    assert!(
+        strings.contains(">&quot;@home\\&apos;s&quot;</string>"),
+        "{strings}"
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>UIApplicationShortcutItemType</key><string>notes-beta:home</string>\
+         <key>UIApplicationShortcutItemTitle</key><string>@home&apos;s</string></dict></array>"
+    ));
+    let entry = desktop::desktop_entry(&config, Path::new("/a b"), "a");
+    assert!(entry.contains("\nActions=shortcut0;shortcut1;\n"));
+    assert!(
+        entry.ends_with(
+            "\n[Desktop Action shortcut0]\nName=New \"note\" & more\n\
+             Exec=\"/a b\" \"notes://new?a=1&b=100%%25\"\n\
+             \n[Desktop Action shortcut1]\nName=@home's\nExec=\"/a b\" \"notes-beta:home\"\n"
+        ),
+        "{entry}"
+    );
+    assert_eq!(
+        shortcuts::shortcuts_variable(&config).as_deref(),
+        Some("notes://new?a=1&b=100%25 New \"note\" & more\nnotes-beta:home @home's")
+    );
+}
+
+#[test]
+fn an_app_without_shortcuts_gets_none() {
+    let config = config(&format!("{APP}{LINKS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    assert!(!file(&files, MANIFEST).contains("shortcuts"));
+    assert!(
+        !files
+            .iter()
+            .any(|(path, _)| path.ends_with("incular_shortcuts.xml"))
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(!plist.contains("UIApplicationShortcutItem"));
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("Action"));
+    assert_eq!(shortcuts::shortcuts_variable(&config), None);
 }
 
 /// macOS's own tools accept the bundle, and the system starts it.
@@ -524,13 +676,24 @@ fn a_mac_app_bundle_is_signed_and_runs() {
     ));
     let dir = tempfile::tempdir().unwrap();
     let executable = std::env::current_exe().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("Incular.toml"), "").unwrap();
+    std::fs::create_dir(source.path().join("assets")).unwrap();
+    std::fs::write(source.path().join("assets/a.txt"), "a").unwrap();
+    let files = incular_assets::AppFiles::read(source.path())
+        .unwrap()
+        .unwrap();
     // Twice: the second build replaces a signed bundle.
     for _ in 0..2 {
-        let app = desktop::bundle(&config, "demo", &executable, dir.path()).unwrap();
+        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path()).unwrap();
         ok(Command::new("plutil")
             .arg("-lint")
             .arg(app.join("Contents/Info.plist")));
         ok(Command::new("codesign").arg("--verify").arg(&app));
+        assert!(
+            app.join("Contents/Resources/incular_assets/assets/a.txt")
+                .is_file()
+        );
         ok(Command::new(app.join("Contents/MacOS/demo")).arg("--list"));
     }
     for (name, plist) in [

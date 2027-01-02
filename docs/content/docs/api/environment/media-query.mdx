@@ -43,13 +43,69 @@ scope is optional. A host viewport value alone is not a MediaQuery ancestor.
 | `locales` | `Vec<`[`Locale`](/docs/api/environment/localization)`>`` | Preferred locales |
 | `text_direction` | [`TextDirection`](/docs/api/values/text-direction) | Resolved direction |
 | `reduced_motion` / `high_contrast` | `bool` | Accessibility flags |
+| `disable_animations` | `Option<bool>` | Whether animations are off; `None` follows `reduced_motion` |
 | `input` | `InputCapabilities` | Device capabilities |
 | `window_focused` / `window_occluded` | `bool` | Window state |
 
+With Reduce Motion on, iOS sets `reduced_motion` and leaves animations on, as in
+Flutter: controllers keep their durations and lists still fling. The other
+systems have one setting for both. `animations_disabled()` gives the result.
+
 Methods: `normalized()`, `primary_locale()`, `resolve_locale(&supported)`.
-Prefer [`BuildContext`](/docs/api/application/application) readers (`cx.viewport()`, `cx.scale_factor()`,
+Prefer [`AppContext`](/docs/api/application/application) readers (`cx.viewport()`, `cx.scale_factor()`,
 `cx.safe_insets()`, …) inside builds — they subscribe finely; [`MediaQuery`](/docs/api/environment/media-query)
 overrides the whole snapshot for a subtree (tests, previews).
+
+
+## Live system preferences
+
+Read these through the application context or equivalent scoped MediaQuery getters
+on every host. For example, show the settings currently effective in the app:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|cx| {
+        Text::new(format!(
+            "24-hour clock: {}  Text 16 → {:.1}  Reader: {}  Invert: {}  Reduced motion: {}",
+            cx.always_use_24_hour_format(),
+            16.0 * cx.text_scale(),
+            cx.accessible_navigation(),
+            cx.invert_colors(),
+            cx.reduced_motion(),
+        )).into()
+    }).expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+- **Windows:** uses the user's locale clock format and the system screen-reader
+  flag, refreshing on settings changes and app resume. This flag is not a list
+  of running readers: even Windows Narrator does not set it.
+- **macOS:** uses the current locale's preferred hour format, the accessibility
+  display inversion setting, and the live VoiceOver enabled preference, when
+  exposed by the system. This does not identify other assistive applications.
+- **Linux:** uses the desktop Settings portal clock format, contrast, and reduced
+  motion. GNOME settings provide a lower-priority reduced-motion fallback
+  (including read-only `gsettings` when needed). The screen-reader value is the
+  public AT-SPI ScreenReaderEnabled status where available, otherwise the
+  GNOME screen-reader setting. Newer AT-SPI versions may omit that status;
+  generic accessibility-bus availability is not evidence of a reader. These
+  observations are not a promise to detect every assistive technology.
+- **Web:** the CSS root font size divided by 16 determines text scaling, not
+  device-pixel ratio or pinch zoom. Root font changes are observed by a
+  layout-independent rem-sized sentinel; the preferred hour cycle comes from
+  Intl. Since browsers do not expose a dedicated hour-cycle change event,
+  language, focus, visibility, and resize changes refresh it, with a 30-second
+  fallback check only while visible. Reader activation and display inversion
+  are not exposed by a standard browser API and are not inferred.
+
+When a preference cannot be observed, the host keeps the system preference
+unknown rather than asserting false. The effective MediaQuery then uses its
+ordinary defaults (false flags and text scale 1 unless supplied by another
+source). No desktop process discovery or accessibility activation is performed
+to determine these values.
 
 Related: [`LayoutBuilder`](/docs/api/environment/layout-builder),
 [`Application`](/docs/api/application/application).

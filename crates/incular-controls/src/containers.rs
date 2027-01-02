@@ -1,6 +1,6 @@
 use crate::styles::{CardStyle, DividerStyle};
 use crate::theme::ControlTheme;
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, EdgeInsetsDirectional};
 use incular_widgets::{Border, BorderRadius, BoxDecoration, Container, Widget};
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
@@ -73,6 +73,7 @@ impl Card {
 }
 
 impl From<Card> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Card) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -109,7 +110,7 @@ impl Divider {
 
         Container::new()
             .height(thickness)
-            .margin(EdgeInsets::only(indent, 0.0, end_indent, 0.0))
+            .margin(EdgeInsetsDirectional::only(indent, 0.0, end_indent, 0.0))
             .color(color)
             .into()
     }
@@ -122,6 +123,7 @@ impl Default for Divider {
 }
 
 impl From<Divider> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Divider) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);

@@ -27,8 +27,16 @@ mod incular_android;
 mod incular_animation;
 #[path = "../../incular-assets/tests/mod.rs"]
 mod incular_assets;
+#[path = "../../incular-audio/tests/mod.rs"]
+mod incular_audio;
 #[path = "../../incular-biometrics/tests/mod.rs"]
 mod incular_biometrics;
+#[path = "../../incular-bluetooth/tests/mod.rs"]
+mod incular_bluetooth;
+#[path = "../../incular-camera/tests/mod.rs"]
+mod incular_camera;
+#[path = "../../incular-codec/tests/mod.rs"]
+mod incular_codec;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]
@@ -53,8 +61,12 @@ mod incular_ios;
 mod incular_layout;
 #[path = "../../incular-linux/tests/mod.rs"]
 mod incular_linux;
+#[path = "../../incular-location/tests/mod.rs"]
+mod incular_location;
 #[path = "../../incular-macos/tests/mod.rs"]
 mod incular_macos;
+#[path = "../../incular-markdown/tests/mod.rs"]
+mod incular_markdown;
 #[path = "../../incular-material/tests/mod.rs"]
 mod incular_material;
 #[path = "../../incular-material-icons/tests/mod.rs"]
@@ -65,20 +77,40 @@ mod incular_messages;
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]
 mod incular_navigation;
+#[path = "../../incular-package/tests/mod.rs"]
+mod incular_package;
+#[path = "../../incular-pdf/tests/mod.rs"]
+mod incular_pdf;
 #[path = "../../incular-platform/tests/mod.rs"]
 mod incular_platform;
+#[path = "../../incular-printing/tests/mod.rs"]
+mod incular_printing;
 #[path = "../../incular-rendering/tests/mod.rs"]
 mod incular_rendering;
 #[path = "../../incular-runtime/tests/mod.rs"]
 mod incular_runtime;
+#[path = "../../incular-screen-capture/tests/mod.rs"]
+mod incular_screen_capture;
 #[path = "../../incular-scroll/tests/mod.rs"]
 mod incular_scroll;
+#[path = "../../incular-secrets/tests/mod.rs"]
+mod incular_secrets;
 #[path = "../../incular-segmenter/tests/mod.rs"]
 mod incular_segmenter;
 #[path = "../../incular-semantics/tests/mod.rs"]
 mod incular_semantics;
+#[path = "../../incular-sensors/tests/mod.rs"]
+mod incular_sensors;
+#[path = "../../incular-svg/tests/mod.rs"]
+mod incular_svg;
+#[path = "../../incular-testing/tests/mod.rs"]
+mod incular_testing;
 #[path = "../../incular-text/tests/mod.rs"]
 mod incular_text;
+#[path = "../../incular-updater/tests/mod.rs"]
+mod incular_updater;
+#[path = "../../incular-video/tests/mod.rs"]
+mod incular_video;
 #[path = "../../incular-web/tests/mod.rs"]
 mod incular_web;
 #[path = "../../incular-wgpu/tests/mod.rs"]

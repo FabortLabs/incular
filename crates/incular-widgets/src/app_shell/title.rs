@@ -438,6 +438,7 @@ impl Title {
 }
 
 impl From<Title> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Title) -> Self {
         value.into_widget()
     }

@@ -11,11 +11,15 @@
 //! [`Effect`]s, which are applied once it is free.
 
 mod accessibility;
+mod background;
 mod clipboard;
+mod content_protection;
 mod controller;
+mod cursor;
 mod environment;
 mod feedback;
 mod files;
+mod icon;
 mod keyboard;
 mod launch;
 mod links;
@@ -23,15 +27,18 @@ mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
+mod screen;
 mod selection;
+mod share;
 mod spelling;
 mod text_input;
 mod undo;
 mod view;
 
-use crate::accessibility::ElementChanges;
+use crate::{accessibility::ElementChanges, pointer_shape::PointerShape};
 use block2::RcBlock;
 use controller::IncularViewController;
+use incular_config::ContentSensitivity;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
 use incular_platform::{
@@ -46,7 +53,7 @@ use objc2_foundation::{
     MainThreadMarker, NSBundle, NSNotification, NSNumber, NSOperationQueue, NSRunLoop,
     NSRunLoopCommonModes, NSString,
 };
-use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
+use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAFrameRateRangeDefault};
 use objc2_ui_kit::{UIApplication, UIScreen, UIViewController};
 pub(crate) use platform_views::register as register_view_factory;
 use std::{
@@ -61,6 +68,7 @@ use view::IncularView;
 struct IosShell {
     engine: MobileEngine,
     display_link: Retained<CADisplayLink>,
+    applied_frame_rate: incular_platform::FrameRatePreference,
     surface_bound: bool,
     /// Until the first scene connects and tells how the last session ended.
     launching: bool,
@@ -95,6 +103,11 @@ impl IosShell {
             engine
                 .take_system_ui_overlay_style()
                 .map(Effect::OverlayStyle),
+        );
+        effects.extend(
+            engine
+                .take_mouse_cursor()
+                .map(|cursor| Effect::Cursor(cursor.into())),
         );
         effects.extend(
             engine
@@ -135,6 +148,7 @@ enum Effect {
     Undo(UndoManagerCommand),
     Feedback(MobileFeedback),
     OverlayStyle(SystemUiOverlayStyle),
+    Cursor(PointerShape),
     Chrome(SystemChromeCommand),
     Selection(TextSelectionActionRequest),
     TextMenu(SystemContextMenuRequest),
@@ -160,6 +174,7 @@ impl Effect {
                     controller.set_overlay_style(style);
                 }
             }
+            Self::Cursor(shape) => cursor::show(shape),
             Self::Chrome(command) => {
                 if let Some(controller) = controller() {
                     controller.apply(command);
@@ -179,7 +194,7 @@ impl Effect {
 thread_local! {
     static PENDING: RefCell<Option<Application>> = const { RefCell::new(None) };
     static SHELL: RefCell<Option<IosShell>> = const { RefCell::new(None) };
-    /// The view controller of the scene the application is shown in.
+    /// The view controller of the scene the application is or was shown in.
     static CONTROLLER: RefCell<Option<Retained<IncularViewController>>> =
         const { RefCell::new(None) };
     static EFFECTS: RefCell<VecDeque<Effect>> = const { RefCell::new(VecDeque::new()) };
@@ -259,9 +274,10 @@ fn push_effect(effect: Effect) {
 }
 
 /// Applies the queued effects in order. An effect that runs the engine again
-/// queues its effects behind the others.
+/// queues its effects behind the others. What the app asks before the first
+/// scene connects, such as its orientations, waits for that scene.
 fn apply_effects() {
-    if APPLYING.replace(true) {
+    if controller().is_none() || APPLYING.replace(true) {
         return;
     }
     while let Some(effect) = EFFECTS.with_borrow_mut(VecDeque::pop_front) {
@@ -282,6 +298,15 @@ fn update_display_link() {
         };
         if let Some(shell) = shell.as_mut() {
             let wants_frame = shell.engine.sync_delayed_frame_wake();
+            let preference = shell.engine.native_frame_rate();
+            if preference != shell.applied_frame_rate {
+                apply_frame_rate(
+                    &shell.display_link,
+                    preference,
+                    MainThreadMarker::new().expect("main thread"),
+                );
+                shell.applied_frame_rate = preference;
+            }
             shell
                 .display_link
                 .setPaused(!wants_frame && !keyboard::is_moving());
@@ -403,16 +428,59 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
-    let mut engine = MobileEngine::new(application, Arc::new(wake));
+    screen::install();
+    feedback::install_haptics(mtm);
+    share::install();
+    incular_host::install_network();
+    icon::install();
+    incular_platform::web_auth::install_host(|session| {
+        incular_platform::device::post_to_ui_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+                return;
+            };
+            let window = CONTROLLER.with_borrow(|controller| {
+                controller
+                    .as_ref()
+                    .and_then(|controller| controller.view()?.window())
+            });
+            if let Some(window) = window {
+                incular_platform::web_auth::apple::open(
+                    session,
+                    objc2::rc::Retained::into_super(window)
+                        .into_super()
+                        .into_super(),
+                    mtm,
+                );
+            } else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+            }
+        });
+    });
+    incular_host::install_notifications();
+    background::install();
+    incular_platform::notifications::install_opener(|link| {
+        incular_platform::device::post_to_ui_thread(move || {
+            with_shell(|shell| shell.engine.open_links(link));
+        });
+    });
+    let mut engine = MobileEngine::new_with_frame_rate_support(
+        application,
+        Arc::new(wake),
+        objc2::available!(ios = 15.0),
+    );
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));
     engine.set_live_text_input_handler(|_client| push_effect(Effect::LiveText));
     keyboard::observe(target);
     environment::observe(target);
+    content_protection::observe();
+    engine.set_content_sensitivity(ContentSensitivity::NotSensitive);
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(IosShell {
             engine,
             display_link,
+            applied_frame_rate: incular_platform::FrameRatePreference::Automatic,
             surface_bound: false,
             launching: true,
             environment: MobileEnvironment::default(),
@@ -437,6 +505,44 @@ fn ask_for_full_frame_rate(link: &CADisplayLink, mtm: MainThreadMarker) {
             maximum: fastest,
             preferred: fastest,
         });
+    }
+}
+
+/// Applies the native request only when active, preserving the original
+/// automatic policy (including the app's ProMotion opt-in) on reset.
+fn apply_frame_rate(
+    link: &CADisplayLink,
+    preference: incular_platform::FrameRatePreference,
+    mtm: MainThreadMarker,
+) {
+    use incular_platform::FrameRatePreference;
+    if !objc2::available!(ios = 15.0) {
+        return;
+    }
+    match preference {
+        FrameRatePreference::Automatic => {
+            // Clear the previous vote with the native default before restoring
+            // the app's original fast-display preference.
+            // SAFETY: iOS 15 availability was checked above; this is an
+            // immutable system-provided CAFrameRateRange.
+            link.setPreferredFrameRateRange(unsafe { CAFrameRateRangeDefault });
+            ask_for_full_frame_rate(link, mtm);
+        }
+        FrameRatePreference::AtMost(rate) | FrameRatePreference::Exactly(rate) => {
+            #[allow(deprecated)]
+            let fastest = UIScreen::mainScreen(mtm).maximumFramesPerSecond() as f32;
+            let hz = f32::from(rate.hz()).min(fastest);
+            let minimum = if matches!(preference, FrameRatePreference::Exactly(_)) {
+                hz
+            } else {
+                hz.min(1.0)
+            };
+            link.setPreferredFrameRateRange(CAFrameRateRange {
+                minimum,
+                maximum: hz,
+                preferred: hz,
+            });
+        }
     }
 }
 

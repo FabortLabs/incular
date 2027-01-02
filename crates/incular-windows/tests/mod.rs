@@ -8,6 +8,8 @@ mod advanced_input_capabilities;
 mod application_shell;
 #[path = "application_shell_capabilities.rs"]
 mod application_shell_capabilities;
+#[path = "badge_picture.rs"]
+mod badge_picture;
 #[path = "display_placement.rs"]
 mod display_placement;
 #[path = "link_command.rs"]
@@ -16,5 +18,7 @@ mod link_command;
 mod platform_menu;
 #[path = "system_environment.rs"]
 mod system_environment;
+#[path = "toast.rs"]
+mod toast;
 #[path = "transient_surface.rs"]
 mod transient_surface;

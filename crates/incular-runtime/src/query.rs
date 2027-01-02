@@ -49,7 +49,7 @@ type LoadMore<T, E> = Rc<dyn Fn(&T) -> Option<LoadFuture<T, E>>>;
 ///     match user(7).watch(context).state() {
 ///         QueryState::Loading => Text::new("Loading").into(),
 ///         QueryState::Ready(name) => Text::new(name.as_str()).into(),
-///         QueryState::Failed(error) => Text::new(error.to_string()).into(),
+///         QueryState::Error(error) => Text::new(error.to_string()).into(),
 ///     }
 /// }
 /// ```
@@ -139,8 +139,10 @@ impl<T: 'static, E: Send + 'static> Query<T, E> {
 
     /// How old the data may get before it counts as stale; 30 seconds unless
     /// set. Stale data stays visible, and is loaded again when another builder
-    /// starts to watch it or the user returns to the app. `Duration::MAX`
-    /// keeps it until it is invalidated.
+    /// starts to watch it, the user returns to the app or the device is
+    /// connected to a network again. `Duration::MAX`
+    /// keeps it until it is invalidated. Only a load that succeeds makes data
+    /// fresh: after a failure, the next builder to watch tries again.
     #[must_use]
     pub const fn stale_after(mut self, age: Duration) -> Self {
         self.policy.stale_after = age;
@@ -164,7 +166,8 @@ impl<T: 'static, E: Send + 'static> Query<T, E> {
     }
 
     /// The wait before the first retry; one second unless set. It doubles with
-    /// each further one, up to 30 seconds.
+    /// each further one, up to 30 seconds. A builder that starts to watch
+    /// sooner than this after the query failed does not try again either.
     #[must_use]
     pub const fn retry_delay(mut self, delay: Duration) -> Self {
         self.policy.retry_delay = delay;
@@ -181,7 +184,11 @@ impl<T: 'static, E: Send + 'static> Query<T, E> {
 
     /// Shows what the builder watched before from the same function until this
     /// key has data. Turning to the next page then does not flash a spinner;
-    /// [`QueryHandle::is_previous`] tells the difference.
+    /// [`QueryHandle::is_previous`] tells the difference. Other builders of
+    /// this key do not see that data.
+    ///
+    /// A builder that watches several keys from one function this way pairs
+    /// them with those of its last build in the order of the calls.
     #[must_use]
     pub const fn keep_previous(mut self) -> Self {
         self.policy.keep_previous = true;
@@ -191,8 +198,8 @@ impl<T: 'static, E: Send + 'static> Query<T, E> {
 
 impl<T: PartialEq + 'static, E: Send + 'static> Query<T, E> {
     /// Returns the data and keeps it fresh while the builder of `context`
-    /// calls this. Missing data starts to load; stale data does too if the
-    /// builder did not watch it in its last build.
+    /// calls this. Missing data starts to load; stale data does too, and data
+    /// that failed to load, if the builder did not watch it in its last build.
     ///
     /// Builders may call this in conditions and loops.
     ///
@@ -202,9 +209,7 @@ impl<T: PartialEq + 'static, E: Send + 'static> Query<T, E> {
     #[must_use]
     #[track_caller]
     pub fn watch(&self, context: &BuildContext<'_>) -> QueryHandle<T, E> {
-        let handle = QueryCache::of(context).entry(self);
-        handle.watch(self);
-        handle
+        QueryCache::of(context).entry(self).watch(self)
     }
 }
 
@@ -258,7 +263,7 @@ pub enum QueryState<T, E> {
     /// [`QueryHandle::is_fetching`] and [`QueryHandle::error`].
     Ready(Rc<T>),
     /// There is no data, because loading it failed.
-    Failed(QueryError<E>),
+    Error(QueryError<E>),
 }
 
 impl<T, E> Clone for QueryState<T, E> {
@@ -266,7 +271,7 @@ impl<T, E> Clone for QueryState<T, E> {
         match self {
             Self::Loading => Self::Loading,
             Self::Ready(data) => Self::Ready(data.clone()),
-            Self::Failed(error) => Self::Failed(error.clone()),
+            Self::Error(error) => Self::Error(error.clone()),
         }
     }
 }
@@ -277,7 +282,7 @@ impl<T, E> Clone for QueryState<T, E> {
 pub enum QueryError<E> {
     /// The error the future returned.
     Failed(Rc<E>),
-    /// The future panicked.
+    /// The future panicked, or the function that makes it.
     Panicked,
 }
 

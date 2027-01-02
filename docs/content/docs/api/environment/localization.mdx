@@ -70,8 +70,16 @@ fn main() {
 | [`PluralForms`](/docs/api/environment/localization) | Per-category message forms |
 
 `RuntimeEnvironment::resolve_locale(&supported)` and
-`BuildContext::resolve_locale` pick the best match; arabic locales flip
+`AppContext::resolve_locale` pick the best match; arabic locales flip
 [`Directionality`](/docs/api/environment/directionality) to `Rtl`.
+
+## Text menu labels
+
+The menu of a text field or a selection area asks the catalog for its buttons:
+`cutButtonLabel`, `copyButtonLabel`, `pasteButtonLabel`,
+`selectAllButtonLabel`, `lookUpButtonLabel`, `searchWebButtonLabel` and
+`shareButtonLabel`. A button without a message is in English. The menus that iOS
+draws itself name Cut, Copy, Paste and Select All in the system's language.
 
 Related: [`Directionality`](/docs/api/environment/directionality),
 [`Restoration`](/docs/api/application/restoration).

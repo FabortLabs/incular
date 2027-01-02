@@ -104,6 +104,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let revision = Rc::new(Cell::new(0_u64));
         let scope = TabsScope {
@@ -116,9 +117,9 @@ impl From<Root> for Widget {
             .child
             .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into());
         let navigation = CompositeController::new().orientation_set(value.orientation);
-        Widget::stateful_builder(revision, move |_| {
+        Widget::stateful_builder(revision, move |context| {
             Widget::environment_scope(
-                navigation.clone(),
+                navigation.clone().in_context(context),
                 Widget::environment_scope(scope.clone(), child.clone()),
             )
         })
@@ -139,6 +140,7 @@ impl List {
     }
 }
 impl From<List> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: List) -> Self {
         value.child
     }
@@ -176,6 +178,7 @@ impl Tab {
     }
 }
 impl From<Tab> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Tab) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             tab_with_context(context, &value)
@@ -231,6 +234,7 @@ impl Panel {
     }
 }
 impl From<Panel> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Panel) -> Self {
         value.child
     }
@@ -257,6 +261,7 @@ impl Default for Indicator {
     }
 }
 impl From<Indicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Indicator) -> Self {
         value
             .child

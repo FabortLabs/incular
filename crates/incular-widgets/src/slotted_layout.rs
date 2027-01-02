@@ -177,6 +177,7 @@ fn describe_slot<S: Debug>(name: Option<&dyn Fn(&S) -> String>, slot: &S) -> Str
 }
 
 impl<S: Debug + 'static> From<SlottedRenderObjectWidget<S>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SlottedRenderObjectWidget<S>) -> Self {
         let slots = value.slots;
         let names = value.debug_name;

@@ -4,7 +4,7 @@
 //! indeterminate one repaints that picture as its controller ticks, without a
 //! rebuild or a layout.
 
-use crate::theme::ControlTheme;
+use crate::{direction::text_direction, theme::ControlTheme};
 use incular_core::{Color, Offset, Rect, Size, TextDirection, reactivity::DependencySource};
 use incular_rendering::{Canvas, DisplayList, RRect};
 use incular_semantics::{Role as SemanticRole, SemanticState};
@@ -114,8 +114,14 @@ impl Root {
         Some(((value - self.min) / span).clamp(0., 1.))
     }
 
+    /// Builds a bar that fills from left to right. As a widget, the bar
+    /// follows the text direction around it.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_in(theme, TextDirection::Ltr)
+    }
+
+    pub(crate) fn build_in(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
         let visual = self.child.clone().unwrap_or_else(|| {
             Bar {
                 value: self.normalized_value(),
@@ -124,7 +130,7 @@ impl Root {
                 radius: theme.progress.radius.max(0.),
                 track: with_alpha(theme.colors.border, theme.progress.track_alpha),
                 indicator: theme.colors.accent,
-                direction: TextDirection::Ltr,
+                direction,
             }
             .into()
         });
@@ -148,10 +154,11 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
+            value.build_in(&theme, text_direction(context))
         }))
     }
 }
@@ -172,6 +179,7 @@ pub struct Bar {
 }
 
 impl From<Bar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(bar: Bar) -> Self {
         let paint = |motion| {
             SizedBox::new()

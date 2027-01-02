@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import json
 from pathlib import Path
 import struct
 import sys
@@ -50,6 +51,26 @@ class ScreenshotWorkers(unittest.TestCase):
             self.assertEqual(capture.call_count, 3)
             launch.assert_called_once()
             launch.return_value.kill.assert_called_once()
+
+    def test_linux_waits_for_the_window_of_a_slow_first_start(self):
+        for opens, status in ((True, 0), (False, 2)):
+            with (
+                self.subTest(opens=opens),
+                TemporaryDirectory() as out,
+                patch.object(screenshots.subprocess, "Popen") as launch,
+                patch.object(screenshots.time, "sleep") as sleep,
+                patch.object(screenshots, "capture_window") as capture,
+                patch.object(screenshots, "linux_colors", return_value=42),
+                redirect_stdout(io.StringIO()),
+            ):
+                launch.return_value.poll.return_value = None
+                capture.side_effect = [(False, "")] * 2 + [(opens, "")] * 9
+                path = Path(out) / "counter"
+                self.assertEqual(screenshots.run_desktop(
+                    "linux", path, path.with_suffix(".png"), path.with_suffix(".log"), 10, ":99"
+                ), status)
+                self.assertEqual(sleep.call_count, 3 if opens else 11)
+                launch.return_value.kill.assert_called_once()
 
     def test_an_early_exit_while_waiting_for_the_first_frame_still_fails(self):
         with (
@@ -100,6 +121,40 @@ class ScreenshotWorkers(unittest.TestCase):
             summary = (Path(out) / "SUMMARY.md").read_text()
             self.assertIn("4/5 examples ok", summary)
             self.assertIn("reported an error", summary)
+
+    def smoke_page(self, *states):
+        """Checks a page that records `states` one after another."""
+        states = list(states)
+
+        def call(method, params=None, session=None):
+            if method == "Runtime.evaluate":
+                state = states.pop(0) if len(states) > 1 else states[0]
+                return {"result": {"value": json.dumps(state)}}
+            return {
+                "Target.createTarget": {"targetId": "t"},
+                "Target.attachToTarget": {"sessionId": "s"},
+                "Page.captureScreenshot": {"data": ""},
+                "Page.getLayoutMetrics": {"cssLayoutViewport": {"clientWidth": 1, "clientHeight": 1}},
+            }.get(method, {})
+
+        chrome = web.Chrome.__new__(web.Chrome)
+        chrome.events = []
+        chrome.call = call
+        clock = iter(range(1000))
+        with (
+            patch.object(web.time, "sleep"),
+            patch.object(web.time, "monotonic", lambda: next(clock)),
+            patch.object(web, "is_blank", return_value=False),
+        ):
+            return chrome.check("http://page", "webgl", 4)["problems"]
+
+    def test_a_page_that_starts_late_passes_and_one_that_never_does_fails(self):
+        waiting = {"errors": [], "frames": 0, "contexts": []}
+        running = {"errors": [], "frames": 3, "contexts": ["webgl2"]}
+        self.assertEqual(self.smoke_page(waiting, waiting, waiting, running), [])
+        self.assertIn("no frame presented", self.smoke_page(waiting))
+        panicked = {**waiting, "errors": ["panicked"]}
+        self.assertIn("panicked", self.smoke_page(waiting, panicked))
 
     def test_browsers_keep_all_results_including_a_failed_page(self):
         names = ["a", "b", "c", "d", "e"]

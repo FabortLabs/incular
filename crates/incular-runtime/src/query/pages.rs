@@ -4,7 +4,7 @@ use std::{future::Future, rc::Rc, sync::Arc};
 
 use serde::Serialize;
 
-use super::{Load, LoadMore, Merge, Query, QueryHandle};
+use super::{Load, LoadMore, Merge, Query, QueryError, QueryHandle};
 use crate::tasks::{MaybeSend, MaybeSync};
 
 /// The pages of a list that were loaded so far, from [`Query::paged`].
@@ -16,6 +16,16 @@ pub struct QueryPages<T, C> {
 }
 
 impl<T, C> QueryPages<T, C> {
+    /// A list of one page, to fill the cache with [`QueryHandle::set`]. `next`
+    /// is what the loader gets for the page after it, or `None` if this is all.
+    #[must_use]
+    pub fn new(items: Vec<T>, next: Option<C>) -> Self {
+        Self {
+            pages: vec![Rc::new(items)],
+            next,
+        }
+    }
+
     /// Every loaded item, in order.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> {
         self.pages.iter().flat_map(|page| page.iter())
@@ -82,8 +92,9 @@ where
     /// page, or `None` after the last one.
     ///
     /// [`QueryHandle::load_more`] adds a page. Loading the list again loads as
-    /// many pages as there were, one after the other. See [`Query::new`] for
-    /// the key.
+    /// many pages as there were, one after the other, and all of them again if
+    /// one fails: give long lists a longer [`Query::stale_after`]. See
+    /// [`Query::new`] for the key.
     ///
     /// # Panics
     ///
@@ -137,10 +148,34 @@ where
     C: PartialEq + 'static,
     E: Send + 'static,
 {
-    /// Loads the next page and adds it to the list. Does nothing after the
-    /// last page and while the query loads, so call it as often as the end of
-    /// the list comes into view, from a callback or a builder.
+    /// Loads the next page and adds it to the list. Call it as often as the end
+    /// of the list comes into view, from a callback, a builder or a list row.
+    ///
+    /// Does nothing before the first and after the last page, or while a page
+    /// loads. While the list loads again, the page follows when that is done.
+    /// After a page failed, only [`QueryHandle::retry`] or a new load of the
+    /// list gets further, so that a row that is built again does not try
+    /// without end.
     pub fn load_more(&self) {
         self.start_load_more();
+    }
+
+    /// Tries again what failed, for the button beside an error: the next page,
+    /// or the list. Does nothing while something loads.
+    pub fn retry(&self) {
+        self.retry_failed();
+    }
+
+    /// Whether the next page is being loaded, not the list again.
+    #[must_use]
+    pub fn is_loading_more(&self) -> bool {
+        self.is_loading_page()
+    }
+
+    /// Why the next page did not load.
+    /// [`QueryHandle::error`] also reports the errors of the list.
+    #[must_use]
+    pub fn load_more_error(&self) -> Option<QueryError<E>> {
+        self.page_error()
     }
 }

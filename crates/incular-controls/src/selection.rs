@@ -1,7 +1,7 @@
+use crate::direction::text_direction;
 use crate::icons::ControlIcon;
 use crate::theme::ControlTheme;
-use incular_config::Alignment;
-use incular_core::time::Instant;
+use incular_config::{Alignment, TextDirection};
 use incular_core::{Color, Offset};
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{
@@ -217,9 +217,9 @@ impl Checkbox {
                 self.check_scale.set_scale(target_scale);
             } else {
                 self.check_opacity
-                    .animate_to(target_opacity, duration, Instant::now());
+                    .animate_to(target_opacity, duration, incular_core::time::now());
                 self.check_scale
-                    .animate_to(target_scale, duration, Instant::now());
+                    .animate_to(target_scale, duration, incular_core::time::now());
             }
         }
         let box_color = if is_checked {
@@ -313,7 +313,7 @@ impl Checkbox {
                     check_opacity.set_opacity(target_opacity);
                     check_scale.set_scale(target_scale);
                 } else {
-                    let now = Instant::now();
+                    let now = incular_core::time::now();
                     check_opacity.animate_to(target_opacity, transition, now);
                     check_scale.animate_to(target_scale, transition, now);
                 }
@@ -348,6 +348,7 @@ impl Checkbox {
 }
 
 impl From<Checkbox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Checkbox) -> Self {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
@@ -556,6 +557,7 @@ impl<T: PartialEq + Clone + 'static> Radio<T> {
 }
 
 impl<T: PartialEq + Clone + 'static> From<Radio<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Radio<T>) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -685,12 +687,22 @@ impl Switch {
         self
     }
 
+    /// Builds a switch that turns on to the right. As a widget, the switch
+    /// follows the text direction around it.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_in(theme, TextDirection::Ltr)
+    }
+
+    fn build_in(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
         let is_on = self.value.get();
         // The thumb's center travels between the track's end caps, half the
         // track height from each end.
         let thumb_travel = (theme.switch.width - theme.switch.height).max(0.);
+        let thumb_travel = match direction {
+            TextDirection::Ltr => thumb_travel,
+            TextDirection::Rtl => -thumb_travel,
+        };
         let thumb_size = if is_on {
             theme.switch.active_thumb_size
         } else {
@@ -703,14 +715,19 @@ impl Switch {
         } else {
             Duration::from_millis(u64::from(theme.motion.pressed_duration_ms.max(140)))
         };
-        if !self.thumb_initialized.replace(true) {
+        // After a change of the direction there is nothing to animate.
+        let mirrored = self.thumb_translation.offset().x * target_offset.x < 0.;
+        if !self.thumb_initialized.replace(true) || mirrored {
             self.thumb_translation.set_offset(target_offset);
         } else if (self.thumb_translation.offset().x - target_offset.x).abs() > f32::EPSILON {
             if transition.is_zero() {
                 self.thumb_translation.set_offset(target_offset);
             } else {
-                self.thumb_translation
-                    .animate_to(target_offset, transition, Instant::now());
+                self.thumb_translation.animate_to(
+                    target_offset,
+                    transition,
+                    incular_core::time::now(),
+                );
             }
         }
         let track_color = if is_on {
@@ -745,8 +762,11 @@ impl Switch {
             let thumb = Positioned::new(Widget::translate(
                 self.thumb_translation.clone(),
                 thumb.into(),
-            ))
-            .left(thumb_inset - outline_width)
+            ));
+            let thumb = match direction {
+                TextDirection::Ltr => thumb.left(thumb_inset - outline_width),
+                TextDirection::Rtl => thumb.right(thumb_inset - outline_width),
+            }
             .top(thumb_inset - outline_width)
             .width(thumb_size)
             .height(thumb_size);
@@ -787,7 +807,7 @@ impl Switch {
                 if transition.is_zero() {
                     thumb_translation.set_offset(target);
                 } else {
-                    thumb_translation.animate_to(target, transition, Instant::now());
+                    thumb_translation.animate_to(target, transition, incular_core::time::now());
                 }
                 if let Some(cb) = &on_changed {
                     cb(next);
@@ -818,11 +838,12 @@ impl Switch {
 }
 
 impl From<Switch> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Switch) -> Self {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
+            value.build_in(&theme, text_direction(context))
         })
     }
 }

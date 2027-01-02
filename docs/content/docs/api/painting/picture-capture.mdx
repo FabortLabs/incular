@@ -1,0 +1,46 @@
+---
+title: Picture capture
+description: Asynchronously rasterize a display list or painted RepaintBoundary and export PNG.
+icon: Image
+---
+
+## Export a drawing
+
+```rust
+use incular::prelude::*;
+use incular::wgpu::{PictureCapture, PictureCaptureError};
+
+async fn save_label() -> Result<Vec<u8>, PictureCaptureError> {
+    let mut canvas = Canvas::default();
+    canvas.rect(Rect::from_origin_size(Offset::ZERO, Size::new(40., 24.)), Color::WHITE);
+    let mut exporter = PictureCapture::new().await?;
+    let pixels = exporter.capture_display_list(canvas.finish(), Size::new(40., 24.), 2.).await?;
+    pixels.encode_png_async().await
+}
+```
+
+For a mounted repaint boundary, use a unique `GlobalKey` on the boundary and
+record it after paint via `Runtime::record_repaint_boundary_image(key, ratio)`
+(or the application method with a window ID). From a widget callback, keep
+`cx.dispatcher()` and await `dispatcher.record_repaint_boundary_image(key, ratio)`
+outside the current UI turn. Then use
+`exporter.capture(scene).await?` and encode the resulting image. An invalid,
+dirty, hidden or unmounted boundary returns a typed error. The logical pixel
+ratio is independent of the window scale. Native presentation surfaces and live
+external textures are explicitly unsupported by this retained-picture exporter.
+
+The returned `CapturedFrame` contains width, height and tightly packed straight-alpha
+RGBA8 pixels. You can convert it into an Incular `ImageHandle` with
+`ImageHandle::from_rgba8(frame.width, frame.height, frame.rgba8)` if you want to
+display the result instead of encoding it. Encoding consumes the frame to avoid
+another full-size pixel buffer.
+
+Native capture uses a dedicated bounded worker; it never waits for the GPU on
+the application UI thread. Web queues the raster work, waits asynchronously for
+the mapped GPU buffer and yields between PNG encoding chunks. Use an existing
+device with `PictureCapture::with_shared_context(renderer.shared_context()).await?`
+when a renderer is already available.
+
+This records the last painted local scene. It never presents, resizes, or
+screenshots a native window. Browser adapter availability and GPU device limits
+are reported as errors; the exporter does not substitute a different renderer.

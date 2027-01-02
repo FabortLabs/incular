@@ -1,0 +1,526 @@
+{
+  "schema": 1,
+  "settings": {
+    "example": "issue_tracker",
+    "features": "web,controls,material",
+    "profile": "dist",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "wasm-bindgen": "0.2.126",
+    "brotli": "brotli 1.1.0",
+    "zlib": "1.3"
+  },
+  "sha256": "04cc27ff406ec88153aa9ab375e52ef8cabeb3aad20ca7815bf9a2fb5fb71c2c",
+  "wasm": {
+    "raw": 11608816,
+    "gzip": 4575861,
+    "brotli": 3340343
+  },
+  "javascript": {
+    "raw": 202574,
+    "gzip": 28838,
+    "brotli": 23748
+  },
+  "sections": {
+    "code": 9469781,
+    "custom:target_features": 151,
+    "data": 2053568,
+    "element": 8353,
+    "export": 3633,
+    "function": 18641,
+    "global": 27,
+    "import": 50273,
+    "memory": 5,
+    "table": 13,
+    "type": 4363
+  },
+  "crates": {
+    "incular_widgets": {
+      "bytes": 1731085,
+      "functions": 1683
+    },
+    "core": {
+      "bytes": 1086186,
+      "functions": 4336
+    },
+    "incular_wgpu": {
+      "bytes": 623638,
+      "functions": 386
+    },
+    "hashbrown": {
+      "bytes": 555187,
+      "functions": 774
+    },
+    "alloc": {
+      "bytes": 545653,
+      "functions": 2357
+    },
+    "naga": {
+      "bytes": 496288,
+      "functions": 381
+    },
+    "incular_runtime": {
+      "bytes": 494608,
+      "functions": 469
+    },
+    "wgpu_core": {
+      "bytes": 365625,
+      "functions": 449
+    },
+    "skrifa": {
+      "bytes": 292903,
+      "functions": 347
+    },
+    "read_fonts": {
+      "bytes": 286857,
+      "functions": 467
+    },
+    "harfrust": {
+      "bytes": 284370,
+      "functions": 230
+    },
+    "incular_rendering": {
+      "bytes": 208601,
+      "functions": 313
+    },
+    "incular_text": {
+      "bytes": 191879,
+      "functions": 220
+    },
+    "wgpu": {
+      "bytes": 178647,
+      "functions": 506
+    },
+    "incular_web": {
+      "bytes": 156386,
+      "functions": 181
+    },
+    "incular_desktop": {
+      "bytes": 132183,
+      "functions": 122
+    },
+    "image_webp": {
+      "bytes": 122054,
+      "functions": 105
+    },
+    "zune_jpeg": {
+      "bytes": 104701,
+      "functions": 55
+    },
+    "winit": {
+      "bytes": 102102,
+      "functions": 168
+    },
+    "std": {
+      "bytes": 101965,
+      "functions": 245
+    },
+    "wgpu_hal": {
+      "bytes": 101713,
+      "functions": 258
+    },
+    "incular_core": {
+      "bytes": 96676,
+      "functions": 257
+    },
+    "incular_gestures": {
+      "bytes": 74996,
+      "functions": 135
+    },
+    "issue_tracker": {
+      "bytes": 59184,
+      "functions": 41
+    },
+    "image": {
+      "bytes": 56226,
+      "functions": 118
+    },
+    "incular_scroll": {
+      "bytes": 56079,
+      "functions": 136
+    },
+    "parley_engine": {
+      "bytes": 47001,
+      "functions": 13
+    },
+    "incular_platform": {
+      "bytes": 46520,
+      "functions": 119
+    },
+    "parley": {
+      "bytes": 43819,
+      "functions": 43
+    },
+    "smallvec": {
+      "bytes": 41308,
+      "functions": 171
+    },
+    "png": {
+      "bytes": 41140,
+      "functions": 44
+    },
+    "incular_image": {
+      "bytes": 35658,
+      "functions": 37
+    },
+    "serde_json": {
+      "bytes": 35194,
+      "functions": 97
+    },
+    "compiler_builtins": {
+      "bytes": 34398,
+      "functions": 40
+    },
+    "url": {
+      "bytes": 33940,
+      "functions": 27
+    },
+    "fontique": {
+      "bytes": 27229,
+      "functions": 23
+    },
+    "incular_accessibility": {
+      "bytes": 27023,
+      "functions": 5
+    },
+    "incular_navigation": {
+      "bytes": 25997,
+      "functions": 29
+    },
+    "incular_animation": {
+      "bytes": 25397,
+      "functions": 72
+    },
+    "miniz_oxide": {
+      "bytes": 23697,
+      "functions": 12
+    },
+    "lyon_tessellation": {
+      "bytes": 23470,
+      "functions": 26
+    },
+    "kurbo": {
+      "bytes": 22796,
+      "functions": 40
+    },
+    "wgpu_types": {
+      "bytes": 21154,
+      "functions": 67
+    },
+    "incular_controls": {
+      "bytes": 21089,
+      "functions": 24
+    },
+    "incular_assets": {
+      "bytes": 20563,
+      "functions": 21
+    },
+    "keyboard_types": {
+      "bytes": 20426,
+      "functions": 7
+    },
+    "serde_core": {
+      "bytes": 19965,
+      "functions": 48
+    },
+    "icu_locale_core": {
+      "bytes": 19803,
+      "functions": 25
+    },
+    "stacker": {
+      "bytes": 18217,
+      "functions": 127
+    },
+    "codespan_reporting": {
+      "bytes": 16217,
+      "functions": 28
+    },
+    "rustc_demangle": {
+      "bytes": 15249,
+      "functions": 32
+    },
+    "glow": {
+      "bytes": 15048,
+      "functions": 135
+    },
+    "incular_layout": {
+      "bytes": 14477,
+      "functions": 23
+    },
+    "incular_semantics": {
+      "bytes": 14436,
+      "functions": 19
+    },
+    "web_sys": {
+      "bytes": 14419,
+      "functions": 616
+    },
+    "idna": {
+      "bytes": 12102,
+      "functions": 5
+    },
+    "incular_config": {
+      "bytes": 12058,
+      "functions": 33
+    },
+    "fdeflate": {
+      "bytes": 11678,
+      "functions": 6
+    },
+    "gif": {
+      "bytes": 10652,
+      "functions": 20
+    },
+    "icu_segmenter": {
+      "bytes": 10398,
+      "functions": 11
+    },
+    "lru": {
+      "bytes": 8251,
+      "functions": 17
+    },
+    "wasm_bindgen": {
+      "bytes": 7661,
+      "functions": 93
+    },
+    "arrayvec": {
+      "bytes": 7610,
+      "functions": 77
+    },
+    "half": {
+      "bytes": 7608,
+      "functions": 22
+    },
+    "parlance": {
+      "bytes": 7523,
+      "functions": 8
+    },
+    "dlmalloc": {
+      "bytes": 7480,
+      "functions": 6
+    },
+    "icu_normalizer": {
+      "bytes": 7449,
+      "functions": 8
+    },
+    "(unattributed)": {
+      "bytes": 7072,
+      "functions": 99
+    },
+    "indexmap": {
+      "bytes": 6704,
+      "functions": 16
+    },
+    "js_sys": {
+      "bytes": 6374,
+      "functions": 84
+    },
+    "flate2": {
+      "bytes": 5039,
+      "functions": 7
+    },
+    "weezl": {
+      "bytes": 5038,
+      "functions": 21
+    },
+    "raw_window_handle": {
+      "bytes": 4482,
+      "functions": 4
+    },
+    "icu_collections": {
+      "bytes": 3898,
+      "functions": 9
+    },
+    "parking_lot": {
+      "bytes": 3384,
+      "functions": 7
+    },
+    "foldhash": {
+      "bytes": 3226,
+      "functions": 4
+    },
+    "zune_core": {
+      "bytes": 3121,
+      "functions": 12
+    },
+    "base64": {
+      "bytes": 2981,
+      "functions": 1
+    },
+    "icu_locale_fallback": {
+      "bytes": 2457,
+      "functions": 1
+    },
+    "zmij": {
+      "bytes": 2214,
+      "functions": 1
+    },
+    "once_cell": {
+      "bytes": 2156,
+      "functions": 7
+    },
+    "litemap": {
+      "bytes": 2097,
+      "functions": 3
+    },
+    "ab_glyph_rasterizer": {
+      "bytes": 1922,
+      "functions": 5
+    },
+    "lyon_path": {
+      "bytes": 1821,
+      "functions": 7
+    },
+    "regex_automata": {
+      "bytes": 1727,
+      "functions": 5
+    },
+    "naga_types": {
+      "bytes": 1621,
+      "functions": 12
+    },
+    "postcard": {
+      "bytes": 1524,
+      "functions": 6
+    },
+    "libm": {
+      "bytes": 1458,
+      "functions": 3
+    },
+    "byteorder_lite": {
+      "bytes": 1437,
+      "functions": 9
+    },
+    "zerovec": {
+      "bytes": 1179,
+      "functions": 3
+    },
+    "incular_host": {
+      "bytes": 1122,
+      "functions": 6
+    },
+    "__rustc": {
+      "bytes": 1108,
+      "functions": 5
+    },
+    "percent_encoding": {
+      "bytes": 1009,
+      "functions": 4
+    },
+    "parking_lot_core": {
+      "bytes": 997,
+      "functions": 6
+    },
+    "console_error_panic_hook": {
+      "bytes": 977,
+      "functions": 3
+    },
+    "wgpu_naga_bridge": {
+      "bytes": 777,
+      "functions": 2
+    },
+    "bit_set": {
+      "bytes": 726,
+      "functions": 3
+    },
+    "tokio": {
+      "bytes": 701,
+      "functions": 5
+    },
+    "form_urlencoded": {
+      "bytes": 693,
+      "functions": 3
+    },
+    "web_time": {
+      "bytes": 555,
+      "functions": 6
+    },
+    "crc32fast": {
+      "bytes": 504,
+      "functions": 1
+    },
+    "tinystr": {
+      "bytes": 470,
+      "functions": 2
+    },
+    "smol_str": {
+      "bytes": 451,
+      "functions": 2
+    },
+    "num_traits": {
+      "bytes": 444,
+      "functions": 1
+    },
+    "bitflags": {
+      "bytes": 439,
+      "functions": 2
+    },
+    "itoa": {
+      "bytes": 437,
+      "functions": 2
+    },
+    "utf8_iter": {
+      "bytes": 430,
+      "functions": 1
+    },
+    "accesskit_winit": {
+      "bytes": 420,
+      "functions": 1
+    },
+    "serde": {
+      "bytes": 360,
+      "functions": 1
+    },
+    "unicode_width": {
+      "bytes": 348,
+      "functions": 1
+    },
+    "pollster": {
+      "bytes": 317,
+      "functions": 1
+    },
+    "font_types": {
+      "bytes": 300,
+      "functions": 2
+    },
+    "lock_api": {
+      "bytes": 272,
+      "functions": 2
+    },
+    "accesskit": {
+      "bytes": 264,
+      "functions": 2
+    },
+    "simd_adler32": {
+      "bytes": 208,
+      "functions": 1
+    },
+    "icu_properties": {
+      "bytes": 176,
+      "functions": 2
+    },
+    "dpi": {
+      "bytes": 145,
+      "functions": 1
+    },
+    "euclid": {
+      "bytes": 98,
+      "functions": 1
+    },
+    "bit_vec": {
+      "bytes": 85,
+      "functions": 1
+    },
+    "self_cell": {
+      "bytes": 60,
+      "functions": 1
+    },
+    "psm": {
+      "bytes": 26,
+      "functions": 1
+    },
+    "futures_core": {
+      "bytes": 10,
+      "functions": 1
+    }
+  }
+}

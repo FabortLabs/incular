@@ -1,8 +1,9 @@
 //! Native drawer surface built on the retained stack/interaction primitives.
 
+use crate::direction::text_direction;
 use crate::overlay::Side;
 use crate::theme::{ControlTheme, current_control_theme};
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, TextDirection};
 use incular_core::Color;
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::internal::{ActionSurface, ExplicitSemantics};
@@ -17,7 +18,8 @@ use typed_builder::TypedBuilder;
 pub struct Root {
     #[builder(default = false)]
     open: bool,
-    #[builder(default = Side::Right)]
+    /// The edge that the panel opens from. Defaults to [`Side::End`].
+    #[builder(default = Side::End)]
     side: Side,
     #[builder(default = 320., setter(transform = |value: f32| value.max(1.)))]
     width: f32,
@@ -113,7 +115,7 @@ impl Root {
 const BARRIER: Color = Color::rgba(0, 0, 0, 138);
 
 impl Root {
-    fn build(&self, theme: &ControlTheme) -> Widget {
+    fn build(&self, theme: &ControlTheme, direction: TextDirection) -> Widget {
         // Without a page, as in a scaffold's drawer slot, an open drawer
         // covers the area it is given.
         let base = self.child.clone().unwrap_or_else(|| {
@@ -149,9 +151,9 @@ impl Root {
                         .unwrap_or_else(|| SizedBox::shrink().into()),
                 );
             children.push(
-                match self.side {
-                    Side::Left => Positioned::new(panel).left(0.).top(0.).bottom(0.),
-                    Side::Right => Positioned::new(panel).right(0.).top(0.).bottom(0.),
+                match self.side.resolve(direction) {
+                    Side::Left | Side::Start => Positioned::new(panel).left(0.).top(0.).bottom(0.),
+                    Side::Right | Side::End => Positioned::new(panel).right(0.).top(0.).bottom(0.),
                     Side::Top => Positioned::new(panel).left(0.).top(0.).right(0.),
                     Side::Bottom => Positioned::new(panel).left(0.).right(0.).bottom(0.),
                 }
@@ -173,8 +175,12 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
-        Builder::new(move |context| value.build(&current_control_theme(context))).into()
+        Builder::new(move |context| {
+            value.build(&current_control_theme(context), text_direction(context))
+        })
+        .into()
     }
 }
 

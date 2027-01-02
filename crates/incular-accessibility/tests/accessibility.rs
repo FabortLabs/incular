@@ -5,11 +5,14 @@ use accesskit::{
 use incular_accessibility::{
     AccessKitProjection, AccessKitUpdateKind, MobileAccessibilityEvent,
     MobileAccessibilityEventKind, MobileAccessibilityProjection, SemanticAction,
-    SemanticActionKind, SemanticActionRequest, SemanticNode, SemanticNodeId, SemanticState,
-    SemanticsTree,
+    SemanticActionKind, SemanticActionRequest, SemanticNode, SemanticNodeId, SemanticSortDirection,
+    SemanticState, SemanticTableInfo, SemanticsTree,
 };
-use incular_core::{ArenaId, Offset, Rect, Size};
-use incular_semantics::Role;
+use incular_core::{ArenaId, Offset, Rect, Size, TextDirection, Transform};
+use incular_semantics::{
+    Role, SemanticCharacter, SemanticText, SemanticTextLine, SemanticTextLines, SemanticTextRun,
+    SemanticTextSource,
+};
 
 fn node(role: Role) -> SemanticNode {
     SemanticNode {
@@ -22,6 +25,49 @@ fn node(role: Role) -> SemanticNode {
         state: SemanticState::default(),
         actions: vec![],
         children: vec![],
+    }
+}
+
+/// The value of one node, laid out in a line.
+struct OneLine(SemanticNodeId);
+
+impl SemanticTextLines for OneLine {
+    fn lines(&self, _: &str) -> Vec<SemanticTextLine> {
+        vec![SemanticTextLine {
+            identity: None,
+            start: 0,
+            top: 0.,
+        }]
+    }
+
+    fn runs(&self, text: &str, _: std::ops::Range<usize>) -> Vec<SemanticTextRun> {
+        vec![SemanticTextRun {
+            range: 0..text.len(),
+            bounds: Rect::default(),
+            direction: TextDirection::Ltr,
+            starts_line: true,
+            characters: text
+                .chars()
+                .map(|character| SemanticCharacter {
+                    length: character.len_utf8() as u8,
+                    position: 0.,
+                    width: 0.,
+                })
+                .collect(),
+            word_starts: vec![0],
+        }]
+    }
+}
+
+impl SemanticTextSource for OneLine {
+    fn visit_semantic_texts(&self, visit: &mut dyn FnMut(SemanticText<'_>)) {
+        visit(SemanticText {
+            node: self.0,
+            layout: std::sync::Arc::new(()),
+            transform: Transform::IDENTITY,
+            selection: None,
+            lines: self,
+        });
     }
 }
 
@@ -143,7 +189,6 @@ fn state_text_collection_and_scroll_properties_are_projected() {
     assert!(input.is_read_only());
     assert_eq!(input.toggled(), Some(Toggled::True));
     assert!(input.supports_action(Action::SetValue));
-    assert_eq!(input.text_selection().unwrap().focus.character_index, 2);
     let list = get(list_id);
     assert_eq!(list.is_selected(), Some(true));
     assert_eq!(list.position_in_set(), Some(5));
@@ -266,7 +311,16 @@ fn native_actions_translate_to_existing_semantic_actions() {
     let id = tree.insert(field);
     tree.set_root(Some(id));
     let mut projection = AccessKitProjection::new();
-    let _ = full(&mut projection, &tree);
+    let update = projection
+        .sync_with_text(&tree, &OneLine(id), 2.0)
+        .unwrap()
+        .into_accesskit();
+    let run = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == AccessKitRole::TextRun)
+        .unwrap()
+        .0;
     let native = NodeId(projection.native_node_id(id).unwrap());
     let set_text = ActionRequest {
         action: Action::SetValue,
@@ -287,11 +341,11 @@ fn native_actions_translate_to_existing_semantic_actions() {
         target_node: native,
         data: Some(ActionData::SetTextSelection(AccessKitSelection {
             anchor: TextPosition {
-                node: native,
+                node: run,
                 character_index: 1,
             },
             focus: TextPosition {
-                node: native,
+                node: run,
                 character_index: 3,
             },
         })),
@@ -573,4 +627,38 @@ fn native_input_kind_keeps_specific_editable_fields_without_overriding_passwords
         let (_, node) = update.nodes.iter().find(|(id, _)| id.0 == native).unwrap();
         assert_eq!(node.role(), expected);
     }
+}
+
+#[test]
+fn a_table_reports_its_size_order_and_the_place_of_its_cells() {
+    let mut tree = SemanticsTree::new();
+    let mut header = node(Role::ColumnHeader);
+    header.state.table = Some(Box::new(SemanticTableInfo {
+        sort: Some(SemanticSortDirection::Descending),
+        ..SemanticTableInfo::cell(0, 1)
+    }));
+    let header_id = tree.insert(header);
+    let mut cell = node(Role::Cell);
+    cell.state.table = Some(Box::new(SemanticTableInfo::cell(700, 1)));
+    let cell_id = tree.insert(cell);
+    let mut table = node(Role::Table);
+    table.state.table = Some(Box::new(SemanticTableInfo::size(1001, 3)));
+    table.children = vec![header_id, cell_id];
+    let table_id = tree.insert(table);
+    tree.set_root(Some(table_id));
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    let get = |id| {
+        let native = projection.native_node_id(id).unwrap();
+        let found = update.nodes.iter().find(|(node, _)| node.0 == native);
+        &found.unwrap().1
+    };
+    assert_eq!(get(table_id).row_count(), Some(1001));
+    assert_eq!(get(table_id).column_count(), Some(3));
+    assert_eq!(get(cell_id).row_index(), Some(700));
+    assert_eq!(get(cell_id).column_index(), Some(1));
+    assert_eq!(
+        get(header_id).sort_direction(),
+        Some(accesskit::SortDirection::Descending)
+    );
 }

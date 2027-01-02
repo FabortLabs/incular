@@ -31,7 +31,7 @@ impl LayerGpuImage {
 
     /// Waits for a native readback without blocking the caller's executor.
     /// Explicit asynchronous captures share a lazily created worker.
-    #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn read_rgba8_async(self) -> Result<CapturedFrame, String> {
         use std::{future::poll_fn, sync::Mutex, task::Poll};
 
@@ -60,6 +60,77 @@ impl LayerGpuImage {
             }
         })
         .await
+    }
+
+    /// Browser readback waits on the map callback instead of polling the
+    /// device with a blocking wait (which browsers cannot do).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn read_rgba8_async(self) -> Result<CapturedFrame, String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("incular owned layer readback"),
+            });
+        let copy = record_readback(
+            &self.device,
+            &mut encoder,
+            &self.target._color,
+            self.physical_size(),
+        )?;
+        self.queue.submit(Some(encoder.finish()));
+        let (sender, mut receiver) = futures_channel::oneshot::channel();
+        copy.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+        let started = incular_core::time::now();
+        loop {
+            // WebGPU resolves map callbacks on the event loop. WebGL may
+            // also need a non-blocking device poll to deliver the callback.
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            if let Some(result) = receiver
+                .try_recv()
+                .map_err(|_| "GPU capture mapping cancelled".to_owned())?
+            {
+                result.map_err(|error| format!("GPU capture mapping failed: {error:?}"))?;
+                break;
+            }
+            if started.elapsed() >= Duration::from_secs(5) {
+                return Err("GPU capture mapping timed out".into());
+            }
+            crate::picture_capture::yield_browser()
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        let mapped = copy
+            .buffer
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|error| format!("GPU capture mapping could not be read: {error:?}"))?;
+        let row_bytes = copy.row_bytes as usize;
+        let stride = copy.padded_row_bytes as usize;
+        let capacity = row_bytes
+            .checked_mul(copy.height as usize)
+            .ok_or("capture output size overflowed")?;
+        let mut rgba8 = Vec::with_capacity(capacity);
+        let rows_per_turn = (256 * 1024 / row_bytes).max(1);
+        let alpha = crate::surface::SurfaceAlphaRepresentation::Premultiplied;
+        for (index, row) in mapped.chunks(stride).take(copy.height as usize).enumerate() {
+            if index != 0 && index % rows_per_turn == 0 {
+                crate::picture_capture::yield_browser()
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            append_readback_row(&mut rgba8, &row[..row_bytes], self.target.format, alpha);
+        }
+        drop(mapped);
+        copy.buffer.unmap();
+        Ok(CapturedFrame {
+            width: copy.width,
+            height: copy.height,
+            rgba8,
+        })
     }
 
     /// Reads canonical straight-alpha RGBA8 pixels after rendering completes.
@@ -153,6 +224,8 @@ impl WgpuRenderer {
     /// platform may have discarded the window's pixels (an expose on an
     /// uncomposited X11 display, a window restored from occlusion).
     pub fn forget_presented_scene(&mut self) {
+        #[cfg(not(incular_d3d11))]
+        self.scroll_reuse.invalidate();
         self.presented_scene = None;
     }
 
@@ -208,8 +281,18 @@ impl WgpuRenderer {
         // the clip table and caches the frame's recorded passes may read.
         self.flush_commands();
         if scene.display_list().has_layer_images() {
-            self.prepare_retained_layer_images(scene.display_list().commands())
-                .map_err(|error| error.to_string())?;
+            self.prepare_retained_layer_images(
+                scene.display_list().commands(),
+                scene.display_list().slot_table().is_none().then_some(
+                    super::layer_images::LayerImageVisibility {
+                        transform: Transform::IDENTITY,
+                        scale,
+                        width,
+                        height,
+                    },
+                ),
+            )
+            .map_err(|error| error.to_string())?;
         }
         let saved_target = (self.target_width, self.target_height, self.target_origin);
         let saved_scope = self.backdrop_scope;
@@ -280,7 +363,7 @@ impl WgpuRenderer {
         Ok(self.owned_layer_image(target))
     }
 
-    fn owned_layer_image(&self, target: OffscreenTarget) -> LayerGpuImage {
+    pub(super) fn owned_layer_image(&self, target: OffscreenTarget) -> LayerGpuImage {
         self.owned_layer_images.fetch_add(1, Ordering::Relaxed);
         LayerGpuImage {
             target,
@@ -309,7 +392,6 @@ impl WgpuRenderer {
 
     /// Submits a retained layer image and resolves once its native pixels
     /// have been read, without waiting on the application's UI executor.
-    #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
     pub fn capture_layer_image_async(
         &mut self,
         scene: &incular_painting::LayerImageScene,
@@ -344,7 +426,7 @@ impl WgpuRenderer {
         // table does not reach it.
         let window_slots = std::mem::replace(
             &mut self.slots,
-            SlotFrame::baking(list.slot_table(), incular_core::time::Instant::now()),
+            SlotFrame::baking(list.slot_table(), incular_core::time::now()),
         );
         let window_slot = std::mem::take(&mut self.lowering_slot);
         let batches = self.lower_commands(
@@ -449,17 +531,17 @@ impl WgpuRenderer {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct ReadbackReply {
     result: Option<Result<CapturedFrame, String>>,
     waker: Option<std::task::Waker>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+#[cfg(not(target_arch = "wasm32"))]
 type ReadbackJob = Box<dyn FnOnce() + Send>;
 
-#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+#[cfg(not(target_arch = "wasm32"))]
 fn readback_worker() -> Result<&'static std::sync::mpsc::Sender<ReadbackJob>, String> {
     use std::sync::{OnceLock, mpsc};
 
@@ -510,6 +592,9 @@ fn record_readback(
     let buffer_size = u64::from(padded_row_bytes)
         .checked_mul(u64::from(height))
         .ok_or_else(|| "capture buffer size overflowed".to_owned())?;
+    if buffer_size > device.limits().max_buffer_size {
+        return Err("capture readback exceeds the device buffer limit".into());
+    }
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("incular RGBA8 readback"),
         size: buffer_size,
@@ -581,10 +666,6 @@ fn resolve_readback(
         .slice(..)
         .get_mapped_range()
         .map_err(|error| format!("GPU capture mapping could not be read: {error:?}"))?;
-    let is_bgra = matches!(
-        format,
-        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-    );
     let mut rgba8 = Vec::with_capacity(
         usize::try_from(row_bytes)
             .ok()
@@ -600,14 +681,7 @@ fn resolve_readback(
     let row_bytes = usize::try_from(row_bytes)
         .map_err(|_| "capture row size does not fit in usize".to_owned())?;
     for row in mapped.chunks(padded_row_bytes).take(height as usize) {
-        for pixel in row[..row_bytes].as_chunks::<4>().0 {
-            let rgba = if is_bgra {
-                [pixel[2], pixel[1], pixel[0], pixel[3]]
-            } else {
-                *pixel
-            };
-            rgba8.extend_from_slice(&alpha_representation.to_straight_rgba8(format, rgba));
-        }
+        append_readback_row(&mut rgba8, &row[..row_bytes], format, alpha_representation);
     }
     drop(mapped);
     buffer.unmap();
@@ -616,4 +690,25 @@ fn resolve_readback(
         height,
         rgba8,
     })
+}
+
+#[cfg(not(incular_d3d11))]
+fn append_readback_row(
+    output: &mut Vec<u8>,
+    row: &[u8],
+    format: wgpu::TextureFormat,
+    alpha: crate::surface::SurfaceAlphaRepresentation,
+) {
+    let is_bgra = matches!(
+        format,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    );
+    for pixel in row.as_chunks::<4>().0 {
+        let rgba = if is_bgra {
+            [pixel[2], pixel[1], pixel[0], pixel[3]]
+        } else {
+            *pixel
+        };
+        output.extend_from_slice(&alpha.to_straight_rgba8(format, rgba));
+    }
 }

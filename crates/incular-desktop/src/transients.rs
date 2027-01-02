@@ -1,6 +1,7 @@
 //! Native transient presentation hosts for the shared desktop event loop.
 
 use crate::DesktopPlatformServices;
+use crate::content_protection::ContentProtection;
 use crate::input::WindowInputState;
 use crate::pointer::{NativeCursorCoordinator, PointerDeviceRegistry};
 use crate::transient_input::offset_transient_platform_event;
@@ -30,6 +31,7 @@ use winit::{
 };
 
 pub(crate) struct TransientContext<'a> {
+    pub(crate) event_proxy: &'a winit::event_loop::EventLoopProxy<crate::RuntimeWakeEvent>,
     pub(crate) application: &'a mut Application,
     pub(crate) windows: &'a mut HashMap<NativeWindowId, NativeWindowState>,
     pub(crate) native_ids: &'a HashMap<IncularWindowId, NativeWindowId>,
@@ -70,6 +72,7 @@ pub(super) struct NativeTransientState {
     requested_position: Option<PhysicalPosition<i32>>,
     visible: bool,
     occluded: bool,
+    pub(crate) protection: ContentProtection,
     /// The renderer also owns this window through its surface target. Keeping
     /// the host reference last preserves renderer-before-window teardown.
     window: Arc<Window>,
@@ -85,6 +88,10 @@ impl NativeTransientState {
         now: incular_core::time::Instant,
     ) -> (bool, Option<incular_core::time::Instant>) {
         self.retry.poll(now, true)
+    }
+
+    pub(crate) const fn owner(&self) -> IncularWindowId {
+        self.key.owner
     }
 
     /// Dispatches an owed paced retry redraw.
@@ -406,7 +413,10 @@ impl TransientContext<'_> {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                incular_core::console_error!("Incular transient window error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient window error: {error}"),
+                );
                 return false;
             }
         };
@@ -436,16 +446,18 @@ impl TransientContext<'_> {
             )) {
                 Ok(renderer) => (renderer, true),
                 Err(error) => {
-                    incular_core::console_error!(
-                        "Incular transient renderer initialization failed: {error}"
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-desktop",
+                        format!("Incular transient renderer initialization failed: {error}"),
                     );
                     self.track_native_window_drop(native_id);
                     return false;
                 }
             },
             Err(error) => {
-                incular_core::console_error!(
-                    "Incular transient renderer initialization failed: {error}"
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient renderer initialization failed: {error}"),
                 );
                 self.track_native_window_drop(native_id);
                 return false;
@@ -455,16 +467,35 @@ impl TransientContext<'_> {
             self.track_native_window_drop(native_id);
             return false;
         };
+        let mut protection =
+            ContentProtection::new(self.platform_services.content_sensitivity_backend(&window));
+        let of_owner = parent.protection.applied();
+        if of_owner != protection.applied()
+            && let Err(error) = protection.settle(of_owner)
+        {
+            // Inside the window it stays hidden.
+            incular_core::console_error!("Incular transient protection failed: {error}");
+            self.track_native_window_drop(native_id);
+            return false;
+        }
         if let Err(error) =
             self.platform_services
                 .attach_transient(system, &parent.window, &window, snapshot.role)
         {
-            incular_core::console_error!("Incular transient attachment failed: {error}");
+            incular_core::FlutterError::report_unhandled(
+                "incular-desktop",
+                format!("Incular transient attachment failed: {error}"),
+            );
             self.track_native_window_drop(native_id);
             return false;
         }
 
         self.platform_services.align_resizes(&window, None);
+        let _ = self.platform_services.register_native_pen_window(&window);
+        let _ = self.platform_services.install_native_trackpad(
+            &window,
+            crate::native_trackpad_sink(self.event_proxy, native_id, key.owner),
+        );
         self.transient_native_ids.insert(key, native_id);
         self.transient_windows.insert(
             native_id,
@@ -483,6 +514,7 @@ impl TransientContext<'_> {
                 requested_position: Some(position),
                 visible: false,
                 occluded: false,
+                protection,
             },
         );
         true
@@ -555,6 +587,10 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.remove(&native_id) else {
             return;
         };
+        self.platform_services
+            .unregister_native_pen_window(&state.window);
+        self.platform_services
+            .uninstall_native_trackpad(&state.window);
         if let (Some(system), Some(parent_native_id)) =
             (self.window_system, self.native_ids.get(&key.owner).copied())
             && let Some(parent) = self.windows.get(&parent_native_id)
@@ -643,7 +679,10 @@ impl TransientContext<'_> {
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             Err(error) => {
-                incular_core::console_error!("Incular transient renderer error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient renderer error: {error}"),
+                );
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
         };
@@ -652,7 +691,10 @@ impl TransientContext<'_> {
                 self.platform_services
                     .show_transient(system, &state.window, state.snapshot.role)
             {
-                incular_core::console_error!("Incular transient show failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient show failed: {error}"),
+                );
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             state.visible = true;
@@ -706,8 +748,9 @@ impl TransientContext<'_> {
                             ) {
                                 Ok(()) => state.visible = true,
                                 Err(error) => {
-                                    incular_core::console_error!(
-                                        "Incular transient show failed: {error}"
+                                    incular_core::FlutterError::report_unhandled(
+                                        "incular-desktop",
+                                        format!("Incular transient show failed: {error}"),
                                     );
                                     failed = Some((
                                         state.key,
@@ -729,7 +772,10 @@ impl TransientContext<'_> {
                         ));
                     }
                     Err(error) => {
-                        incular_core::console_error!("Incular transient renderer error: {error}");
+                        incular_core::FlutterError::report_unhandled(
+                            "incular-desktop",
+                            format!("Incular transient renderer error: {error}"),
+                        );
                         failed = Some((
                             state.key,
                             state.snapshot.role,
@@ -772,6 +818,41 @@ impl TransientContext<'_> {
             ));
     }
 
+    pub(super) fn handle_transient_trackpad(
+        &mut self,
+        native: NativeWindowId,
+        owner: IncularWindowId,
+        input: crate::NativeTrackpadInput,
+    ) {
+        let Some(state) = self
+            .transient_windows
+            .get(&native)
+            .filter(|state| state.key.owner == owner)
+        else {
+            return;
+        };
+        match input {
+            crate::NativeTrackpadInput::Motion { event, valid }
+                if valid.load(std::sync::atomic::Ordering::Acquire) =>
+            {
+                if let Some(parent) = self.transient_owner_native_id(native) {
+                    self.note_window_input(parent, crate::InputKind::Trackpad);
+                }
+                self.route_transient_platform_event(
+                    native,
+                    PlatformEvent::Input(incular_core::InputEvent::PointerPanZoom(event)),
+                );
+            }
+            crate::NativeTrackpadInput::StopInertia(position) => {
+                self.application.cancel_window_scroll_inertia(
+                    owner,
+                    position + state.snapshot.content_offset(),
+                );
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn sync_transient_cursor(&mut self, native_id: NativeWindowId) {
         let Some(owner) = self
             .transient_windows
@@ -793,7 +874,34 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.get_mut(&native_id) else {
             return;
         };
+        self.platform_services
+            .reset_native_pen_window(&state.window);
+        let pen_events = state.input.pens.cancel(state.metrics);
         let events = state.input.cancel(state.metrics);
+        for event in pen_events.into_iter().chain(events.into_iter().flatten()) {
+            self.route_transient_platform_event(native_id, event);
+        }
+        self.sync_transient_cursor(native_id);
+    }
+
+    pub(super) fn handle_native_pen(
+        &mut self,
+        native_id: NativeWindowId,
+        event: crate::NativePenEvent,
+    ) {
+        let Some(state) = self.transient_windows.get_mut(&native_id) else {
+            return;
+        };
+        let events = state
+            .input
+            .pens
+            .translate(event, state.metrics, self.pointer_devices);
+        if events.iter().all(Option::is_none) {
+            return;
+        }
+        if let Some(parent) = self.transient_owner_native_id(native_id) {
+            self.note_window_input(parent, crate::input::InputKind::Stylus);
+        }
         for event in events.into_iter().flatten() {
             self.route_transient_platform_event(native_id, event);
         }

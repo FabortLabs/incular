@@ -1,7 +1,7 @@
 //! The view controller: rotation, system bars, hardware keys and the escape
 //! gesture, after Flutter's `FlutterViewController`.
 
-use super::{environment, view::IncularView, with_shell};
+use super::{content_protection, environment, view::IncularView, with_shell};
 use crate::hardware_keys::{HardwareKey, keyboard_event};
 use block2::RcBlock;
 use incular_config::Brightness;
@@ -16,8 +16,8 @@ use objc2::{
 };
 use objc2_foundation::{MainThreadMarker, NSError, NSNumber, NSSet, NSSize, NSString};
 use objc2_ui_kit::{
-    UIDevice, UIInterfaceOrientation, UIInterfaceOrientationMask, UIPress, UIPressesEvent,
-    UIResponder, UIStatusBarStyle, UITraitCollection, UIViewController,
+    UIApplication, UIDevice, UIInterfaceOrientation, UIInterfaceOrientationMask, UIPress,
+    UIPressesEvent, UIResponder, UIStatusBarStyle, UITraitCollection, UIViewController,
     UIViewControllerTransitionCoordinator, UIViewControllerTransitionCoordinatorContext,
     UIWindowSceneGeometryPreferencesIOS,
 };
@@ -167,9 +167,10 @@ impl IncularViewController {
             // iOS knows only shown and hidden.
             SystemChromeCommand::UiMode(SystemUiMode::Manual)
             | SystemChromeCommand::RestoreUiOverlays
-            | SystemChromeCommand::SwitcherDescription(_)
-            // Only Android can keep a view out of screen sharing.
-            | SystemChromeCommand::ContentSensitivity(_) => {}
+            | SystemChromeCommand::SwitcherDescription(_) => {}
+            SystemChromeCommand::ContentSensitivity(sensitivity) => {
+                content_protection::apply(sensitivity);
+            }
             SystemChromeCommand::UiMode(mode) => {
                 let shown = mode == SystemUiMode::EdgeToEdge;
                 self.show_bars(shown, shown);
@@ -192,13 +193,21 @@ impl IncularViewController {
     }
 
     fn set_orientations(&self, orientations: UIInterfaceOrientationMask) {
+        let window = self.viewIfLoaded().and_then(|view| view.window());
+        // UIKit ends an app whose controller supports none of the app's own
+        // orientations. An iPhone app has no upside down unless it asks.
+        let declared = UIApplication::sharedApplication(self.mtm())
+            .supportedInterfaceOrientationsForWindow(window.as_deref());
+        if !orientations.intersects(declared) {
+            tracing::error!(
+                "none of the preferred orientations is in UISupportedInterfaceOrientations"
+            );
+            return;
+        }
         if self.ivars().orientations.replace(orientations) == orientations {
             return;
         }
-        let scene = self
-            .viewIfLoaded()
-            .and_then(|view| view.window())
-            .and_then(|window| window.windowScene());
+        let scene = window.and_then(|window| window.windowScene());
         let Some(scene) = scene else { return };
         if available!(ios = 16.0) {
             let mtm = self.mtm();

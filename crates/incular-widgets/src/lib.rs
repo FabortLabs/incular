@@ -45,10 +45,13 @@ mod clipboard_status;
 mod compositing;
 mod content_insertion;
 mod context_menu;
+mod copy_scope;
 mod custom_layout;
 #[cfg(feature = "devtools")]
 #[doc(hidden)]
 pub mod devtools;
+#[cfg(feature = "devtools")]
+mod devtools_automation;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools_edit;
 #[cfg(feature = "devtools")]
@@ -72,13 +75,16 @@ mod selection_overlay;
 mod slotted_layout;
 mod stateful_builder;
 mod status_transition;
+mod svg;
 mod system_context_menu;
 mod text_selection_gestures;
 mod text_selection_handles;
+pub use dx::compose::{WidgetListItem, local};
 pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
 mod fade_in_image;
+mod field_binding;
 mod flutter_logo;
 mod flutter_logo_decoration;
 mod focus_keyboard;
@@ -103,6 +109,7 @@ pub use inspector_objects::{
 };
 pub use inspector_project_roots::FlutterInspectorProjectRoots;
 pub use inspector_scope::{DisableWidgetInspectorScope, EnableWidgetInspectorScope};
+mod canvas_text;
 mod feedback;
 mod interactive_viewer;
 #[doc(hidden)]
@@ -113,6 +120,8 @@ mod navigation;
 mod navigation_scopes;
 mod notification;
 mod overscroll_indicator;
+pub use canvas_text::CanvasTextExt;
+
 mod painting_effects;
 mod platform_view;
 mod platform_widgets;
@@ -227,18 +236,18 @@ pub use app_shell::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome,
     AuxiliaryViewRequest, BackButtonDispatcher, BackCallbackSubscription, BasicRouterDelegate,
-    ChildBackButtonDispatcher, ClosureRouteInformationParser, InitialRouteWarning,
-    MemoryRouteInformationProvider, MissingApplicationTitle, NavigationNotification,
-    NavigationNotificationKind, NavigationNotificationListener, NavigationNotificationSubscription,
-    NoopAuxiliaryViewHost, NoopWindowChromeSink, PlatformRouteInformationProvider,
-    RootBackButtonDispatcher, RouteHistoryTask, RouteInformation, RouteInformationListener,
-    RouteInformationParser, RouteInformationProvider, RouteInformationReportingType,
-    RouteInformationSubscription, RouteWork, Router, RouterConfig, RouterData, RouterDelegate,
-    RouterDelegateListener, RouterDelegateSubscription, RouterError, RouterHistory,
-    StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View, ViewAnchor,
-    ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController,
-    ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
-    WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink,
+    ChildBackButtonDispatcher, ClosureRouteInformationParser, HostRouteInformationProvider,
+    InitialRouteWarning, MemoryRouteInformationProvider, MissingApplicationTitle,
+    NavigationNotification, NavigationNotificationKind, NavigationNotificationListener,
+    NavigationNotificationSubscription, NoopAuxiliaryViewHost, NoopWindowChromeSink,
+    PlatformRouteInformationProvider, RootBackButtonDispatcher, RouteHistoryTask, RouteInformation,
+    RouteInformationListener, RouteInformationParser, RouteInformationProvider,
+    RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router, RouterConfig,
+    RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription, RouterError,
+    RouterHistory, StringRouteInformationParser, Title, TitleController, TitleData, TitleError,
+    View, ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection,
+    ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription,
+    WidgetsApp, WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink,
     WindowController, WindowDelegate, WindowDragRegion, WindowHost, WindowOpenError,
     WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment, WindowRegistry,
     WindowResizeRegion, WindowScope, WindowScopeData, normalize_route_location,
@@ -273,6 +282,7 @@ pub use context_menu::{
     EditableTextContextMenuBuilder, TextContextMenu, TextSelectionToolbarAnchors,
     TextSelectionToolbarLayoutDelegate,
 };
+pub use copy_scope::CopyScope;
 pub use custom_layout::{
     CustomMultiChildLayout, CustomSingleChildLayout, Flow, FlowDelegate, FlowPaintError,
     FlowPaintingContext, IgnoreBaseline, LayoutChildError, LayoutChildId, LayoutId, LayoutRelayout,
@@ -283,7 +293,7 @@ pub use dismissible::{DismissDirection, DismissUpdateDetails, Dismissible};
 pub use display_feature_sub_screen::DisplayFeatureSubScreen;
 pub use drag_boundary::{DragBoundary, DragBoundaryDelegate, RectDragBoundary};
 pub use drag_drop::{
-    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
+    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, DragTargetMove, Draggable,
     DraggableDetails, LongPressDraggable,
 };
 #[doc(hidden)]
@@ -306,6 +316,7 @@ pub use explicit_animations::{
 };
 pub use fade_in_image::{FadeInImage, FadeInImageTransition};
 pub use feedback::Feedback;
+pub use field_binding::{FieldBinding, TextFieldBinding};
 pub use flutter_logo::{FlutterLogo, FlutterLogoLayout, FlutterLogoStyle};
 pub use flutter_logo_decoration::FlutterLogoDecoration;
 #[doc(hidden)]
@@ -395,11 +406,11 @@ pub use incular_image::{
     ImageResizeOptions, ImageStream, ImageStreamCompleter, MemoryImage, ResizeImage,
     ResizeImageKey, ResizeImagePolicy,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use incular_image::{
-    NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader, NetworkImageRequest,
-    NetworkImageResponse,
+    NetworkImage, NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
 pub use incular_layout::position_dependent_box;
 pub use incular_platform::autofill::AutofillContextAction;
 pub use incular_platform::{
@@ -415,10 +426,10 @@ pub use incular_rendering::{
 };
 pub use incular_rendering::{SelectionResult, SelectionUtils};
 pub use incular_scroll::{
-    ClampingScrollPhysics, FixedExtentSliverMetrics, PageMetrics, PageMetricsUpdate,
-    ScrollAnimation, ScrollAnimationCompletion, ScrollController, ScrollControllerError,
-    ScrollDragDetails, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
-    ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
+    ClampingScrollPhysics, FixedExtentSliverMetrics, ItemPosition, ItemScrollController,
+    ItemTarget, PageMetrics, PageMetricsUpdate, ScrollAnimation, ScrollAnimationCompletion,
+    ScrollController, ScrollControllerError, ScrollDragDetails, ScrollDriveMove, ScrollDriveSample,
+    ScrollMetrics, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,
     SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController, ViewportOffset,
@@ -426,6 +437,7 @@ pub use incular_scroll::{
 pub use incular_semantics::{
     AccessibilityFocusBlockType, SemanticValidationResult, SemanticsInputType,
 };
+pub use incular_svg::{SkippedFeature, SvgColors, SvgError, SvgFeature, SvgPicture};
 pub use incular_text::{
     BoxHeightStyle, BoxWidthStyle, FontFeature, FontVariation, FontWeight, Hyphens, IconData,
     IconDataProperty, RichText, StrutStyle, TextAlign, TextBaseline, TextEditingController,
@@ -556,8 +568,8 @@ pub use scrolling::SliverPaddingExtents;
 pub use scrolling::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EdgeDragScrollError, EdgeDragViewport,
-    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, KeyedSliver,
-    ListBody, ListView, NestedScrollView, NotificationListener,
+    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, IndexedSliver,
+    KeyedSliver, ListBody, ListView, NestedScrollView, NotificationListener,
     OverScrollHeaderStretchConfiguration, PageController, PageControllerError, PageReadError,
     PageView, PersistentHeaderBuilder, PersistentHeaderLayoutSettings,
     PersistentHeaderShowOnScreenConfiguration, PinnedHeaderSliver, ReorderItemProxyDecorator,
@@ -617,6 +629,7 @@ pub use stateful_builder::{
     DependencyEffect, MountedState, StateSetter, StateSetterError, StatefulBuilder,
 };
 pub use status_transition::StatusTransitionWidget;
+pub use svg::{Svg, SvgLoadError};
 pub use system_context_menu::SystemContextMenu;
 #[doc(hidden)]
 pub use system_context_menu::SystemContextMenuRequest;
@@ -637,6 +650,8 @@ pub use transient::{
     TransientPlacement, TransientPlacementInput, TransientPlacementMode, TransientPlacementResult,
     TransientSide, TransientSurfaceId, TransientSurfaceSnapshot, place_transient,
 };
+#[doc(hidden)]
+pub use tree::CreationSite;
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered,
     ConstraintOverflowDiagnostic, DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages,
@@ -653,6 +668,7 @@ pub use tree::{DisposableBuildContext, DisposableBuildContextError, RawGestureLa
 pub use tree::{
     FloatingCaretGeometry, StackParentData, TextEditingCallback, TextEditingCallbackError,
 };
+pub use tree::{LayoutError, WidgetSite};
 pub use tweens::{
     AlignmentDirectionalTween, AlignmentTween, BorderRadiusTween, BorderTween, BoxConstraintsTween,
     DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween, LerpTween,

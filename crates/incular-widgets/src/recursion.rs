@@ -163,6 +163,7 @@ enum InputSummary {
     },
     Trackpad(TrackpadGesture),
     Scroll(Offset),
+    PointerScroll(incular_core::PointerScrollEvent),
     Key(KeyState, Code),
     Text(&'static str, usize),
     Label(&'static str),
@@ -214,6 +215,7 @@ impl From<&InputEvent> for InputSummary {
             InputEvent::Scroll { delta } | InputEvent::ScrollAt { delta, .. } => {
                 Self::Scroll(delta)
             }
+            InputEvent::PointerScroll(scroll) => Self::PointerScroll(scroll),
             InputEvent::Key(ref key) => Self::Key(key.state, key.code),
             InputEvent::Text(ref text) => Self::Text("text_input", text.chars().count()),
             InputEvent::Ime(ImeEvent::Preedit { ref text, .. }) => {
@@ -276,6 +278,11 @@ impl fmt::Display for InputSummary {
                 event.phase()
             ),
             Self::Scroll(delta) => write!(f, "scroll({:.1}, {:.1})", delta.x, delta.y),
+            Self::PointerScroll(scroll) => write!(
+                f,
+                "pointer_scroll({:?}, device={}, {:.1}, {:.1}, scale={:?})",
+                scroll.kind, scroll.device, scroll.delta.x, scroll.delta.y, scroll.scale
+            ),
             Self::Key(state, code) => write!(f, "key({state:?}, {code:?})"),
             Self::Text(name, chars) => write!(f, "{name}(chars={chars})"),
             Self::Label(label) => f.write_str(label),

@@ -14,8 +14,9 @@ pub const GRANTED: i32 = 1 << 1;
 pub const APPROXIMATE: i32 = 1 << 2;
 /// Android suggests to explain the permission: the user denied it once.
 pub const EXPLAIN: i32 = 1 << 3;
-/// [`EXPLAIN`] was seen since the permission was last granted.
-pub const DENIED_BEFORE: i32 = 1 << 4;
+/// The user's last answer was final: Android suggested an explanation before
+/// the prompt, but no longer after it.
+pub const REFUSED: i32 = 1 << 4;
 /// No prompt exists, only the system settings: notifications before
 /// Android 13.
 pub const SETTINGS_ONLY: i32 = 1 << 5;
@@ -29,6 +30,8 @@ pub const fn permission_code(permission: Permission) -> Option<i32> {
         Permission::Microphone => Some(1),
         Permission::Location => Some(2),
         Permission::Notifications => Some(3),
+        Permission::Bluetooth => Some(4),
+        Permission::Motion => Some(5),
         _ => None,
     }
 }
@@ -41,6 +44,8 @@ pub const fn permission_from_code(code: i32) -> Option<Permission> {
         1 => Some(Permission::Microphone),
         2 => Some(Permission::Location),
         3 => Some(Permission::Notifications),
+        4 => Some(Permission::Bluetooth),
+        5 => Some(Permission::Motion),
         _ => None,
     }
 }
@@ -48,8 +53,9 @@ pub const fn permission_from_code(code: i32) -> Option<Permission> {
 /// Reads the flags Kotlin reports for `permission`.
 ///
 /// Android never says that it will not ask again. It stops suggesting an
-/// explanation then, as it does before the first prompt, so an earlier
-/// suggestion tells the two apart.
+/// explanation then, as it does before the first prompt, so Kotlin remembers
+/// which answer ended the suggestion. That is a guess: Android does not tell
+/// when the user has it ask again, in the settings.
 ///
 /// # Errors
 ///
@@ -73,7 +79,7 @@ pub fn permission_status(
         PermissionStatus::Denied {
             can_ask_again: true,
         }
-    } else if has(DENIED_BEFORE | SETTINGS_ONLY) {
+    } else if has(REFUSED | SETTINGS_ONLY) {
         PermissionStatus::Denied {
             can_ask_again: false,
         }
@@ -98,6 +104,13 @@ const fn declaration(permission: Permission) -> &'static str {
         Permission::Notifications => {
             "\"android.permission.POST_NOTIFICATIONS\" to `permissions` under [android] in \
              Incular.toml"
+        }
+        // The names differ by Android version.
+        Permission::Bluetooth => {
+            "`bluetooth`, with the reason to show the user, to [permissions] in Incular.toml"
+        }
+        Permission::Motion => {
+            "`motion`, with the reason to show the user, to [permissions] in Incular.toml"
         }
         _ => "its permission to `permissions` under [android] in Incular.toml",
     }

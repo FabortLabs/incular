@@ -12,7 +12,9 @@ use incular_core::{Color, Size};
 use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
+pub use crate::app_shell::connect_host_history;
 pub use crate::app_shell::follow_link;
+pub use crate::dx::modal::Modal;
 pub use crate::environment::ContentSensitivityDelivery;
 pub use crate::hero::{HeroFlights, RouteHeroes};
 pub use crate::navigation::ModalBarrierDismissScope;
@@ -21,6 +23,7 @@ pub use crate::recursion::FramePhase;
 pub use crate::tree::{
     DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
 };
+pub use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 
 pub use crate::media::{install_media_player_platform, media_players_follow_app_lifecycle};
 
@@ -138,6 +141,8 @@ pub use crate::selection::*;
 pub use crate::text_selection_handles::TextSelectionHandleEndpoint;
 #[doc(hidden)]
 pub use crate::transient::TransientPlacementOverride;
+#[cfg(debug_assertions)]
+pub use crate::tree::building_epoch;
 pub use crate::tree::{
     ActionId, AnimationRetargetBridge, Blend, Blur, BlurController, BoxFit, BuildContext,
     ButtonInk, ButtonSpec, ButtonState, ColorFilterController, ColorFiltered, DecoratedBox,
@@ -154,6 +159,7 @@ pub use crate::tree::{
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,
 };
+pub use crate::tree::{FrameDelegate, FrameGeometry, FrameTick};
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
 pub use crate::utilities::HostPerformanceOverlay;
@@ -548,6 +554,7 @@ pub fn action_policy(widget: &Widget) -> Option<ActionPolicy> {
 }
 
 impl From<ActionSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ActionSurface) -> Self {
         Widget::action_surface(value)
     }

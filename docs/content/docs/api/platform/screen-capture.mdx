@@ -1,0 +1,222 @@
+---
+title: Screen capture
+description: A live view of the screen, its frames, and screenshots on every platform.
+icon: ScreenShare
+---
+
+`incular::screen_capture` captures a screen or a window. Turn on the
+`screen-capture` feature of `incular`.
+
+| Call | Answer |
+| --- | --- |
+| `start()` | A running capture of what the user chooses |
+| `screenshot()` | One picture of it |
+| `start_with(options)`, `screenshot_with(options)` | The same with `CaptureOptions` |
+| `displays()` | The displays that an app may name itself |
+| `capabilities()` | What the platform can do, at once |
+
+```rust
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState, Effect};
+use incular::screen_capture::{self, ScreenCapture};
+
+fn main() {
+    let capture = Action::new(|()| screen_capture::start());
+    // Loads until the capture ends, which the user can do outside of the app.
+    let end = Action::new(|capture: ScreenCapture| capture.stopped());
+    let watcher = Effect::new({
+        let (capture, end) = (capture.clone(), end.clone());
+        move || {
+            if let ActionState::Ready(Some(running)) = capture.state() {
+                _ = end.dispatch(running);
+            }
+        }
+    });
+    let app = Application::new(move |_context| {
+        end.mount();
+        watcher.mount();
+        let has_ended = end.state().is_ready() || end.state().is_error();
+        let page: Widget = match capture.state() {
+            ActionState::Ready(Some(capture)) if !has_ended => capture.view().into(),
+            ActionState::Loading => Text::new("Choose what to share").into(),
+            // Nothing yet, the user closed the dialog, or the capture has ended.
+            _ => {
+                let start = capture.clone();
+                // Fails only when the window is closing.
+                GestureDetector::new(Text::new("Share the screen"))
+                    .on_tap(move || _ = start.dispatch(()))
+                    .into()
+            }
+        };
+        Directionality::new(TextDirection::Ltr, page).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+- The system asks the user what to capture. `None` means that they closed the
+  dialog, which is not an error.
+- There is no permission to ask for first, and nothing to declare. Only macOS
+  has one, for [a display that the app names](#without-a-dialog) and before
+  version 14.
+- Browsers open the dialog only during a click. Call `start` in the click
+  handler, not after an `await`, or it answers `NeedsUserGesture`.
+- `ScreenCapture` can be cloned. Dropping the last one ends the capture.
+- New frames repaint the view without a build or layout.
+
+## A capture
+
+| `ScreenCapture` | |
+| --- | --- |
+| `view()` | A widget with the picture and its aspect ratio |
+| `texture()` | The same picture for a `VideoView` of your own |
+| `frames()` | The frames, from the one on screen now, always the newest |
+| `stopped()` | Answers when the capture ends: `Ok` if the user or the app stopped it, `Unavailable` if the display that the app named was unplugged |
+
+Nothing moves on most screens for most of the time, and then there are no new
+frames. A slow reader misses frames instead of piling them up. Let go of each
+one soon, because the system has only a few buffers for them.
+
+```rust
+use incular::device::{self, DeviceFuture};
+use incular::screen_capture::ScreenCapture;
+
+/// Counts frames until the user stops the capture.
+pub fn count(capture: &ScreenCapture) -> DeviceFuture<u32> {
+    let mut frames = capture.frames();
+    device::spawn(async move {
+        let mut count = 0;
+        while let Some(frame) = frames.try_next().await? {
+            let pixels = frame.read().await?.to_rgba();
+            count += u32::from(!pixels.is_empty());
+        }
+        Ok(count)
+    })
+}
+```
+
+## A screenshot
+
+A `Screenshot` has its `image()` for an `Image` widget, its `rgba()` pixels and
+`to_png()` to save or send it.
+
+```rust
+use incular::device::DeviceError;
+use incular::screen_capture;
+
+pub async fn screen_as_png() -> Result<Option<Vec<u8>>, DeviceError> {
+    match screen_capture::screenshot().await? {
+        Some(screenshot) => screenshot.to_png().await.map(Some),
+        None => Ok(None),
+    }
+}
+```
+
+## Options
+
+| `CaptureOptions` | |
+| --- | --- |
+| `display(id)` | Captures this display without a dialog |
+| `without_pointer()` | Leaves the mouse pointer out |
+| `frame_rate(frames)` | The most frames a second: 30 by default |
+
+An option that the system cannot honor answers `Unsupported`. Ask
+`capabilities()` before you show a button for it.
+
+## Without a dialog
+
+Where `capabilities().choose_display` is supported, the app may name a display.
+macOS asks the user for its screen recording permission then. A refusal is
+`DeviceError::PermissionDenied`, and
+[`permissions::open_settings`](/docs/api/platform/permissions) is the way out.
+
+```rust
+use incular::device::DeviceError;
+use incular::screen_capture::{self, CaptureOptions, Screenshot};
+
+/// The main display where that is possible, or what the user chooses.
+pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
+    let mut options = CaptureOptions::new();
+    if screen_capture::capabilities().choose_display.is_supported()
+        && let Some(main) = screen_capture::displays().await?.first()
+    {
+        options = options.display(main.id());
+    }
+    screen_capture::screenshot_with(options).await
+}
+```
+
+## What each system does
+
+| System | Through | `start` captures | Can name a display | Can hide the pointer |
+| --- | --- | --- | --- | --- |
+| Android 8 and later | `MediaProjection` | what the user chooses | no | has none |
+| iOS 16 and later | ReplayKit | only your app | no | has none |
+| macOS 12.3 and later | ScreenCaptureKit | what the user chooses; before macOS 14 the main display | yes | yes |
+| Windows 10 1903 and later | Windows.Graphics.Capture | what the user chooses | yes | yes, from version 2004 |
+| Linux with Wayland | the ScreenCast portal and PipeWire | what the user chooses | no | yes |
+| Linux with X11 | the portal, or X11 itself | what the user chooses, or the main display | yes | yes |
+| Web | `getDisplayMedia` | what the user chooses | no | in browsers that offer it |
+
+- **Android** shows a notification for as long as an app captures the screen.
+  The service and the permissions for it are in your app's manifest as soon as
+  the feature is on, and Google Play asks about them in its console. A string
+  resource named `incular_screen_capture` replaces the notification's text. From
+  Android 13 on it appears only if the app may show
+  [notifications](/docs/api/platform/permissions); the system's own controls
+  always end a capture. One capture runs at a time.
+- **iPhones** let an app capture only itself, and stop when it leaves the
+  screen. `capabilities().other_apps` says so. When the user comes back and the
+  system has ended the capture meanwhile, `stopped()` answers.
+- **macOS** before 12.3 answers `Unsupported`. Before macOS 14 every capture
+  needs the permission.
+- **Windows** may draw a yellow border around what is captured. HDR content is
+  reduced to 8 bits a color.
+- **Browsers** on phones mostly cannot capture. The others want HTTPS or
+  `localhost`. A frame there is what is captured when it is drawn or read, so
+  read it at once to compare it with a later one. Once the app lets go of the
+  capture, reading answers `Unavailable`. While the user looks at another tab,
+  at most about one frame a second arrives, and fewer if the browser slows the
+  page down further.
+- **Linux** tells only in the call whether the desktop has a dialog, so
+  `capabilities()` may say `Unknown`.
+- Windows with [`SensitiveContent`](/docs/api/environment/sensitive-content) are
+  left out where the system can do that, or the app itself on macOS. On iPhones
+  the picture stands still meanwhile.
+- Sound is not captured.
+
+## Testing
+
+A `TestScreen` is the only screen there is until it is dropped. The test
+decides what is on it, and `capabilities()` says that all of it works. With
+`TestScreen::with_displays` the app may name one of them.
+
+```rust
+use incular::device::DeviceError;
+use incular::screen_capture::{self, TestScreen};
+use incular::video::{PhysicalSize, RgbLayout, VideoFrame};
+
+pub async fn can_share() -> Result<bool, DeviceError> {
+    Ok(screen_capture::start().await?.is_some())
+}
+
+#[tokio::test]
+async fn the_view_shows_the_screen() {
+    let test = TestScreen::new();
+    let capture = screen_capture::start().await.unwrap().unwrap();
+    let red = [255, 0, 0, 255];
+    let frame = VideoFrame::from_rgb(RgbLayout::Rgba, PhysicalSize::new(1, 1), red);
+    test.show(frame.unwrap());
+    assert!(capture.texture().latest().is_some());
+
+    test.stop(); // As the user does, in the system's controls.
+    assert_eq!(capture.stopped().await, Ok(()));
+}
+
+#[tokio::test]
+async fn the_user_closes_the_dialog() {
+    let _closed = screen_capture::fake(|request| request.cancel());
+    assert_eq!(can_share().await, Ok(false));
+}
+```
