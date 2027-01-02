@@ -44,8 +44,19 @@ assert_matches_image(&mut app, "hello");
   more or less of the pixels it crosses. An edge that moved by a pixel, or a
   thin line that vanished, does not match.
 
-Async timers (`incular::runtime::sleep`) and network requests keep real time.
-Give the app a stand-in for its services.
+Framework timers (`incular::runtime::sleep`) in tasks started by a TestApp
+follow its own clock. `advance` visits each timer deadline; settling is
+bounded even with a repeating timer. External I/O, Tokio timers used
+directly, and blocking work keep real time. Give the app a stand-in for its
+services.
+
+Pointer actions use the retained input pipeline: `drag`, `fling`,
+`long_press`, `double_tap`, `right_click`, `pinch` and their coordinate
+forms. A plain string finds exact text or a semantic label. Duplicate
+best matches are errors; use `Finder::key("id")`, `Finder::contains_text("part")`,
+`Finder::role(role)` or `Finder::text("Add").nth(1)`. `assert_accessible`
+checks the semantic tree's tap target size, labels and important leaf
+descriptions. It is a limited guideline check, not a full accessibility audit.
 
 `cargo incular test` reads the outcome of each check from the file named by
 `INCULAR_PICTURE_LOG`. Without the tool, `INCULAR_UPDATE_PICTURES=1 cargo test`

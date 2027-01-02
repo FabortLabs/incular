@@ -34,7 +34,8 @@ incular-assets = { workspace = true, features = ["inter"] }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 incular-platform = { workspace = true }
-incular-runtime = { workspace = true }
+incular-runtime = { workspace = true, features = ["testing"] }
+incular-semantics = { workspace = true }
 incular-text = { workspace = true }
 incular-wgpu = { workspace = true }
 incular-widgets = { workspace = true }

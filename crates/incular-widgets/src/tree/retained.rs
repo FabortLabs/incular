@@ -4036,6 +4036,52 @@ impl WidgetTree {
                 .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
         )
     }
+    /// On-demand visible geometry for headless pointer finders. This excludes
+    /// retained but unpainted children and clips the conservative world-space
+    /// box to the viewport and rectangular ancestor clip bounds. Shape edges
+    /// and overlapping siblings still use the ordinary pointer hit test.
+    #[doc(hidden)]
+    pub fn test_visible_bounds(&self, id: ElementId, viewport: Rect) -> Option<Rect> {
+        let mut current = self.render_id(id)?;
+        self.element_layout_size(id)?;
+        let mut bounds = self.element_bounds(id)?.intersection(viewport)?;
+        loop {
+            let node = self.renders.get(current.0)?;
+            if self.parks_hidden_child_paint(current, node.object.kind()) {
+                return None;
+            }
+            if self.view_space_overlay_roots.contains(&current) {
+                break;
+            }
+            let Some(parent) = node.parent else { break };
+            let parent_node = self.renders.get(parent.0)?;
+            if !super::painting::visible_paint_children(parent_node).contains(&current) {
+                return None;
+            }
+            let clips = match parent_node.object.kind() {
+                RenderKind::SliverViewport { .. } => true,
+                RenderKind::ClipRect { clip_behavior, .. }
+                | RenderKind::ClipRRect { clip_behavior, .. }
+                | RenderKind::ClipOval { clip_behavior, .. }
+                | RenderKind::ClipPath { clip_behavior, .. }
+                | RenderKind::FittedBox { clip_behavior, .. }
+                | RenderKind::IndexedStack { clip_behavior, .. } => *clip_behavior != Clip::None,
+                _ => false,
+            };
+            if clips {
+                let parent_bounds = self
+                    .element_for_render(parent)
+                    .and_then(|element| self.element_bounds(element))?;
+                bounds = bounds.intersection(parent_bounds)?;
+                if let Some(clip) = self.host_rect_paint_clip(parent) {
+                    bounds = bounds.intersection(clip)?;
+                }
+            }
+            current = parent;
+        }
+        (bounds.size.width > 0. && bounds.size.height > 0.).then_some(bounds)
+    }
+
     fn host_rect_paint_clip(&self, id: RenderObjectId) -> Option<Rect> {
         let render = self.renders.get(id.0)?;
         // Default ClipRect already agrees with the ancestor layout bounds.

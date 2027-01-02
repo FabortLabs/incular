@@ -193,7 +193,8 @@ pub mod testing {
     /// saved pictures that agree on every system.
     #[cfg(feature = "testing")]
     pub use incular_testing::{
-        Comparison, Picture, PictureCheck, Pictured, TestApp, Tolerance, assert_matches_image,
+        Comparison, Finder, Picture, PictureCheck, Pictured, TestApp, Tolerance,
+        assert_matches_image,
     };
 
     /// Evaluates the mounted view without asking the caller to supply pixels.

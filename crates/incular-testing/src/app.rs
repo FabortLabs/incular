@@ -12,13 +12,18 @@ use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
 };
 use incular_runtime::{
-    Application, BuildContext, RuntimeWake, Screenshot, SimulationError, simulated_key,
+    Application, BuildContext, RuntimeWake, Screenshot, TestClock, simulated_key,
 };
 use incular_wgpu::{GlyphHinting, WgpuRenderer};
 use incular_widgets::{Directionality, Widget};
+
+mod accessibility;
+mod finders;
+mod gestures;
+pub use finders::Finder;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Arc, Condvar, Mutex, PoisonError},
 };
@@ -42,6 +47,9 @@ const LONGEST_JOB: Duration = Duration::from_secs(30);
 const LONGEST_TASK: Duration = Duration::from_secs(1);
 /// How many frames in a row may each bring a change without any time passing.
 const LONGEST_CHAIN: u32 = 20;
+// Prevent hostile or accidentally tiny periodic virtual timers from creating
+// billions of headless frames in one settle/advance call.
+const MAX_VIRTUAL_TURNS: u32 = 32_768;
 
 /// An application that runs inside a test: no window, no event loop, and
 /// time that passes only when the test says so.
@@ -94,6 +102,7 @@ pub struct TestApp {
     natural: Option<Size>,
     wake: Arc<Wake>,
     now: Instant,
+    clock: TestClock,
     /// While the app runs.
     inside: Option<Inside>,
 }
@@ -129,6 +138,7 @@ impl TestApp {
             natural: None,
             wake: Arc::default(),
             now: time::now(),
+            clock: TestClock::default(),
             inside: None,
         }
     }
@@ -144,6 +154,7 @@ impl TestApp {
             self.asked = asked;
             self.settled = None;
         }
+        let _task_clock = self.clock.enter();
         self.inside = Some(Inside::enter(self.platform, self.now));
         let result = catch_unwind(AssertUnwindSafe(|| {
             let result = act(self);
@@ -275,7 +286,7 @@ impl TestApp {
     /// # Panics
     /// Panics if there is none, and lists the labels there are.
     #[track_caller]
-    pub fn tap(&mut self, label: &str) -> &mut Self {
+    pub fn tap(&mut self, label: impl Into<Finder>) -> &mut Self {
         let at = self.find(label);
         self.tap_at(center(at))
     }
@@ -321,7 +332,7 @@ impl TestApp {
     /// # Panics
     /// Panics if there is none, and lists the labels there are.
     #[track_caller]
-    pub fn hover(&mut self, label: &str) -> &mut Self {
+    pub fn hover(&mut self, label: impl Into<Finder>) -> &mut Self {
         let position = center(self.find(label));
         self.act([InputEvent::Pointer {
             phase: PointerPhase::Move,
@@ -335,7 +346,7 @@ impl TestApp {
     /// # Panics
     /// Panics if there is none, and lists the labels there are.
     #[track_caller]
-    pub fn scroll(&mut self, label: &str, delta: Offset) -> &mut Self {
+    pub fn scroll(&mut self, label: impl Into<Finder>, delta: Offset) -> &mut Self {
         let position = center(self.find(label));
         self.act([InputEvent::ScrollAt { position, delta }])
     }
@@ -356,54 +367,17 @@ impl TestApp {
         self.act([press(KeyState::Down), press(KeyState::Up)])
     }
 
-    /// Where the visible widget with this label is, in logical pixels.
-    ///
-    /// # Panics
-    /// Panics if there is none, and lists the labels there are.
-    #[track_caller]
-    pub fn find(&mut self, label: &str) -> Rect {
-        let found = self.inside(|app| {
-            app.ready();
-            let window = app.window();
-            match app.app().find_label(window, label) {
-                Ok(bounds) => Ok(bounds),
-                Err(SimulationError::ElementNotFound(_)) => {
-                    let labels: BTreeSet<String> =
-                        app.labels().into_iter().map(|(_, label)| label).collect();
-                    Err(format!(
-                        "nothing visible is labeled {label:?}; the labels are {labels:?}"
-                    ))
-                }
-                Err(error) => Err(format!("cannot look for {label:?}: {error}")),
-            }
-        });
-        found.unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    /// Whether a visible widget has this label.
-    pub fn shows(&mut self, label: &str) -> bool {
-        self.inside(|app| {
-            app.ready();
-            let window = app.window();
-            app.app().find_label(window, label).is_ok()
-        })
-    }
-
     /// Lets this much time pass, frame by frame, and holds the app at that
     /// moment, for a picture in the middle of an animation.
     ///
-    /// Timers of async tasks keep real time.
+    /// Framework sleep timers follow the same test clock; external I/O and
+    /// blocking work keep real time.
     pub fn advance(&mut self, duration: Duration) -> &mut Self {
         self.inside(|app| {
             app.mount();
             // Input that came just before starts its animations now.
             app.frame();
-            let end = time::now() + duration;
-            while let left = end.saturating_duration_since(time::now())
-                && !left.is_zero()
-            {
-                app.pass(left.min(FRAME));
-            }
+            app.elapse(duration);
             app.fit_window();
             app.settled = None;
             app.held = true;
@@ -432,8 +406,40 @@ impl TestApp {
         let (tasks_until, jobs_until) = (started + LONGEST_TASK, started + LONGEST_JOB);
         let mut end = time::now() + LONGEST_ANIMATION;
         let mut idle_turns = 0;
+        let mut ready_turns = 0;
+        let mut virtual_turns = 0;
         loop {
             self.frame();
+            // A virtual sleep does not wait on a real worker or spend the
+            // wall-clock task budget. Unlike external I/O, we know exactly
+            // when the next result may become available.
+            if self.clock.has_ready_work() {
+                ready_turns += 1;
+                if ready_turns > LONGEST_CHAIN {
+                    break;
+                }
+                continue;
+            }
+            ready_turns = 0;
+            if let Some(delay) = self.clock.next_timer() {
+                virtual_turns += 1;
+                assert!(
+                    virtual_turns <= MAX_VIRTUAL_TURNS,
+                    "too many virtual timer turns in one settle"
+                );
+                let left = end.saturating_duration_since(time::now());
+                if left.is_zero() {
+                    self.fit_window();
+                    break;
+                }
+                let step = if self.wants_frame() {
+                    delay.min(FRAME)
+                } else {
+                    delay
+                };
+                self.pass(step.min(left));
+                continue;
+            }
             // First, so that a spinner does not turn for as long as the work
             // that it stands for takes.
             let is_idle = self.pending_work() == (0, 0);
@@ -466,15 +472,56 @@ impl TestApp {
         let left = self.pending_work();
         self.settled == Some(left)
             && !self.wake.is_woken()
+            && !self.clock.has_ready_work()
             && !self.runtime(|runtime| runtime.has_unshown_changes())
     }
 
-    /// One frame later.
+    /// Advances the gesture/animation and task clocks together.
     fn pass(&mut self, by: Duration) {
         if let Some(inside) = &self.inside {
             inside.clock.advance(by);
         }
+        self.clock.advance(by);
         self.frame();
+    }
+
+    /// Timers may fire between display frame boundaries, including sequential
+    /// short sleeps. Pump ready tasks before moving to the next exact deadline.
+    fn elapse(&mut self, duration: Duration) {
+        let end = time::now() + duration;
+        let mut turns = 0;
+        loop {
+            turns += 1;
+            assert!(
+                turns <= MAX_VIRTUAL_TURNS,
+                "too many virtual timer turns in one advance"
+            );
+            for _ in 0..LONGEST_CHAIN {
+                if !self.clock.has_ready_work() {
+                    break;
+                }
+                self.frame();
+            }
+            assert!(
+                !self.clock.has_ready_work(),
+                "a headless task kept waking without waiting"
+            );
+            let left = end.saturating_duration_since(time::now());
+            if left.is_zero() {
+                break;
+            }
+            let until_frame = if self.wants_frame() {
+                left.min(FRAME)
+            } else {
+                left
+            };
+            let step = self
+                .clock
+                .next_timer()
+                .unwrap_or(until_frame)
+                .min(until_frame);
+            self.pass(step);
+        }
     }
 
     /// The app as it looks now, drawn off screen.
@@ -544,6 +591,16 @@ impl TestApp {
         self.mount();
         if !self.held && !self.is_settled() {
             self.settle_now();
+        }
+    }
+
+    // Like drawing, a query at a held timestamp must see mutations the test
+    // made after advance, without letting time pass.
+    fn ready_for_query(&mut self) {
+        self.ready();
+        if self.held {
+            self.frame();
+            self.fit_window();
         }
     }
 
@@ -645,6 +702,7 @@ impl TestApp {
     }
 
     fn frame(&mut self) {
+        self.clock.pump();
         self.app().process_runtime_work_at(time::now());
         let constraints = match self.size {
             Some(size) => Constraints::tight(size),
@@ -658,6 +716,13 @@ impl TestApp {
         app.note_presented(window, drawn.is_some());
         // No desktop is there to carry these out.
         drop(app.take_native_window_commands());
+        // Builders may have started a task during this frame. Register its
+        // sleep against this moment, before the test advances the clock.
+        if self.clock.pump() {
+            // An immediate completion started by the builder is delivered
+            // at this timestamp even when advance was zero.
+            self.app().process_runtime_work_at(time::now());
+        }
         self.collect_missing_glyphs();
     }
 
@@ -692,7 +757,10 @@ impl TestApp {
             _ => jobs_until,
         };
         while Instant::now() < until {
-            if self.wake.wait(Duration::from_millis(5)) || self.pending_work() != started {
+            if self.clock.has_ready_work()
+                || self.wake.wait(Duration::from_millis(5))
+                || self.pending_work() != started
+            {
                 return true;
             }
         }
@@ -713,17 +781,26 @@ impl TestApp {
         self.held = false;
         self.settled = None;
         let window = self.window();
-        self.app()
-            .handle_window_event(WindowEvent::platform(window, PlatformEvent::Input(event)));
+        self.app().handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::InputAt {
+                input: event,
+                time: time::now(),
+                embedder_id: 0,
+            },
+        ));
     }
 
     /// The semantic labels on screen, largest widget first.
     fn labels(&mut self) -> Vec<(Rect, String)> {
         let mut labels: Vec<(Rect, String)> = self.runtime(|runtime| {
-            runtime
-                .tree()
-                .semantics()
+            let tree = runtime.tree();
+            if tree.content_sensitivity() != incular_config::ContentSensitivity::NotSensitive {
+                return Vec::new();
+            }
+            tree.semantics()
                 .iter()
+                .filter(|(_, node)| !node.state.hidden && !node.state.obscured)
                 .filter_map(|(_, node)| Some((node.bounds, node.label.clone()?)))
                 .filter(|(_, label)| !label.trim().is_empty())
                 .collect()

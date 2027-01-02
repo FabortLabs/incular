@@ -26,6 +26,9 @@ mod environment;
 mod picture_capture;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use executor::TestClock;
 pub use executor::sleep;
 mod file_dialogs;
 mod flutter_accessibility_evaluation;

@@ -13,18 +13,31 @@ use crate::tasks::TaskFailure;
 
 pub(crate) type Completion<T> = Box<dyn FnOnce(Result<T, TaskFailure>) + Send>;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "testing")))]
 pub(crate) use native::{AbortHandle, Executor};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "testing")))]
 pub(crate) use web::{AbortHandle, Executor};
+
+#[cfg(feature = "testing")]
+mod test_clock;
+#[cfg(feature = "testing")]
+pub use test_clock::TestClock;
+#[cfg(feature = "testing")]
+pub(crate) use test_clock::{AbortHandle, Executor};
 
 /// Completes after `duration` on every target: a Tokio timer natively and a
 /// `setTimeout` in browsers.
 ///
 /// Await it inside work started through the application's spawner (for
 /// example [`RuntimeSpawner::spawn_into`](crate::RuntimeSpawner::spawn_into));
-/// natively it needs the Tokio runtime those tasks run on.
+/// natively it needs the Tokio runtime those tasks run on. Headless TestApp
+/// tasks instead follow that app's virtual clock when the testing feature is enabled.
 pub async fn sleep(duration: Duration) {
+    #[cfg(feature = "testing")]
+    if let Some(timer) = test_clock::virtual_sleep(duration) {
+        timer.await;
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     tokio::time::sleep(duration).await;
     #[cfg(target_arch = "wasm32")]

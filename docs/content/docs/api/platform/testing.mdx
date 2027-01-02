@@ -62,7 +62,11 @@ fn main() {
 | `font` | Adds a font. Text otherwise uses the bundled Inter, never the system's fonts |
 | `tap`, `hover`, `scroll` | Point at the widget with a label: its text, semantic label or placeholder |
 | `type_text`, `press`, `press_with` | Use the keyboard |
-| `find`, `shows` | Where a label is, and whether it is there |
+| `find`, `shows` | Where a unique visible target is, and whether it is there |
+| `drag`, `fling` | Move a primary contact in logical pixels, then stop or release with a velocity |
+| `long_press`, `double_tap`, `right_click` | Timed gestures through the normal recognizer |
+| `pinch` | Two touch contacts changing separation around the target |
+| `assert_accessible` | Check minimum tap targets, tap labels and important leaf descriptions |
 | `advance` | Lets time pass, and holds the app in the middle of an animation |
 | `settle` | Runs animations to their end and waits for images and tasks |
 
@@ -70,11 +74,63 @@ Actions and pictures settle the app first, so a test never waits or polls:
 image files and tasks report back, then animations run to their end. An
 animation that never ends, such as a spinner, runs for five seconds of the
 app's time after the last change and is always at the same point. Work on other
-threads has 30 seconds of real time to end, and async tasks one second.
+threads has 30 seconds of real time to end, and external async work one second.
+Framework `incular::runtime::sleep` in application-spawned tasks follows the
+same per-app test clock. `advance` visits timer deadlines exactly, including
+successive sleeps inside one display interval; settling drives virtual timers
+for at most the usual five seconds. Cancellation removes pending timers.
+External Tokio timers, network I/O and blocking work keep real time. Only
+TestApp-enabled builds include the deterministic executor.
 
 A test may use several apps: each has its own clock and platform, and all of
 them have the fonts that one added. On
 Android and iOS a tap is a finger's, so nothing is hovered.
+
+### Finding a target and gesturing
+
+A string is an exact text, semantic-label or placeholder finder. When two
+independent widgets have the same best-ranked label, the test fails rather
+than acting on the first arbitrary one. Use a unique key, semantic role,
+partial text or an explicit zero-based traversal index:
+
+```rust
+use incular::testing::{Finder, TestApp};
+use incular::prelude::*;
+use incular::widgets::HitTestBehavior;
+use std::time::Duration;
+
+#[test]
+fn opens_details() {
+    let opened = Signal::new(false);
+    let state = opened.clone();
+    let mut app = TestApp::new(move |_| {
+        let state = state.clone();
+        Widget::from(GestureDetector::new(SizedBox::expand())
+            .behavior(HitTestBehavior::Opaque)
+            .on_double_tap(move || { state.set(true); }))
+            .with_key("details")
+    }).size(240., 160.);
+    app.double_tap(Finder::key("details"));
+    assert!(opened.get_untracked());
+    app.advance(Duration::from_millis(100));
+}
+```
+
+`Finder::contains_text("part")` is case-sensitive and `Finder::role(role)`
+matches a semantic role. `Finder::text("Add").nth(1)` chooses the second
+best match in semantic traversal order, or element preorder for keys.
+Each gesture also has an `_at` form using logical coordinates.
+`drag(target, delta, duration)` pauses at the end to prevent an unintended
+fling; `fling(target, delta, speed)` releases at the requested logical-pixel
+speed. `pinch(target, scale, duration)` uses two touch contacts, even on
+desktop. The app's actual hit testing, recognizer thresholds and physics
+decide what happens. Headless tests do not inject OS input.
+
+`assert_accessible()` uses the laid-out accessibility graph with 44 logical
+pixel tap targets on Apple platforms and 48 elsewhere. It checks target
+size, tap labels and important leaf descriptions, not all WCAG criteria.
+Private views and obscured fields do not expose their labels or values in
+finder failure diagnostics.
 
 ## Picture tests
 
