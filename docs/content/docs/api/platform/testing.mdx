@@ -158,6 +158,55 @@ fn main() {
 in `crates/incular/tests/`. Native GUI scenarios still run locally before
 release; CI performs build checks.
 
+### Drive a window without blocking
+
+On the web, there is no separate UI thread to wait on with blocking
+`Simulation` calls. Use `Application::async_simulation()` on any target
+and await its commands instead. The same logical/physical coordinates,
+semantic labels, normalized keyboard events and window selection apply.
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let color = Signal::new(Color::BLACK);
+    let state = color.clone();
+    let app = Application::new(move |_| {
+        let color = state.clone();
+        GestureDetector::new(Widget::box_(Size::new(100.0, 100.0), state.get()))
+            .on_tap(move || { let _ = color.set(Color::WHITE); })
+            .into()
+    }).expect("valid application");
+    let simulation = app.async_simulation();
+    let _task = app.spawn(async move {
+        simulation.click_at(Offset::new(8.0, 8.0)).await?;
+        simulation.wait_for_frame().await
+    });
+    incular::run(app).expect("run application");
+}
+```
+
+An async command is enqueued on its first poll. The default timeout is 30
+seconds of real monotonic time; `with_timeout(Duration)` changes it without
+changing animation/test time (maximum portable duration is 2,147,483,647
+milliseconds). Dropping the unfinished future withdraws a
+request that has not been serviced, or stops waiting for its frame. It
+does not undo input already delivered. `press` and `type_into` are single
+UI commands, so cancellation cannot split the press into a down without an
+up or retarget text after an awaited focus operation. The primary pointer
+and explicit `key_down` / `key_up` calls retain their ordinary lifetimes.
+
+`wait_for_frame` completes on a presentation, not an elapsed delay.
+Native async `capture` waits for a capture admitted to its actual frame;
+an older capture in flight cannot satisfy a newer request. Browser
+full-window capture currently returns `SimulationError::Unsupported`:
+the asynchronous offscreen picture API is not a capture of the presented
+window and is never substituted for it. Blocking simulation calls are
+also Unsupported on browser targets. Mobile GPU resource queries return
+Unsupported until those hosts supply their maintenance hook. No platform device input or application
+outside this runtime is involved. Native synchronous `Simulation` remains
+available for worker-thread tests.
+
 ## Frame and performance diagnostics
 
 Frame and performance diagnostics are read from the runtime hub:

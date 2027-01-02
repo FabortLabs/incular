@@ -230,7 +230,9 @@ fn map_error(error: SimulationError) -> AutomationFailure {
         | SimulationError::FrameFailed(_) => AutomationFailure::WindowUnavailable,
         SimulationError::ElementNotFound(_) => AutomationFailure::ElementNotFound,
         SimulationError::InvalidInput(_) => AutomationFailure::InvalidInput,
-        SimulationError::CaptureUnavailable(_) => AutomationFailure::CaptureUnavailable,
+        SimulationError::CaptureUnavailable(_) | SimulationError::Unsupported(_) => {
+            AutomationFailure::CaptureUnavailable
+        }
         SimulationError::AppPanicked(_) => AutomationFailure::AppPanicked,
     }
 }
