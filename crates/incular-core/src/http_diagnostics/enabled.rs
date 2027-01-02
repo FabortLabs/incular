@@ -188,16 +188,27 @@ pub(super) struct Trace {
     start: Instant,
 }
 
+pub(super) fn is_active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
 pub(super) fn begin<'a>(
     scope: HttpScope,
     method: &str,
     url: &str,
     names: impl IntoIterator<Item = &'a str>,
 ) -> Option<Trace> {
-    if !ACTIVE.load(Ordering::Acquire) {
+    if !is_active() {
         return None;
     }
-    let observer = OBSERVER.try_lock().ok()?.as_ref()?.upgrade()?;
+    // Snapshot the current observer, then release the tiny lock before
+    // parsing, allocating or calling it. A concurrent request must not
+    // disappear merely because another thread was taking its snapshot.
+    let observer = OBSERVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()?
+        .upgrade()?;
     if !observer.active.load(Ordering::Acquire) {
         return None;
     }

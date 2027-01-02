@@ -12,13 +12,29 @@ and whether sensitive headers were present. The last 256 rows are retained.
 A failed or cancelled request remains visible; completion snapshots also work
 if a start packet was dropped by the bounded telemetry queue.
 
-The runtime owns no universal HTTP client. Incular observes requests through
-`NetworkAssetBundle` and its injected image HTTP adapter. These rows describe
-the adapter's logical request; an adapter's internal cache hits and redirect
-hops are not distinguishable from its response. Framework cache hits that
-bypass the adapter produce no row. To instrument other
-app clients (for example around a reqwest call), use this same API at the
-actual network attempt, not on a cache hit:
+The built-in native image client records one network-attempt row per prepared
+HTTP call to its transport, including each redirect and conditional
+revalidation. Memory and fresh disk cache hits, coalesced image requests and
+additional decoded sizes produce no extra rows unless they really fetch.
+A failed attempt followed by a stale disk fallback remains a failed attempt.
+A 304 and redirect responses consumed only for headers report zero bytes read;
+image decode errors do not turn a successful download into a transport error.
+Dropping an unfinished response marks that attempt cancelled; work cancelled
+before it reaches the transport has no attempt. Native blocking HTTP may
+finish or fail before it can observe application cancellation; the row reflects
+the actual transport outcome, not just the logical image lifecycle.
+
+On the web the browser owns the wire and its internal HTTP cache, redirects,
+preflights and cookies. A row is therefore explicitly an **adapter request**
+per Fetch invocation, not a count of actual packets or HTTP hops. It reports
+only the response status and headers the browser exposes.
+
+The runtime owns no universal HTTP client. Injected image HTTP clients and
+`NetworkAssetBundle` fetchers are logical adapter requests by default, because
+their caches and redirects are opaque. An adapter that instruments its own
+attempts can return true from `observes_http_attempts()` to suppress this outer
+row. To instrument other app clients (for example around a reqwest call),
+use the same API at the actual network attempt, not on a cache hit:
 
 ```rust
 use incular::core::http_diagnostics::HttpTrace;
@@ -66,7 +82,9 @@ the layer, DevTools prints a one-time hint.
 The local Console shows the app-written tracing message (bounded to 4 KiB),
 severity and target, not arbitrary structured field values. Obvious
 credential-shaped messages (such as Authorization, Cookie, Bearer or
-credential-bearing URL strings) are conservatively redacted. **App-written
+credential-bearing URL strings) are conservatively redacted. Raw ureq/ureq-proto transport trace messages are
+not copied into the local Console (even when forwarded through the log bridge),
+since they may include sensitive URL/header data. **App-written
 free text is untrusted and may still contain secrets**: this is not a general
 free-text privacy filter. Do not log credentials or private data, and check
 the local Console before copying it. Ordinary strict clients, exported

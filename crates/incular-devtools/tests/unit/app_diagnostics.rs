@@ -206,3 +206,47 @@ fn local_transport_task_is_also_excluded_without_formatting_its_message() {
     assert!(!trace.summary.contains("Developer message 23"));
     assert!(receiver.try_recv().is_err());
 }
+
+#[test]
+fn http_transport_debug_dumps_never_become_local_console_text() {
+    const SECRET: &str = "SYNTHETIC_PRIVATE_LOCATION_QUERY_823";
+    for local in [false, true] {
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        let queue = TelemetryQueue {
+            inner: sender,
+            dropped: Arc::new(AtomicU64::new(0)),
+            payload_bytes: Arc::new(AtomicUsize::new(0)),
+        };
+        let _capture = Capture::start(&queue, local);
+        let subscriber = tracing_subscriber::registry().with(DiagnosticsTracingLayer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::trace!(target: "ureq::run", status = 302, "Location: /private?raw={SECRET}");
+            tracing::trace!(target: "log", {"log.target" = "ureq_proto::client"}, "raw {SECRET}");
+            tracing::trace!(target: "log", {"log.target" = ?"unverified logger"}, "body {SECRET}");
+            tracing::info!(target: "tests::application", "ordinary public message");
+        });
+        for _ in 0..3 {
+            let entry = receiver.try_recv().unwrap();
+            assert!(matches!(entry.event, TargetEvent::Log { .. }));
+            assert!(
+                !serde_json::to_string(&entry.event)
+                    .unwrap()
+                    .contains(SECRET)
+            );
+        }
+        let entry = receiver.try_recv().unwrap();
+        if local {
+            let TargetEvent::ServiceEvent { kind, json } = entry.event else {
+                panic!("expected ordinary app-written message");
+            };
+            assert_eq!(
+                kind,
+                incular_devtools_protocol::http_activity::LOCAL_TRACING_EVENT
+            );
+            assert!(json.contains("ordinary public message"));
+        } else {
+            assert!(matches!(entry.event, TargetEvent::Log { .. }));
+        }
+        assert!(receiver.try_recv().is_err());
+    }
+}
