@@ -1738,6 +1738,8 @@ mod text_input_gating;
 mod text_logical_arrows;
 #[path = "text_long_press.rs"]
 mod text_long_press;
+#[path = "text_ranges.rs"]
+mod text_ranges;
 #[path = "text_selection_handles.rs"]
 mod text_selection_handles;
 #[path = "text_shortcuts.rs"]

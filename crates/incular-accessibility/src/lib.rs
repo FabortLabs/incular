@@ -12,10 +12,11 @@ use accesskit::{
 };
 use incular_core::compact_sort::CompactSort as _;
 use incular_core::{
-    Offset, Rect, Size,
+    Offset, Rect, Size, Transform,
     fast_hash::FastHashMap,
     time::{Duration, Instant},
 };
+mod text_ranges;
 use std::{
     borrow::Cow,
     collections::{HashSet, hash_map::Entry},
@@ -756,8 +757,6 @@ struct PublishedNode {
     /// One bit per [`SemanticActionKind`].
     actions: u32,
     custom_actions: Box<[CustomSemanticsActionId]>,
-    /// The value, where a native selection counts its characters.
-    selectable_text: Option<Box<str>>,
 }
 
 impl PublishedNode {
@@ -771,18 +770,13 @@ impl PublishedNode {
                 actions |= 1 << implicit as u32;
             }
         }
-        let mut published = Self {
+        Self {
             bounds: node.bounds,
             role: node.role,
             has_scroll_metrics: node.state.scroll_metrics.is_some(),
             actions,
             custom_actions: node.state.custom_actions.clone(),
-            selectable_text: None,
-        };
-        if published.supports(SemanticActionKind::SetSelection) {
-            published.selectable_text = node.value.as_deref().map(Box::from);
         }
-        published
     }
 
     const fn supports(&self, action: SemanticActionKind) -> bool {
@@ -805,6 +799,7 @@ pub struct AccessKitProjection {
     semantic_to_native: FastHashMap<SemanticNodeId, NodeId>,
     native_to_semantic: FastHashMap<NodeId, SemanticNodeId>,
     previous: FastHashMap<SemanticNodeId, PublishedNode>,
+    texts: FastHashMap<SemanticNodeId, text_ranges::PublishedText>,
     host: Option<HostProjection>,
     /// Native focus published by the last update.
     focus: NodeId,
@@ -844,6 +839,7 @@ impl AccessKitProjection {
             semantic_to_native: FastHashMap::default(),
             native_to_semantic: FastHashMap::default(),
             previous: FastHashMap::default(),
+            texts: FastHashMap::default(),
             host: None,
             focus: HOST_NODE_ID,
             synced_revision: None,
@@ -928,17 +924,29 @@ impl AccessKitProjection {
         tree: &SemanticsTree,
         scale_factor: f64,
     ) -> Option<NativeAccessibilityUpdate> {
-        self.sync_surface(tree, scale_factor, false)
+        self.sync_surface(tree, &(), scale_factor, false)
+    }
+
+    /// Like [`Self::sync`], and lets the reader walk the texts of `source` by
+    /// character, word and line.
+    pub fn sync_with_text(
+        &mut self,
+        tree: &SemanticsTree,
+        source: &dyn SemanticTextSource,
+        scale_factor: f64,
+    ) -> Option<NativeAccessibilityUpdate> {
+        self.sync_surface(tree, source, scale_factor, false)
     }
 
     /// Keeps the host root but withdraws descendants without requesting layout.
     pub fn sync_zero_surface(&mut self, scale_factor: f64) -> Option<NativeAccessibilityUpdate> {
-        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync_surface(tree, scale_factor, true))
+        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync_surface(tree, &(), scale_factor, true))
     }
 
     fn sync_surface(
         &mut self,
         tree: &SemanticsTree,
+        source: &dyn SemanticTextSource,
         scale_factor: f64,
         zero_surface: bool,
     ) -> Option<NativeAccessibilityUpdate> {
@@ -965,6 +973,7 @@ impl AccessKitProjection {
             && !visibility_changed
             && !announces
             && self.synced_revision == Some(revision)
+            && !self.texts_moved(source)
         {
             self.diagnostics.semantic_updates_skipped_unchanged = self
                 .diagnostics
@@ -1014,6 +1023,27 @@ impl AccessKitProjection {
             // sort key and the node reference through both subsequent passes.
             changed.push((native_id, semantic));
         }
+        for id in &removed {
+            self.previous.remove(id);
+        }
+        let texts = self.sync_texts(
+            tree,
+            source,
+            text_ranges::Force {
+                all: full,
+                place: rescaled,
+                scale_factor,
+            },
+        );
+        if !full {
+            for id in texts.owners {
+                if let Some(native_id) = self.semantic_to_native.get(&id).copied()
+                    && let Some(semantic) = tree.node(id)
+                {
+                    changed.push((native_id, semantic));
+                }
+            }
+        }
         let host_bounds = if zero_surface {
             Some(Rect::from_origin_size(Offset::ZERO, Size::ZERO))
         } else {
@@ -1036,7 +1066,12 @@ impl AccessKitProjection {
                     || host.bounds != host_bounds
                     || host.scale_factor != scale_factor
             });
-        if !full && changed.is_empty() && removed.is_empty() && !host_changed {
+        if !full
+            && changed.is_empty()
+            && removed.is_empty()
+            && texts.nodes.is_empty()
+            && !host_changed
+        {
             self.synced_revision = Some(revision);
             self.synced_removals = tree.diagnostics().nodes_removed;
             self.diagnostics.semantic_updates_skipped_unchanged = self
@@ -1071,12 +1106,11 @@ impl AccessKitProjection {
         }
         // Native ids are unique per node, so an unstable sort is deterministic here.
         changed.compact_sort_by_key(|&(native_id, _)| native_id.0);
+        changed.dedup_by_key(|(native_id, _)| *native_id);
         for &(native_id, semantic) in &changed {
-            nodes.push((
-                native_id,
-                self.accesskit_node(native_id, semantic, scale_factor),
-            ));
+            nodes.push((native_id, self.accesskit_node(semantic, scale_factor)));
         }
+        nodes.extend(texts.nodes);
         let focus = tree
             .focused_node()
             .and_then(|id| self.semantic_to_native.get(&id).copied())
@@ -1107,7 +1141,6 @@ impl AccessKitProjection {
                 .wrapping_add(removed.len() as u64);
         }
         for id in removed {
-            self.previous.remove(&id);
             if let Some(native) = self.semantic_to_native.remove(&id) {
                 self.native_to_semantic.remove(&native);
             }
@@ -1246,16 +1279,9 @@ impl AccessKitProjection {
             }
             Action::SetTextSelection if projected.supports(SemanticActionKind::SetSelection) => {
                 match request.data.as_ref() {
-                    Some(ActionData::SetTextSelection(selection))
-                        if selection.anchor.node == request.target_node
-                            && selection.focus.node == request.target_node =>
-                    {
-                        let text = projected.selectable_text.as_deref().unwrap_or_default();
-                        Some(SemanticAction::SetSelection {
-                            base: utf8_offset(text, selection.anchor.character_index),
-                            extent: utf8_offset(text, selection.focus.character_index),
-                        })
-                    }
+                    Some(ActionData::SetTextSelection(selection)) => self
+                        .selected_bytes(node, selection)
+                        .map(|(base, extent)| SemanticAction::SetSelection { base, extent }),
                     _ => None,
                 }
             }
@@ -1314,12 +1340,7 @@ impl AccessKitProjection {
         node
     }
 
-    fn accesskit_node(
-        &self,
-        native_id: NodeId,
-        semantic: &SemanticNode,
-        scale_factor: f64,
-    ) -> Node {
+    fn accesskit_node(&self, semantic: &SemanticNode, scale_factor: f64) -> Node {
         let mut node = Node::new(map_role(
             semantic.role,
             semantic.state.obscured,
@@ -1497,29 +1518,6 @@ impl AccessKitProjection {
                 }
             }
         }
-        if semantic.state.editable
-            && !semantic.state.obscured
-            && let Some(value) = semantic.value.as_deref()
-        {
-            node.set_character_lengths(
-                value
-                    .chars()
-                    .map(|character| character.len_utf8() as u8)
-                    .collect::<Vec<_>>(),
-            );
-            if let Some(selection) = semantic.state.selection {
-                node.set_text_selection(AccessKitSelection {
-                    anchor: TextPosition {
-                        node: native_id,
-                        character_index: character_offset(value, selection.base),
-                    },
-                    focus: TextPosition {
-                        node: native_id,
-                        character_index: character_offset(value, selection.extent),
-                    },
-                });
-            }
-        }
         for action in &semantic.actions {
             let native = if semantic.state.scroll_metrics.is_some() {
                 // AccessKit names the viewport's motion, while Flutter
@@ -1564,13 +1562,13 @@ impl AccessKitProjection {
                 node.add_action(Action::CustomAction);
             }
         }
-        node.set_children(
-            semantic
-                .children
-                .iter()
-                .filter_map(|child| self.semantic_to_native.get(child).copied())
-                .collect::<Vec<_>>(),
-        );
+        let mut children: Vec<_> = semantic
+            .children
+            .iter()
+            .filter_map(|child| self.semantic_to_native.get(child).copied())
+            .collect();
+        self.attach_text(semantic, &mut children, &mut node);
+        node.set_children(children);
         node
     }
 }
@@ -1733,18 +1731,4 @@ fn scroll_value(value: Option<&str>) -> (f64, f64) {
             .max(0.0)
     };
     (parse(offset), parse(maximum))
-}
-
-fn character_offset(text: &str, byte_offset: usize) -> usize {
-    let mut boundary = byte_offset.min(text.len());
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    text[..boundary].chars().count()
-}
-
-fn utf8_offset(text: &str, character_offset: usize) -> usize {
-    text.char_indices()
-        .nth(character_offset)
-        .map_or(text.len(), |(offset, _)| offset)
 }

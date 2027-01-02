@@ -34,8 +34,8 @@ use windows_sys as _;
 use {jni_sys as _, ndk_context as _};
 
 pub use boundary::{
-    LineBoundary, TextBoundaryKind, accessibility_word_cursor, is_layout_whitespace,
-    set_word_segmenter, word_boundary_at,
+    LineBoundary, TextBoundaryKind, accessibility_word_cursor, accessibility_word_starts,
+    grapheme_ends, is_layout_whitespace, set_word_segmenter, word_boundary_at,
 };
 pub use editing::{
     ComposingRange, EditableText, EditingSnapshot, FlutterTextEditingValue, FlutterTextSelection,

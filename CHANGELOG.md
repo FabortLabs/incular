@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Desktop screen readers read a field by character, word and line, and follow
+  the caret and the selection in it. Before, they got its text only as a whole.
+  The same goes for `Widget::selectable_text`. A character is what the user
+  sees as one, such as an emoji with its skin tone, and passwords stay in the
+  application. Nothing of this is worked out while no reader is running.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
