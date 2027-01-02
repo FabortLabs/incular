@@ -433,7 +433,8 @@
       "owner": "Shared constraints, alignment, insets, localization and application policies.",
       "support": "Available; writable invariant fields migrate in G.",
       "allowed_dependencies": [
-        "incular-core"
+        "incular-core",
+        "incular-messages"
       ],
       "path": "crates/incular-config",
       "evidence": "crates/incular-config/README.md"
@@ -617,9 +618,11 @@
     {
       "name": "incular-macros",
       "default_api_class": "application",
-      "owner": "Derives, and macros that check an app's files, for the facade.",
+      "owner": "Derives, `asset!` and `translations!`, which check an app's files, for the facade.",
       "support": "Available; applications use the macros through `incular`.",
-      "allowed_dependencies": [],
+      "allowed_dependencies": [
+        "incular-messages"
+      ],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"
     },
@@ -656,6 +659,15 @@
       ],
       "path": "crates/incular-material-icons",
       "evidence": "crates/incular-material-icons/README.md"
+    },
+    {
+      "name": "incular-messages",
+      "default_api_class": "backend",
+      "owner": "Parser and checks for translated message patterns.",
+      "support": "Available on every target; no dependencies.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-messages",
+      "evidence": "crates/incular-messages/README.md"
     },
     {
       "name": "incular-mobile",

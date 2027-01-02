@@ -140,9 +140,9 @@ Additional visual feature demos:
   scale, locale/direction, and runtime-resolved SafeArea padding.
 - `cargo run -p incular-undecorated-window-example` — a borderless native
   window created by setting `WindowOptions::decorations` to `false`.
-- `cargo run -p incular-localization-example` — ICU4X parent-locale
-  fallback, catalog selection, script directionality, and localized number/date
-  formatting.
+- `cargo run -p incular-localization-example` — texts from
+  `translations!` with plurals, ICU4X parent-locale fallback, script
+  directionality, and localized number/date formatting.
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.

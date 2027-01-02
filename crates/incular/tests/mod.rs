@@ -222,6 +222,8 @@ mod text_overflow_surface;
 mod theme_invalidation;
 #[path = "token_screens.rs"]
 mod token_screens;
+#[path = "translations.rs"]
+mod translations;
 #[path = "typed_form.rs"]
 mod typed_form;
 #[path = "typed_routes.rs"]

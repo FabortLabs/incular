@@ -2583,6 +2583,7 @@ dependencies = [
  "icu_plurals",
  "icu_provider",
  "incular-core",
+ "incular-messages",
  "js-sys",
  "thiserror 2.0.20",
  "wasm-bindgen",
@@ -3010,9 +3011,13 @@ dependencies = [
 name = "incular-macros"
 version = "0.1.6"
 dependencies = [
+ "incular-messages",
  "proc-macro2",
  "quote",
+ "serde",
+ "serde_json",
  "syn 2.0.119",
+ "toml",
 ]
 
 [[package]]
@@ -3058,6 +3063,10 @@ dependencies = [
  "incular",
  "incular-material",
 ]
+
+[[package]]
+name = "incular-messages"
+version = "0.1.6"
 
 [[package]]
 name = "incular-mobile"
@@ -3560,6 +3569,7 @@ dependencies = [
  "incular-macos",
  "incular-material",
  "incular-material-icons",
+ "incular-messages",
  "incular-mobile",
  "incular-navigation",
  "incular-package",
