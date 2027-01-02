@@ -53,6 +53,7 @@ mod links;
 #[cfg(feature = "media")]
 mod media;
 mod notifications;
+mod package_files;
 mod permissions;
 mod platform_views;
 mod system_chrome;
@@ -451,6 +452,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { package_files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();

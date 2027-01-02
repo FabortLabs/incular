@@ -2335,6 +2335,7 @@ name = "incular-android"
 version = "0.1.6"
 dependencies = [
  "incular-accessibility",
+ "incular-assets",
  "incular-config",
  "incular-core",
  "incular-mobile",
@@ -2379,7 +2380,10 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "incular-core",
+ "memmap2",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -2513,6 +2517,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "image",
+ "incular-assets",
  "incular-package",
  "semver",
  "serde",

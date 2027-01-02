@@ -100,7 +100,7 @@ plans and audits are input, not authority.
 - `incular-layout`: Layout algorithms over measured sizes; config values are exact re-exports.
 - `incular-linux`: Linux desktop entry and native services over the shared desktop host.
 - `incular-macos`: macOS desktop entry and native services over the shared desktop host.
-- `incular-macros`: Derive macros that expand to the facade's public API.
+- `incular-macros`: Derives, and macros that check an app's files, for the facade.
 - `incular-material`: Material presentation composed from controls and neutral widgets.
 - `incular-material-icons`: The Material icon set: the outlines and names of Flutter's `Icons`.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.

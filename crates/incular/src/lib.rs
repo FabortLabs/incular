@@ -26,6 +26,7 @@ pub mod foundation {
 pub use incular_gestures as gestures;
 pub use incular_image as image;
 pub use incular_layout as layout;
+pub use incular_macros::asset;
 #[cfg(feature = "material")]
 pub use incular_material as material;
 pub use incular_navigation as navigation;
@@ -272,6 +273,7 @@ pub mod prelude {
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
+    pub use incular_macros::asset;
     /// `#[derive(Routes)]` and `#[derive(RouteParam)]`, next to the traits.
     pub use incular_macros::{RouteParam, Routes};
     /// `#[derive(Store)]` and `#[derive(TypedForm)]`, next to the

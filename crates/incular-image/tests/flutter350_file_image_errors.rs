@@ -496,3 +496,32 @@ fn a_direct_empty_file_evicts_the_warm_key_before_reporting_the_error() {
     );
     assert!(matches!(warm.state(), ImageLoadState::Ready(_)));
 }
+
+/// Decoding on the UI thread would hold back frames.
+#[test]
+fn a_bundled_picture_is_decoded_by_the_worker_too() {
+    use incular_assets::{AssetBundle, MemoryAssetBundle};
+
+    let bundle: std::sync::Arc<dyn AssetBundle> =
+        std::sync::Arc::new(MemoryAssetBundle::new().with("a.png", PNG));
+    let provider = incular_image::ExactAssetImage::new("a.png").bundle(bundle);
+    let (worker, queue) = held_worker();
+    let _scope = worker.enter();
+
+    let stream = provider.resolve(&ImageConfiguration::empty());
+    assert!(matches!(stream.state(), ImageLoadState::Loading(_)));
+    complete_next_file_job(&queue);
+    assert!(matches!(stream.state(), ImageLoadState::Ready(_)));
+}
+
+#[test]
+fn a_missing_file_of_an_app_says_how_to_start_it() {
+    let ImageError::Io(error) = incular_image::AssetImage::new("assets/not there.png")
+        .load()
+        .unwrap_err()
+    else {
+        panic!("a missing file is an I/O error");
+    };
+    assert!(error.contains("not there.png"), "{error}");
+    assert!(error.contains("cargo run"), "{error}");
+}

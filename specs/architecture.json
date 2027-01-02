@@ -343,6 +343,7 @@
       "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-mobile",
@@ -616,8 +617,8 @@
     {
       "name": "incular-macros",
       "default_api_class": "application",
-      "owner": "Derive macros that expand to the facade's public API.",
-      "support": "Available; applications use the derives through `incular`.",
+      "owner": "Derives, and macros that check an app's files, for the facade.",
+      "support": "Available; applications use the macros through `incular`.",
       "allowed_dependencies": [],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"
@@ -1056,6 +1057,7 @@
       "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": [
+        "incular-assets",
         "incular-package"
       ]
     },

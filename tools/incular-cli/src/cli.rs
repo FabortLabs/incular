@@ -89,11 +89,15 @@ pub enum Command {
     /// Show the app `cargo incular` would build here, as Incular.toml and
     /// the package resolve.
     Info(InfoArgs),
+    /// List the files and fonts the app ships with, or copy them for a web
+    /// page.
+    Assets(AssetsArgs),
     /// List the Android devices and emulators, the iOS simulators and the
     /// browser an app can run in.
     Devices,
     /// Delete what this tool made for the app in target/incular: the Android,
-    /// iOS and web builds, and finished installers.
+    /// iOS and web builds, the desktop app with its files, and finished
+    /// installers.
     Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
@@ -487,6 +491,16 @@ pub struct UpdateArgs {
 
 #[derive(Debug, Args)]
 pub struct InfoArgs {
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct AssetsArgs {
+    /// Copy them to DIR/incular_assets, which a web page names in
+    /// `<meta name="incular-assets" content="incular_assets/">`.
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
     #[command(flatten)]
     pub which: AppSelection,
 }

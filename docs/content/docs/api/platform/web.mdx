@@ -118,6 +118,19 @@ callbacks.
 | `runner` | Shared by `desktop-host` and `web-host`, so one source runs in both |
 | `default-font` (on by default in `incular-web`) | Bundles Inter Regular and Bold; browsers expose no system fonts |
 
+## The app's files
+
+`cargo incular assets --out dist` copies the files and fonts that ship with the
+app into `dist/incular_assets`. The page names the directory, relative to itself:
+
+```html
+<meta name="incular-assets" content="incular_assets/">
+```
+
+The app starts when the files under `preload` and its fonts have arrived; for fonts
+it waits three seconds at most. See
+[Files & Fonts](/docs/api/content/app-files).
+
 ## Portable code
 
 - Use `incular::time::{Instant, SystemTime}`, which are `std::time` on native
