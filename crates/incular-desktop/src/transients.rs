@@ -490,6 +490,7 @@ impl TransientContext<'_> {
         }
 
         self.platform_services.align_resizes(&window, None);
+        let _ = self.platform_services.register_native_pen_window(&window);
         self.transient_native_ids.insert(key, native_id);
         self.transient_windows.insert(
             native_id,
@@ -581,6 +582,8 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.remove(&native_id) else {
             return;
         };
+        self.platform_services
+            .unregister_native_pen_window(&state.window);
         if let (Some(system), Some(parent_native_id)) =
             (self.window_system, self.native_ids.get(&key.owner).copied())
             && let Some(parent) = self.windows.get(&parent_native_id)
@@ -829,7 +832,34 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.get_mut(&native_id) else {
             return;
         };
+        self.platform_services
+            .reset_native_pen_window(&state.window);
+        let pen_events = state.input.pens.cancel(state.metrics);
         let events = state.input.cancel(state.metrics);
+        for event in pen_events.into_iter().chain(events.into_iter().flatten()) {
+            self.route_transient_platform_event(native_id, event);
+        }
+        self.sync_transient_cursor(native_id);
+    }
+
+    pub(super) fn handle_native_pen(
+        &mut self,
+        native_id: NativeWindowId,
+        event: crate::NativePenEvent,
+    ) {
+        let Some(state) = self.transient_windows.get_mut(&native_id) else {
+            return;
+        };
+        let events = state
+            .input
+            .pens
+            .translate(event, state.metrics, self.pointer_devices);
+        if events.iter().all(Option::is_none) {
+            return;
+        }
+        if let Some(parent) = self.transient_owner_native_id(native_id) {
+            self.note_window_input(parent, crate::input::InputKind::Stylus);
+        }
         for event in events.into_iter().flatten() {
             self.route_transient_platform_event(native_id, event);
         }

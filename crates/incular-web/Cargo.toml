@@ -103,6 +103,8 @@ web-sys = { workspace = true, features = [
     "Permissions",
     "PositionError",
     "PositionOptions",
+    "PointerEvent",
+    "MouseEvent",
     "Response",
     "StorageManager",
     "Url",

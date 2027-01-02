@@ -49,6 +49,8 @@ mod package_files;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
+mod pen;
+#[cfg(target_arch = "wasm32")]
 mod permissions;
 #[cfg(target_arch = "wasm32")]
 mod screen;
@@ -307,6 +309,7 @@ struct WebPlatformServices {
     first_frame_event_queued: std::cell::Cell<bool>,
     dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
+    pens: pen::Pens,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -327,6 +330,7 @@ impl WebPlatformServices {
             first_frame_event_queued: std::cell::Cell::new(false),
             dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
+            pens: pen::Pens::default(),
         }
     }
 
@@ -341,6 +345,39 @@ impl WebPlatformServices {
 impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
+    }
+
+    fn refine_advanced_input_capabilities(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        capabilities: &mut incular_platform::PlatformCapabilities,
+    ) {
+        if system == incular_platform::NativeWindowSystem::Web {
+            capabilities.advanced_input.stylus = if pen::supported() {
+                incular_platform::CapabilitySupport::Supported
+            } else {
+                incular_platform::CapabilitySupport::Unsupported
+            };
+        }
+    }
+
+    fn start_native_pen_input(&self, deliver: incular_desktop::NativePenSink) {
+        self.pens.start(deliver);
+    }
+
+    fn register_native_pen_window(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_platform::CapabilitySupport> {
+        Some(self.pens.register(window))
+    }
+
+    fn unregister_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.unregister(window.id());
+    }
+
+    fn reset_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.reset(window.id());
     }
 
     fn configure_window_attributes(
