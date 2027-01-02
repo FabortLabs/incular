@@ -166,6 +166,7 @@ pub(crate) struct Rendered {
     pub(crate) result: Result<FrameOutcome, RendererError>,
     gpu: Option<GpuFrameTimings>,
     capture: Option<Result<CapturedFrame, String>>,
+    async_capture: Option<u64>,
     #[cfg(feature = "devtools")]
     automation_capture: Option<u64>,
     sources: Vec<DrawSource>,
@@ -178,6 +179,7 @@ pub(crate) struct FrameRequests {
     deadline: Option<Instant>,
     resize: Option<PhysicalSize>,
     capture: bool,
+    async_capture: Option<u64>,
     #[cfg(feature = "devtools")]
     automation_capture: Option<u64>,
     present_unchanged: bool,
@@ -225,6 +227,7 @@ pub(crate) fn render_frame(
         // in flight when the request came must leave them pending.
         #[cfg(feature = "devtools")]
         automation_capture: requests.automation_capture,
+        async_capture: requests.async_capture,
         capture: (presented && requests.capture).then(|| {
             renderer
                 .take_capture()
@@ -566,6 +569,7 @@ impl HostSurface {
                 || application.local_simulation_capture_pending(self.id);
         }
         if requests.capture {
+            requests.async_capture = application.prepare_async_simulation_capture(self.id);
             // Host simulation waiters should receive the readback promptly.
             requests.deadline = None;
         }
@@ -685,12 +689,17 @@ impl HostSurface {
                     main_pass_us: timing.main_pass_us,
                 });
                 application.note_render_metrics(id, render_metrics(&stats), sample);
-                let capture = rendered.capture.map(|result| {
+                let mut capture = rendered.capture.map(|result| {
                     result.and_then(|frame| {
                         Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
                             .map_err(|error| error.to_string())
                     })
                 });
+                application.complete_async_simulation_capture(
+                    id,
+                    rendered.async_capture,
+                    &mut capture,
+                );
                 #[cfg(feature = "devtools")]
                 application.complete_simulation_capture_frame(
                     id,

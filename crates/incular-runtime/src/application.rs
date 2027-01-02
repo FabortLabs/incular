@@ -1853,6 +1853,17 @@ impl Application {
         Simulation::new(self.simulation_bridge.clone(), self.primary_window)
     }
 
+    /// Returns the non-blocking controller, including on a browser's only
+    /// thread. Native timeouts use the application's lazily started executor.
+    #[must_use]
+    pub fn async_simulation(&self) -> crate::AsyncSimulation {
+        crate::AsyncSimulation::new(
+            self.simulation(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.tokio_handle(),
+        )
+    }
+
     /// Runs `access` with one window's runtime, for tests and embedders that
     /// draw frames themselves. `None` when the window is gone or already in
     /// use further up the stack.

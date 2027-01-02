@@ -41,6 +41,15 @@ Winit only for newly queued UI-relevant work and coalesces bursts; the UI owner
 drains at most 128 messages per native turn. A wake alone never requests a
 frame—only an actual `Signal`/widget/compositor mutation does.
 
+Explicit in-process simulation has a non-blocking `Application::async_simulation()`
+handle. Its futures deliver the same retained UI input as native blocking
+Simulation, share the runtime's completion queue, and use the application's
+existing timers. Canceled queued work is discarded rather than injecting
+late input. Native async screenshot completion carries a submission cutoff;
+browser full-window capture is explicitly unsupported until presented-frame
+readback is asynchronous. No timer or additional worker starts for ordinary
+applications that never opt into async simulation.
+
 Use `cx.spawn` for a component-owned Tokio task and `cx.spawn_into` when a
 completion must update UI-local state. The future and its result are `Send`,
 but the completion callback runs solely on the UI thread and can therefore

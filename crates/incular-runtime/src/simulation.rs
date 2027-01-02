@@ -14,9 +14,13 @@ use incular_core::{
 use incular_platform::WindowId;
 use incular_semantics::{SemanticAction, SemanticActionKind};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+
+#[path = "simulation/async_api.rs"]
+mod async_api;
+use async_api::KeyAction;
+pub use async_api::{AsyncSimulation, AsyncSimulationKeyboard, AsyncSimulationMouse};
 
 const SIMULATION_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SIMULATION_REQUESTS_PER_TURN: usize = 64;
@@ -95,6 +99,9 @@ pub enum SimulationError {
     /// The target event loop did not service the request in time.
     #[error("the Incular simulation request timed out")]
     Timeout,
+    /// This operation cannot be provided by this target.
+    #[error("simulation operation unsupported: {0}")]
+    Unsupported(&'static str),
     /// The requested retained window no longer exists.
     #[error("simulation window {0} was not found")]
     WindowNotFound(WindowId),
@@ -120,7 +127,31 @@ pub enum SimulationError {
     AppPanicked(String),
 }
 
-type Reply<T> = mpsc::SyncSender<Result<T, SimulationError>>;
+type ResultValue<T> = Result<T, SimulationError>;
+pub(crate) enum Reply<T> {
+    Blocking(mpsc::SyncSender<ResultValue<T>>),
+    Async(tokio::sync::oneshot::Sender<ResultValue<T>>),
+}
+
+impl<T> Reply<T> {
+    fn send(self, result: ResultValue<T>) -> bool {
+        match self {
+            Self::Blocking(sender) => sender.send(result).is_ok(),
+            Self::Async(sender) => sender.send(result).is_ok(),
+        }
+    }
+
+    fn abandoned(&self) -> bool {
+        match self {
+            Self::Blocking(_) => false,
+            Self::Async(sender) => sender.is_closed(),
+        }
+    }
+
+    fn is_async(&self) -> bool {
+        matches!(self, Self::Async(_))
+    }
+}
 
 /// Coordinate space of a simulated pointer position.
 ///
@@ -190,6 +221,80 @@ pub(crate) enum SimulationRequest {
         window_id: WindowId,
         reply: Reply<GpuResourceSummary>,
     },
+    AsyncDeadline {
+        deadline: incular_core::time::Instant,
+        request: Box<SimulationRequest>,
+    },
+    AsyncTypeInto {
+        window_id: WindowId,
+        label: String,
+        text: String,
+        reply: Reply<()>,
+    },
+    AsyncKey {
+        window_id: WindowId,
+        keyboard: Arc<Mutex<KeyboardState>>,
+        action: KeyAction,
+        reply: Reply<()>,
+    },
+}
+
+impl SimulationRequest {
+    fn abandoned(&self) -> bool {
+        match self {
+            Self::Input { reply, .. }
+            | Self::ClickAt { reply, .. }
+            | Self::ClickLabel { reply, .. }
+            | Self::FocusLabel { reply, .. }
+            | Self::WaitForFrame { reply, .. }
+            | Self::AsyncTypeInto { reply, .. }
+            | Self::AsyncKey { reply, .. } => reply.abandoned(),
+            Self::ScaleFactor { reply, .. } => reply.abandoned(),
+            Self::Capture { reply, .. } => reply.abandoned(),
+            Self::GpuResources { reply, .. } => reply.abandoned(),
+            Self::AsyncDeadline { request, .. } => request.abandoned(),
+            #[cfg(feature = "devtools")]
+            Self::AutomationCapture { reply, .. } => reply.abandoned(),
+            #[cfg(feature = "devtools")]
+            Self::AutomationWaitForFrame { reply, .. } => reply.abandoned(),
+            #[cfg(feature = "devtools")]
+            Self::AutomationDeadline { request, .. } => request.abandoned(),
+        }
+    }
+
+    fn fail(self, error: SimulationError) {
+        match self {
+            Self::Input { reply, .. }
+            | Self::ClickAt { reply, .. }
+            | Self::ClickLabel { reply, .. }
+            | Self::FocusLabel { reply, .. }
+            | Self::WaitForFrame { reply, .. }
+            | Self::AsyncTypeInto { reply, .. }
+            | Self::AsyncKey { reply, .. } => {
+                reply.send(Err(error));
+            }
+            Self::ScaleFactor { reply, .. } => {
+                reply.send(Err(error));
+            }
+            Self::Capture { reply, .. } => {
+                reply.send(Err(error));
+            }
+            Self::GpuResources { reply, .. } => {
+                reply.send(Err(error));
+            }
+            Self::AsyncDeadline { request, .. } => request.fail(error),
+            #[cfg(feature = "devtools")]
+            Self::AutomationCapture { reply, .. } => {
+                reply.send(Err(error));
+            }
+            #[cfg(feature = "devtools")]
+            Self::AutomationWaitForFrame { reply, .. } => {
+                reply.send(Err(error));
+            }
+            #[cfg(feature = "devtools")]
+            Self::AutomationDeadline { request, .. } => request.fail(error),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -200,9 +305,10 @@ struct RecordedPanic {
 }
 
 pub(crate) struct SimulationBridge {
-    sender: mpsc::Sender<SimulationRequest>,
+    // Admission and shutdown share the same lock; no request can slip
+    // into the receiver after shutdown has drained it.
+    sender: Mutex<Option<mpsc::Sender<SimulationRequest>>>,
     wake: Mutex<Option<Arc<dyn super::RuntimeWake>>>,
-    accepting: AtomicBool,
     /// The message of a panic on the application's UI thread.
     panic: Arc<Mutex<RecordedPanic>>,
 }
@@ -257,9 +363,8 @@ impl SimulationBridge {
         let panic = Arc::new(Mutex::new(RecordedPanic::default()));
         let _ = PANIC_SLOTS.try_with(|slots| slots.borrow_mut().push(Arc::downgrade(&panic)));
         Self {
-            sender,
+            sender: Mutex::new(Some(sender)),
             wake: Mutex::new(None),
-            accepting: AtomicBool::new(true),
             panic,
         }
     }
@@ -290,17 +395,23 @@ impl SimulationBridge {
         if !remote && let Some(error) = self.panicked() {
             return Err(error);
         }
-        if !self.accepting.load(Ordering::Acquire) {
-            return Err(SimulationError::Disconnected);
+        {
+            let sender = self.sender.lock().expect("simulation admission mutex");
+            sender
+                .as_ref()
+                .ok_or(SimulationError::Disconnected)?
+                .send(request)
+                .map_err(|_| SimulationError::Disconnected)?;
         }
-        self.sender
-            .send(request)
-            .map_err(|_| SimulationError::Disconnected)?;
+        self.wake();
+        Ok(())
+    }
+
+    fn wake(&self) {
         let wake = self.wake.lock().expect("simulation wake mutex").clone();
         if let Some(wake) = wake {
             wake.wake();
         }
-        Ok(())
     }
 
     pub(crate) fn set_wake(&self, wake: Arc<dyn super::RuntimeWake>) {
@@ -308,12 +419,17 @@ impl SimulationBridge {
     }
 
     pub(crate) fn stop(&self) {
-        self.accepting.store(false, Ordering::Release);
+        drop(
+            self.sender
+                .lock()
+                .expect("simulation admission mutex")
+                .take(),
+        );
     }
 }
 
 #[derive(Default)]
-struct KeyboardState {
+pub(crate) struct KeyboardState {
     modifiers: Modifiers,
     pressed: HashSet<Code>,
 }
@@ -326,9 +442,10 @@ struct KeyboardState {
 /// through maintenance, close, or shutdown instead.
 #[derive(Default)]
 pub(crate) struct SimulationWaiters {
-    frame: HashMap<WindowId, Vec<mpsc::SyncSender<Result<(), SimulationError>>>>,
-    capture: HashMap<WindowId, Vec<mpsc::SyncSender<Result<Screenshot, SimulationError>>>>,
-    gpu: HashMap<WindowId, Vec<mpsc::SyncSender<Result<GpuResourceSummary, SimulationError>>>>,
+    frame: HashMap<WindowId, Vec<Reply<()>>>,
+    capture: HashMap<WindowId, Vec<CaptureWaiter>>,
+    gpu: HashMap<WindowId, Vec<Reply<GpuResourceSummary>>>,
+    next_async_capture: u64,
     #[cfg(feature = "devtools")]
     automation_capture: HashMap<WindowId, (u64, Reply<Screenshot>)>,
     #[cfg(feature = "devtools")]
@@ -337,15 +454,23 @@ pub(crate) struct SimulationWaiters {
     automation_frame: HashMap<WindowId, Vec<Reply<()>>>,
 }
 
+struct CaptureWaiter {
+    reply: Reply<Screenshot>,
+    // None is the unchanged native blocking contract. Async waiters have
+    // a monotonically increasing admission ID, tagged at frame submission.
+    admission: Option<u64>,
+}
+
 impl SimulationWaiters {
     fn settle<T: Clone>(
-        waiters: &mut HashMap<WindowId, Vec<mpsc::SyncSender<Result<T, SimulationError>>>>,
+        waiters: &mut HashMap<WindowId, Vec<Reply<T>>>,
         window_id: WindowId,
         result: Result<T, SimulationError>,
     ) {
         let Some(mut pending) = waiters.remove(&window_id) else {
             return;
         };
+        pending.retain(|reply| !reply.abandoned());
         let Some(last) = pending.pop() else {
             return;
         };
@@ -364,7 +489,7 @@ impl SimulationWaiters {
         }
         self.frame
             .get(&window_id)
-            .is_some_and(|waiters| !waiters.is_empty())
+            .is_some_and(|waiters| waiters.iter().any(|reply| !reply.abandoned()))
     }
 
     /// Reports whether a simulator is waiting for a capture.
@@ -374,34 +499,113 @@ impl SimulationWaiters {
         if self.automation_capture.contains_key(&window_id) {
             return true;
         }
-        self.capture.contains_key(&window_id)
+        self.local_capture_pending(window_id)
+    }
+
+    fn local_capture_pending(&self, window_id: WindowId) -> bool {
+        self.capture
+            .get(&window_id)
+            .is_some_and(|waiters| waiters.iter().any(|waiter| !waiter.reply.abandoned()))
+    }
+
+    fn blocking_capture_pending(&self, window_id: WindowId) -> bool {
+        self.capture
+            .get(&window_id)
+            .is_some_and(|waiters| waiters.iter().any(|waiter| waiter.admission.is_none()))
+    }
+
+    fn capture_cutoff(&self, window_id: WindowId) -> Option<u64> {
+        self.capture
+            .get(&window_id)?
+            .iter()
+            .filter(|waiter| !waiter.reply.abandoned())
+            .filter_map(|waiter| waiter.admission)
+            .max()
+    }
+
+    fn complete_captures(
+        &mut self,
+        window_id: WindowId,
+        cutoff: Option<u64>,
+        result: ResultValue<Screenshot>,
+    ) {
+        let Some(mut waiters) = self.capture.remove(&window_id) else {
+            return;
+        };
+        waiters.retain(|waiter| !waiter.reply.abandoned());
+        if cutoff.is_none() && waiters.iter().all(|waiter| waiter.admission.is_none()) {
+            // Keep the original blocking-only path allocation-free.
+            let Some(last) = waiters.pop() else { return };
+            for waiter in waiters {
+                waiter.reply.send(result.clone());
+            }
+            last.reply.send(result);
+            return;
+        }
+        let mut pending = Vec::new();
+        let mut replies = Vec::new();
+        for waiter in waiters {
+            let eligible = match (cutoff, waiter.admission) {
+                (None, None) => true,
+                (Some(cutoff), Some(admission)) => admission <= cutoff,
+                _ => false,
+            };
+            if eligible {
+                replies.push(waiter.reply);
+            } else {
+                pending.push(waiter);
+            }
+        }
+        if !pending.is_empty() {
+            self.capture.insert(window_id, pending);
+        }
+        Self::deliver(replies, result);
+    }
+
+    fn deliver<T: Clone>(mut replies: Vec<Reply<T>>, result: ResultValue<T>) {
+        let Some(last) = replies.pop() else { return };
+        for reply in replies {
+            reply.send(result.clone());
+        }
+        last.send(result);
+    }
+
+    fn fail_captures(&mut self, window_id: WindowId, error: SimulationError) {
+        if let Some(waiters) = self.capture.remove(&window_id) {
+            for waiter in waiters {
+                waiter.reply.send(Err(error.clone()));
+            }
+        }
     }
 
     /// Registers a frame waiter enlisted by simulation request handling.
-    pub(crate) fn insert_frame(
-        &mut self,
-        window_id: WindowId,
-        reply: mpsc::SyncSender<Result<(), SimulationError>>,
-    ) {
-        self.frame.entry(window_id).or_default().push(reply);
+    pub(crate) fn insert_frame(&mut self, window_id: WindowId, reply: Reply<()>) {
+        let waiters = self.frame.entry(window_id).or_default();
+        waiters.retain(|reply| !reply.abandoned());
+        waiters.push(reply);
     }
 
     /// Registers a capture waiter enlisted by simulation request handling.
-    pub(crate) fn insert_capture(
-        &mut self,
-        window_id: WindowId,
-        reply: mpsc::SyncSender<Result<Screenshot, SimulationError>>,
-    ) {
-        self.capture.entry(window_id).or_default().push(reply);
+    pub(crate) fn insert_capture(&mut self, window_id: WindowId, reply: Reply<Screenshot>) {
+        let admission = if reply.is_async() {
+            self.next_async_capture = self
+                .next_async_capture
+                .checked_add(1)
+                .expect("simulation capture identity exhausted");
+            Some(self.next_async_capture)
+        } else {
+            None
+        };
+        let waiters = self.capture.entry(window_id).or_default();
+        waiters.retain(|waiter| !waiter.reply.abandoned());
+        waiters.push(CaptureWaiter { reply, admission });
     }
 
     /// Registers a GPU-resource waiter enlisted by simulation request handling.
-    pub(crate) fn insert_gpu(
-        &mut self,
-        window_id: WindowId,
-        reply: mpsc::SyncSender<Result<GpuResourceSummary, SimulationError>>,
-    ) {
-        self.gpu.entry(window_id).or_default().push(reply);
+    pub(crate) fn insert_gpu(&mut self, window_id: WindowId, reply: Reply<GpuResourceSummary>) {
+        let waiters = self.gpu.entry(window_id).or_default();
+        waiters.retain(|reply| !reply.abandoned());
+        waiters.push(reply);
     }
 
     /// Completes simulator waiters after the native renderer has presented a
@@ -420,9 +624,9 @@ impl SimulationWaiters {
         #[cfg(feature = "devtools")]
         Self::settle(&mut self.automation_frame, window_id, Ok(()));
         if let Some(result) = capture {
-            Self::settle(
-                &mut self.capture,
+            self.complete_captures(
                 window_id,
+                None,
                 result.map_err(SimulationError::CaptureUnavailable),
             );
         }
@@ -439,7 +643,7 @@ impl SimulationWaiters {
         if let Some((_, reply)) = self.automation_capture.remove(&window_id) {
             let _ = reply.send(Err(capture_error.clone()));
         }
-        Self::settle(&mut self.capture, window_id, Err(capture_error));
+        self.fail_captures(window_id, capture_error);
     }
 
     /// Fails all three waiter kinds when a window closes or the
@@ -453,7 +657,7 @@ impl SimulationWaiters {
         if let Some((_, reply)) = self.automation_capture.remove(&window_id) {
             let _ = reply.send(Err(error.clone()));
         }
-        Self::settle(&mut self.capture, window_id, Err(error.clone()));
+        self.fail_captures(window_id, error.clone());
         // Resource queries hold no frame debt: closing settles them here,
         // through the same close/shutdown paths as every other waiter, so
         // no maintenance pass is needed to release them.
@@ -469,7 +673,11 @@ impl SimulationWaiters {
     /// Windows holding GPU-resource waiters, for liveness filtering by
     /// the caller: liveness lives in the window registry, not here.
     pub(crate) fn gpu_windows(&self) -> Vec<WindowId> {
-        self.gpu.keys().copied().collect()
+        self.gpu
+            .iter()
+            .filter(|(_, replies)| replies.iter().any(|reply| !reply.abandoned()))
+            .map(|(window, _)| *window)
+            .collect()
     }
 
     /// Releases one window's GPU-resource waiters for out-of-band
@@ -722,8 +930,13 @@ impl Simulation {
         &self,
         build: impl FnOnce(Reply<T>) -> SimulationRequest,
     ) -> Result<T, SimulationError> {
+        if cfg!(target_arch = "wasm32") {
+            return Err(SimulationError::Unsupported(
+                "blocking Simulation on a browser; use Application::async_simulation",
+            ));
+        }
         let (sender, receiver) = mpsc::sync_channel(1);
-        let request = build(sender);
+        let request = build(Reply::Blocking(sender));
         let timeout = SIMULATION_REPLY_TIMEOUT;
         #[cfg(feature = "devtools")]
         let (request, timeout) = if let Some(deadline) = self.automation_deadline {
@@ -901,45 +1114,12 @@ impl SimulationKeyboard {
         explicit_key: Option<KeyboardKey>,
         code: Code,
     ) -> Result<(), SimulationError> {
-        let (key, modifiers, location, repeat, was_pressed) = {
-            let mut keyboard = self
-                .simulation
-                .keyboard
-                .lock()
-                .expect("simulation keyboard mutex");
-            let was_pressed = keyboard.pressed.contains(&code);
-            if state.is_down() {
-                if let Some(modifier) = modifier_for_code(code) {
-                    keyboard.modifiers.insert(modifier);
-                }
-                keyboard.pressed.insert(code);
-            }
-            let values = (
-                explicit_key.unwrap_or_else(|| logical_key(code)),
-                keyboard.modifiers,
-                location_for_code(code),
-                state.is_down() && was_pressed,
-                was_pressed,
-            );
-            if state.is_up() {
-                // Key-up carries the modifier as pressed, then the local
-                // simulator state releases it after the event is delivered.
-                keyboard.pressed.remove(&code);
-                if let Some(modifier) = modifier_for_code(code) {
-                    keyboard.modifiers.remove(modifier);
-                }
-            }
-            values
-        };
-        let event = KeyboardEvent {
-            state,
-            key,
-            code,
-            location,
-            modifiers,
-            repeat,
-            is_composing: false,
-        };
+        let (event, was_pressed) = self
+            .simulation
+            .keyboard
+            .lock()
+            .expect("simulation keyboard mutex")
+            .prepare(state, explicit_key, code);
         let result = self.simulation.input(InputEvent::Key(event));
         if result.is_err() {
             // Keep local key state usable after a disconnected/failed request.
@@ -948,16 +1128,53 @@ impl SimulationKeyboard {
                 .keyboard
                 .lock()
                 .expect("simulation keyboard mutex");
-            if state.is_down() {
-                if !was_pressed {
-                    keyboard.pressed.remove(&code);
-                }
-            } else {
-                keyboard.pressed.insert(code);
-            }
-            keyboard.modifiers = modifiers_for_pressed(&keyboard.pressed);
+            keyboard.rollback(state, code, was_pressed);
         }
         result
+    }
+}
+
+impl KeyboardState {
+    fn prepare(
+        &mut self,
+        state: KeyState,
+        explicit_key: Option<KeyboardKey>,
+        code: Code,
+    ) -> (KeyboardEvent, bool) {
+        let was_pressed = self.pressed.contains(&code);
+        if state.is_down() {
+            if let Some(modifier) = modifier_for_code(code) {
+                self.modifiers.insert(modifier);
+            }
+            self.pressed.insert(code);
+        }
+        let event = KeyboardEvent {
+            state,
+            key: explicit_key.unwrap_or_else(|| logical_key(code)),
+            code,
+            location: location_for_code(code),
+            modifiers: self.modifiers,
+            repeat: state.is_down() && was_pressed,
+            is_composing: false,
+        };
+        if state.is_up() {
+            self.pressed.remove(&code);
+            if let Some(modifier) = modifier_for_code(code) {
+                self.modifiers.remove(modifier);
+            }
+        }
+        (event, was_pressed)
+    }
+
+    fn rollback(&mut self, state: KeyState, code: Code, was_pressed: bool) {
+        if state.is_down() {
+            if !was_pressed {
+                self.pressed.remove(&code);
+            }
+        } else {
+            self.pressed.insert(code);
+        }
+        self.modifiers = modifiers_for_pressed(&self.pressed);
     }
 }
 
@@ -1121,10 +1338,13 @@ impl Application {
         for _ in 0..MAX_SIMULATION_REQUESTS_PER_TURN {
             let request = match self.simulation_receiver.try_recv() {
                 Ok(request) => request,
-                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => return,
             };
             self.handle_simulation_request(request);
         }
+        // Native event loops can coalesce many requests into one wake. A
+        // bounded turn must not strand the commands behind the batch limit.
+        self.simulation_bridge.wake();
     }
 
     fn handle_simulation_request(&mut self, request: SimulationRequest) {
@@ -1236,6 +1456,43 @@ impl Application {
                     self.handle_simulation_request(*request);
                 }
             }
+            SimulationRequest::AsyncDeadline { deadline, request } => {
+                if request.abandoned() {
+                    return;
+                }
+                if incular_core::time::Instant::now() >= deadline {
+                    request.fail(SimulationError::Timeout);
+                } else if let Some(error) = self.simulation_bridge.panicked() {
+                    request.fail(error);
+                } else {
+                    self.handle_simulation_request(*request);
+                }
+            }
+            SimulationRequest::AsyncTypeInto {
+                window_id,
+                label,
+                text,
+                reply,
+            } => {
+                let result = self
+                    .simulation_focus_label(window_id, &label)
+                    .and_then(|_| self.ensure_simulation_layout(window_id))
+                    .and_then(|_| {
+                        self.dispatch_simulation_input(window_id, InputEvent::Text(text))
+                    });
+                reply.send(result);
+            }
+            SimulationRequest::AsyncKey {
+                window_id,
+                keyboard,
+                action,
+                reply,
+            } => {
+                let result = self
+                    .ensure_simulation_layout(window_id)
+                    .and_then(|_| self.dispatch_async_key(window_id, &keyboard, action));
+                reply.send(result);
+            }
             SimulationRequest::GpuResources { window_id, reply } => {
                 // Deliberately no frame request: resource observation must
                 // not present. The native adapter fulfills pending queries
@@ -1245,6 +1502,48 @@ impl Application {
                 } else {
                     let _ = reply.send(Err(SimulationError::WindowNotFound(window_id)));
                 }
+            }
+        }
+    }
+
+    fn dispatch_async_key(
+        &mut self,
+        window_id: WindowId,
+        keyboard: &Mutex<KeyboardState>,
+        action: KeyAction,
+    ) -> Result<(), SimulationError> {
+        let mut send = |state, key, code| {
+            let (event, was_pressed) = keyboard
+                .lock()
+                .expect("simulation keyboard mutex")
+                .prepare(state, key, code);
+            let result = self.dispatch_simulation_input(window_id, InputEvent::Key(event));
+            if result.is_err() {
+                keyboard
+                    .lock()
+                    .expect("simulation keyboard mutex")
+                    .rollback(state, code, was_pressed);
+            }
+            result
+        };
+        match action {
+            KeyAction::Send { state, key, code } => send(state, key, code),
+            KeyAction::Press { key, code } => {
+                send(KeyState::Down, key.clone(), code)?;
+                send(KeyState::Up, key, code)
+            }
+            KeyAction::ReleaseAll => {
+                let pressed = keyboard
+                    .lock()
+                    .expect("simulation keyboard mutex")
+                    .pressed
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>();
+                for code in pressed {
+                    send(KeyState::Up, None, code)?;
+                }
+                Ok(())
             }
         }
     }
@@ -1584,6 +1883,52 @@ impl Application {
             .complete_frame(window_id, presented, capture);
     }
 
+    /// Marks the highest async capture admitted to this exact submission.
+    /// An older frame cannot satisfy a newer async request.
+    #[must_use]
+    pub fn prepare_async_simulation_capture(&self, window_id: WindowId) -> Option<u64> {
+        self.simulation_waiters.capture_cutoff(window_id)
+    }
+
+    /// Settles only async captures admitted at this frame's submission.
+    /// Preserve the pixels for an independent native or authenticated
+    /// automation waiter only when needed.
+    pub fn complete_async_simulation_capture(
+        &mut self,
+        window_id: WindowId,
+        cutoff: Option<u64>,
+        capture: &mut Option<Result<Screenshot, String>>,
+    ) {
+        let Some(cutoff) = cutoff else { return };
+        if !self
+            .simulation_waiters
+            .capture
+            .get(&window_id)
+            .is_some_and(|waiters| {
+                waiters.iter().any(|waiter| {
+                    !waiter.reply.abandoned() && waiter.admission.is_some_and(|id| id <= cutoff)
+                })
+            })
+        {
+            return;
+        }
+        let preserve = self.simulation_waiters.blocking_capture_pending(window_id);
+        #[cfg(feature = "devtools")]
+        let preserve = preserve || self.automation_capture_pending(window_id);
+        let result = if preserve {
+            capture.clone()
+        } else {
+            capture.take()
+        };
+        if let Some(result) = result {
+            self.simulation_waiters.complete_captures(
+                window_id,
+                Some(cutoff),
+                result.map_err(SimulationError::CaptureUnavailable),
+            );
+        }
+    }
+
     /// Is a remote capture waiting for a frame? Local Simulation waiters are
     /// independent, and must retain their ordinary API behavior.
     #[cfg(feature = "devtools")]
@@ -1598,7 +1943,7 @@ impl Application {
     #[cfg(feature = "devtools")]
     #[must_use]
     pub fn local_simulation_capture_pending(&self, window_id: WindowId) -> bool {
-        self.simulation_waiters.capture.contains_key(&window_id)
+        self.simulation_waiters.local_capture_pending(window_id)
     }
 
     /// Called by the host **after** building the display list and immediately
@@ -1654,7 +1999,7 @@ impl Application {
                         <= incular_devtools_protocol::automation::MAX_CAPTURE_PIXELS
                 });
             let result = if self.automation_capture_allowed(window_id) && pixels_allowed {
-                let shot = if self.local_simulation_capture_pending(window_id) {
+                let shot = if self.simulation_waiters.blocking_capture_pending(window_id) {
                     capture.as_ref().cloned()
                 } else {
                     capture.take()
@@ -1699,6 +2044,9 @@ impl Application {
 
     pub(crate) fn stop_simulation(&self) {
         self.simulation_bridge.stop();
+        while let Ok(request) = self.simulation_receiver.try_recv() {
+            request.fail(SimulationError::Disconnected);
+        }
     }
 }
 

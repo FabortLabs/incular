@@ -188,7 +188,10 @@ pub mod devtools {
 /// input/event path in-process and capture rendered application frames without
 /// injecting OS input or capturing the desktop.
 pub mod testing {
-    pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+    pub use incular_runtime::{
+        AsyncSimulation, AsyncSimulationKeyboard, AsyncSimulationMouse, PointSpace, Screenshot,
+        Simulation, SimulationError,
+    };
     /// An app without a window for `#[test]` functions, and checks against
     /// saved pictures that agree on every system.
     #[cfg(feature = "testing")]

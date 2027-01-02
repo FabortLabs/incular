@@ -18,6 +18,8 @@ mod application_activation;
 mod application_error_hook;
 #[path = "application_shell.rs"]
 mod application_shell;
+#[path = "async_simulation.rs"]
+mod async_simulation;
 #[path = "build_time_writes.rs"]
 mod build_time_writes;
 #[path = "button_click_focus.rs"]
