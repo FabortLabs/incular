@@ -1100,6 +1100,8 @@ mod focus_traversal_group;
 mod force_press;
 #[path = "forms.rs"]
 mod forms;
+#[path = "frame_budgets.rs"]
+mod frame_budgets;
 #[path = "generated_subtree_keys.rs"]
 mod generated_subtree_keys;
 #[path = "gesture_buttons.rs"]
