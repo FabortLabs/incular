@@ -57,7 +57,7 @@ fn build_with_capture(
         None,
         None,
         |capture| {
-            let packaged = profile == Profile::Dist;
+            let packaged = profile == Profile::Dist || project.flavor.is_some();
             compile(project, profile, &features, packaged, capture, &[])
         },
         |built| &built.executable,
@@ -77,7 +77,7 @@ fn build_with_capture(
             icon.as_ref(),
         );
     }
-    if !files.is_empty() {
+    if !files.is_empty() || project.flavor.is_some() {
         executable = directory(project, &files, &executable)?;
     }
     if cfg!(target_os = "linux") && (!project.config.links.schemes.is_empty() || icon.is_some()) {
@@ -403,7 +403,7 @@ pub fn run(
     }
     let capture =
         crate::symbols::NativeCapture::new(profile, false, cfg!(target_os = "macos"), None);
-    if capture.is_enabled() {
+    if capture.is_enabled() || project.flavor.is_some() || project.has_build_environment() {
         let built = build_with_capture(project, profile, features, capture)?;
         return process::run(
             Command::new(built)
@@ -520,6 +520,11 @@ pub fn serve_command(
     features: &[String],
     app_args: &[String],
 ) -> Result<Command> {
+    if project.flavor.is_some() || project.has_build_environment() {
+        bail!(
+            "desktop hot-run cannot isolate flavor assets or build-only environment; use cargo incular run"
+        );
+    }
     let platform = if cfg!(target_os = "linux") {
         "--linux"
     } else if cfg!(target_os = "macos") {

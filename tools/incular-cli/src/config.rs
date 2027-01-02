@@ -21,6 +21,7 @@ use std::{
 };
 
 mod build_version;
+mod flavors;
 
 /// The configuration file's name.
 pub const FILE_NAME: &str = "Incular.toml";
@@ -210,22 +211,38 @@ pub struct RegistryConfig {
 impl RawConfig {
     /// Reads `dir/Incular.toml`; `None` when the file doesn't exist.
     pub fn load(dir: &Path) -> Result<Option<Self>> {
+        Self::load_flavor(dir, None)
+    }
+
+    /// Reads the base file with one explicitly selected overlay.
+    pub fn load_flavor(dir: &Path, flavor: Option<&str>) -> Result<Option<Self>> {
         let path = dir.join(FILE_NAME);
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if flavor.is_some() {
+                    bail!("--flavor requires an Incular.toml");
+                }
+                return Ok(None);
+            }
             Err(error) => {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        Self::parse(&text)
+        Self::parse_flavor(&text, flavor)
             .map(Some)
             .with_context(|| format!("in {}", path.display()))
     }
 
     /// Parses the file's text.
     pub fn parse(text: &str) -> Result<Self> {
-        Ok(toml::from_str(text)?)
+        Self::parse_flavor(text, None)
+    }
+
+    /// Parses and applies a named overlay, or validates the base and all
+    /// declared flavor shapes without selecting one.
+    pub fn parse_flavor(text: &str, flavor: Option<&str>) -> Result<Self> {
+        flavors::parse(text, flavor)
     }
 
     /// The binary named in `[build] bin`, if any.

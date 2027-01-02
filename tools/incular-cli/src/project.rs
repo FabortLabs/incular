@@ -2,7 +2,10 @@
 //! example holding `main`, and its resolved `Incular.toml`.
 
 use crate::config::{AppConfig, Defaults, FILE_NAME, RawConfig};
+mod build_env;
 use anyhow::{Context, Result, bail};
+use build_env::BuildEnvironment;
+pub use build_env::BuildOptions;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,6 +24,8 @@ pub struct Selection {
     pub target: Option<Target>,
     /// `--locked`, `--offline` and `--frozen`, for every Cargo command.
     pub cargo_flags: Vec<&'static str>,
+    /// Explicit configuration overlay and build-only variable inputs.
+    pub build: BuildOptions,
 }
 
 /// The Cargo target that holds the app's `main`.
@@ -109,6 +114,9 @@ pub struct Project {
     pub package: String,
     pub target: Target,
     pub config: AppConfig,
+    /// The selected flavor, absent for ordinary builds.
+    pub flavor: Option<String>,
+    build_env: BuildEnvironment,
     /// Cargo's target directory; generated projects go under `incular/`.
     pub target_dir: PathBuf,
     pub hot_reload: HotReload,
@@ -268,7 +276,7 @@ impl Project {
             .parent()
             .context("package manifest has no directory")?
             .to_path_buf();
-        let raw = RawConfig::load(&dir)?;
+        let raw = RawConfig::load_flavor(&dir, selection.build.flavor.as_deref())?;
         let target = match &selection.target {
             Some(target) => {
                 package.check_target(target)?;
@@ -279,8 +287,14 @@ impl Project {
         let explicit = raw.is_some();
         let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
-            raw.unwrap_or_default()
-                .with_build_variables(|name| std::env::var(name).ok())?,
+            raw.unwrap_or_default().with_build_variables(|name| {
+                if name == "INCULAR_BUILD_NUMBER"
+                    && let Some(number) = selection.build.build_number
+                {
+                    return Some(number.to_string());
+                }
+                std::env::var(name).ok()
+            })?,
             Defaults {
                 target: target.name(),
                 version: &package.version,
@@ -304,13 +318,21 @@ impl Project {
             .filter(|dependency| dependency.kind.is_none())
             .map(|dependency| dependency.name.clone())
             .collect();
-        Ok(Self {
+        let flavor = selection.build.flavor.clone();
+        let target_dir = flavor.as_ref().map_or_else(
+            || metadata.target_directory.clone(),
+            |name| metadata.target_directory.join("incular-flavors").join(name),
+        );
+        let build_env = BuildEnvironment::load(&selection.build, &dir)?;
+        let project = Self {
             manifest: package.manifest_path.clone(),
             package: package.name.clone(),
-            target_dir: metadata.target_directory.clone(),
+            target_dir,
             dir,
             target,
             config,
+            flavor,
+            build_env,
             hot_reload,
             main_source,
             dependencies,
@@ -318,7 +340,47 @@ impl Project {
             config_file,
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
-        })
+        };
+        // Before any Cargo compilation, reject an env file named by assets
+        // or fonts (including aliases that resolve to the same file).
+        if !project.build_env.files().is_empty() {
+            crate::assets::collect(&project)?;
+            project
+                .build_env
+                .reject_overlay(&project.dir.join("platform/web"))?;
+            project
+                .build_env
+                .reject_overlay(&project.dir.join("platform/android/res"))?;
+        }
+        Ok(project)
+    }
+
+    /// Explicit build-only variables are present.
+    pub(crate) fn has_build_environment(&self) -> bool {
+        !self.build_env.is_empty()
+    }
+
+    /// Env files are watched by web hot-run, not included in its site.
+    pub(crate) fn build_environment_files(&self) -> &[PathBuf] {
+        self.build_env.files()
+    }
+
+    /// Deny packaging of an explicitly supplied env file.
+    pub(crate) fn check_asset(&self, path: &Path) -> Result<()> {
+        self.build_env.reject_asset(path)
+    }
+
+    /// Environment for a compiler invocation; never pass explicit variables
+    /// to the app's normal runtime process. Flavor paths isolate outputs and
+    /// Cargo's build-script artifacts, even with a custom build-dir.
+    pub(crate) fn configure_build(&self, command: &mut Command) {
+        self.build_env.apply(command);
+        command.envs(self.config.build_variables());
+        if self.flavor.is_some() {
+            command
+                .env("CARGO_TARGET_DIR", &self.target_dir)
+                .env("CARGO_BUILD_BUILD_DIR", &self.target_dir);
+        }
     }
 
     /// Enable the app-local DevTools target, including aliased dependencies.
@@ -476,6 +538,11 @@ impl Project {
             .any(|flag| ["--offline", "--frozen"].contains(flag))
     }
 
+    /// The common Cargo target root, including other flavor directories.
+    pub(crate) fn all_target_dir(&self) -> &Path {
+        &self.metadata.target_directory
+    }
+
     /// The directory of the workspace's `Cargo.toml` and `Cargo.lock`.
     #[must_use]
     pub fn workspace_root(&self) -> &Path {
@@ -491,8 +558,15 @@ impl Project {
             dir = dir.parent()?;
         }
         let dir = dir.strip_prefix(&self.target_dir).ok()?;
-        let root = self.metadata.build_directory.as_ref();
-        Some(root.unwrap_or(&self.target_dir).join(dir))
+        let root = if self.flavor.is_some() {
+            &self.target_dir
+        } else {
+            self.metadata
+                .build_directory
+                .as_ref()
+                .unwrap_or(&self.target_dir)
+        };
+        Some(root.join(dir))
     }
 
     /// `cargo add` for this app's package; the crates come after it.
@@ -517,10 +591,10 @@ impl Project {
             .arg(subcommand)
             .arg("--manifest-path")
             .arg(&self.manifest)
-            .envs(self.config.build_variables())
             .args(self.target.cargo_args())
             .args(&self.cargo_flags)
             .current_dir(&self.dir);
+        self.configure_build(&mut command);
         command
     }
 }

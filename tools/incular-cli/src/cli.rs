@@ -3,7 +3,7 @@
 use crate::{
     config::Abi,
     package::Format,
-    project::{Profile, Selection, Target},
+    project::{BuildOptions, Profile, Selection, Target},
     releases::ReleaseArgs,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -224,6 +224,8 @@ pub struct AppSelection {
     pub example: Option<String>,
     #[command(flatten)]
     pub cargo: CargoArgs,
+    #[command(flatten)]
+    pub build: BuildOptions,
 }
 
 impl AppSelection {
@@ -238,6 +240,7 @@ impl AppSelection {
                 .map(Target::Bin)
                 .or_else(|| self.example.clone().map(Target::Example)),
             cargo_flags: self.cargo.flags(),
+            build: self.build.clone(),
         }
     }
 }
@@ -405,7 +408,7 @@ pub struct SizeArgs {
     pub platform: Option<Platform>,
     /// Look into this instead of building: a program, an .apk, .aab or .ipa,
     /// or the folder of a web app.
-    #[arg(long, value_name = "PATH", conflicts_with_all = ["app", "package", "bin", "example", "features", "dist", "abi"])]
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["app", "package", "bin", "example", "features", "dist", "abi", "flavor", "build_number", "env", "env_files"])]
     pub file: Option<PathBuf>,
     /// Write the whole report as JSON.
     #[arg(long, value_name = "FILE")]
@@ -466,6 +469,7 @@ impl TestArgs {
             package: self.package.clone(),
             target: None,
             cargo_flags: self.cargo.flags(),
+            build: BuildOptions::default(),
         }
     }
 }
@@ -571,7 +575,7 @@ pub struct AssetsArgs {
 pub struct CleanArgs {
     #[command(flatten)]
     pub which: AppSelection,
-    /// Delete every app's projects and installers (all of target/incular).
-    #[arg(long, conflicts_with_all = ["app", "package", "bin", "example"])]
+    /// Delete all base projects and installers (target/incular), not flavor build caches.
+    #[arg(long, conflicts_with_all = ["app", "package", "bin", "example", "flavor", "build_number", "env", "env_files"])]
     pub all: bool,
 }
