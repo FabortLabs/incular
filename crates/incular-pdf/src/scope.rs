@@ -16,6 +16,7 @@ fn opens(command: &PaintCommand) -> bool {
         command,
         C::PushOpacity { .. }
             | C::PushCanvasLayer { .. }
+            | C::PushCanvasFilterLayer { .. }
             | C::PushBlur { .. }
             | C::PushMorphology { .. }
             | C::PushViewportStretch { .. }

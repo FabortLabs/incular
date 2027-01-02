@@ -2214,6 +2214,28 @@ impl WgpuRenderer {
                     command_index = end.saturating_add(1);
                     continue;
                 }
+                PaintCommand::PushCanvasFilterLayer {
+                    bounds,
+                    paint,
+                    filter,
+                } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    if let Some(batch) = self.lower_canvas_filter_layer(
+                        &commands[command_index + 1..end],
+                        Placement {
+                            transform,
+                            scale,
+                            clip,
+                        },
+                        *bounds,
+                        **paint,
+                        filter,
+                    )? {
+                        batches.push(batch);
+                    }
+                    command_index = end.saturating_add(1);
+                    continue;
+                }
                 PaintCommand::PushImageOpacity { alpha } => {
                     let end = find_effect_end(commands, command_index)?;
                     let previous = self.image_paint_opacity;
@@ -2348,7 +2370,7 @@ impl WgpuRenderer {
                                 || incular_rendering::expand_pictures(group.commands).any(|command| {
                                     matches!(command, PaintCommand::PushBlend { mode, .. } if *mode != BlendMode::SrcOver)
                                         || matches!(command, PaintCommand::FilteredPath { blend, .. } if *blend != incular_painting::PathCoverageBlend::SourceOver)
-                                        || matches!(command, PaintCommand::PushCanvasLayer { paint, .. } if paint.blend_mode != BlendMode::SrcOver)
+                                        || matches!(command, PaintCommand::PushCanvasLayer { paint, .. } | PaintCommand::PushCanvasFilterLayer { paint, .. } if paint.blend_mode != BlendMode::SrcOver)
                                 });
                         if needs_isolation {
                             if let Some(batch) = self.lower_opacity_group(group, 1.)? {
@@ -3270,6 +3292,111 @@ impl WgpuRenderer {
             .map(|bounds| RRect::new(bounds, incular_painting::CornerRadii::ZERO))
     }
 
+    fn lower_canvas_filter_layer(
+        &mut self,
+        commands: &[PaintCommand],
+        placement: Placement,
+        bounds: Option<Rect>,
+        paint: incular_painting::CanvasLayerPaint,
+        filter: &incular_painting::ImageFilter,
+    ) -> Result<Option<DrawBatch>, RendererError> {
+        let Placement {
+            transform,
+            scale,
+            clip: parent_clip,
+        } = placement;
+        let opacity = normalize_opacity(paint.opacity);
+        let filters_transparent = paint
+            .color_filter
+            .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.);
+        let transparent_affects_destination = canvas_restore_needs_transparency(paint.blend_mode);
+        let needs_prior_clip = filters_transparent || transparent_affects_destination;
+        let image_filter_floods = super::canvas_filters::colors_transparent(filter);
+        if paint.blend_mode == BlendMode::Dst
+            || (!needs_prior_clip && !image_filter_floods && (opacity <= 0. || commands.is_empty()))
+            || !transform.has_drawable_area()
+        {
+            return Ok(None);
+        }
+        let Some(visible) =
+            clip_device_region(parent_clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(None);
+        };
+        let crop = Rect::from_origin_size(
+            Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
+            Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
+        );
+        // The source is computed before cropping the output: a blur/dilate/
+        // matrix can bring ink outside the previous clip into visible pixels.
+        let Some(local_crop) = transform
+            .inverse()
+            .and_then(|inverse| inverse.try_transform_rect_bbox(crop))
+        else {
+            return Ok(None);
+        };
+        let known_source = super::canvas_filters::source_bounds(commands, scale);
+        let source_bounds = if filters_transparent || image_filter_floods {
+            // Flooding input coverage is different from destructive restore
+            // flooding output coverage. Keep source ink outside the prior
+            // clip so it can still filter into the receiving region.
+            let mut union = Some(local_crop);
+            if let Some(ink) = known_source {
+                add_composition_bounds(&mut union, ink);
+            }
+            union.unwrap_or(local_crop)
+        } else if transparent_affects_destination {
+            known_source.unwrap_or(local_crop)
+        } else if let Some(hint) = bounds {
+            hint
+        } else {
+            known_source.unwrap_or(local_crop)
+        };
+        if source_bounds.size.width <= 0. || source_bounds.size.height <= 0. {
+            return self.lower_canvas_layer(&[], transform, parent_clip, scale, bounds, paint);
+        }
+        let world = Transform::translation(self.target_origin).then(transform);
+        let Some(filtered) =
+            super::canvas_filters::compile(commands, filter, source_bounds, world, scale, || {
+                self.take_canvas_group_layer()
+            })?
+        else {
+            return self.lower_canvas_layer(&[], transform, parent_clip, scale, bounds, paint);
+        };
+        let world_to_active = Transform::translation(Offset::ZERO - self.target_origin);
+        if filtered.isolates_source
+            && opacity == 1.
+            && paint.color_filter.is_none()
+            && paint.blend_mode == BlendMode::SrcOver
+        {
+            // The outermost active filter already isolates all the content.
+            // A second snapshot would add fractional resampling and another
+            // UNorm rounding at a boundary with no paint attributes to apply.
+            let mut batches =
+                self.lower_commands(&filtered.commands, scale, world_to_active, parent_clip)?;
+            let result = if batches.len() <= 1 {
+                Ok(batches.pop())
+            } else {
+                Err(RendererError::InvalidCanvasFilterSource)
+            };
+            crate::batch_vecs::recycle(batches);
+            return result;
+        }
+        self.lower_canvas_layer(
+            &filtered.commands,
+            world_to_active,
+            parent_clip,
+            scale,
+            // Stage bounds are logical. Integer morphology radii and raster
+            // edge rounding can extend by one device pixel.
+            Some(crate::compositor::uniform_outset(
+                filtered.bounds,
+                scale.recip(),
+            )),
+            paint,
+        )
+    }
+
     fn lower_canvas_layer(
         &mut self,
         commands: &[PaintCommand],
@@ -3284,16 +3411,7 @@ impl WgpuRenderer {
             .color_filter
             .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.);
         // Modes in which a zero-alpha source still changes a live destination.
-        let transparent_affects_destination = matches!(
-            paint.blend_mode,
-            BlendMode::Clear
-                | BlendMode::Src
-                | BlendMode::SrcIn
-                | BlendMode::DstIn
-                | BlendMode::SrcOut
-                | BlendMode::DstAtop
-                | BlendMode::Modulate
-        );
+        let transparent_affects_destination = canvas_restore_needs_transparency(paint.blend_mode);
         let needs_prior_clip = filters_transparent || transparent_affects_destination;
         if paint.blend_mode == BlendMode::Dst
             || (!needs_prior_clip && (opacity <= 0. || commands.is_empty()))
@@ -3754,12 +3872,22 @@ impl WgpuRenderer {
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
         preserve_snapshot_origin: bool,
     ) -> Result<Option<CachedSource>, RendererError> {
+        self.lower_source_group_with_transparency(group, scan, preserve_snapshot_origin, false)
+    }
+
+    pub(super) fn lower_source_group_with_transparency(
+        &mut self,
+        group: LayerGroup<'_>,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+        preserve_snapshot_origin: bool,
+        keep_transparent: bool,
+    ) -> Result<Option<CachedSource>, RendererError> {
         let base_source = !commands_have_effects(group.commands);
         let Some((source, hit)) = self.render_offscreen_group_prepared(
             group,
             OffscreenPurpose::FilterSource,
             None,
-            false,
+            keep_transparent,
             scan,
             preserve_snapshot_origin,
         )?
@@ -4031,6 +4159,19 @@ impl WgpuRenderer {
         crate::batch_vecs::recycle(batches);
         rendered.map(|()| true)
     }
+}
+
+fn canvas_restore_needs_transparency(mode: BlendMode) -> bool {
+    matches!(
+        mode,
+        BlendMode::Clear
+            | BlendMode::Src
+            | BlendMode::SrcIn
+            | BlendMode::DstIn
+            | BlendMode::SrcOut
+            | BlendMode::DstAtop
+            | BlendMode::Modulate
+    )
 }
 
 /// The transform, clip and clip-mask stacks of one `lower_commands_into`

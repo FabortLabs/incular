@@ -533,6 +533,10 @@ pub enum RendererError {
     StencilDepthOverflow,
     #[error("display list contains an unbalanced clip stack")]
     UnbalancedClipStack,
+    /// The isolated source constructed for a Canvas image filter was not a
+    /// single balanced picture. Never render its geometry-only placeholder.
+    #[error("invalid isolated Canvas image-filter source")]
+    InvalidCanvasFilterSource,
     /// No longer produced: every renderer-neutral shader (solid, linear,
     /// radial including focal, and sweep brushes) executes as a mask. Kept
     /// so existing matches compile, and for a future shader kind the

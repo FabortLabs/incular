@@ -36,6 +36,10 @@ pub enum PdfError {
     /// page for [`Document::flow`] may be.
     #[error("no paper has the size of the page format")]
     PageFormat,
+    /// Canvas image-filter restores need the screen renderer; the PDF
+    /// writer must not silently discard the effect.
+    #[error("Canvas save_layer image filters are unsupported in PDF export")]
+    UnsupportedCanvasImageFilter,
     #[error("the page's widgets could not be laid out: {0}")]
     Layout(#[from] TreeError),
     /// The file writer refused something, such as a damaged font.
@@ -533,6 +537,13 @@ impl Page {
         resources: &mut Resources,
     ) -> Result<(), PdfError> {
         self.parts.extend(self.footer.take());
+        if self
+            .parts
+            .iter()
+            .any(|part| contains_canvas_image_filter(&part.list))
+        {
+            return Err(PdfError::UnsupportedCanvasImageFilter);
+        }
         let Size { width, height } = self.format.size();
         let settings =
             PageSettings::from_wh(width * POINTS, height * POINTS).ok_or(PdfError::PageTooSmall)?;
@@ -562,4 +573,28 @@ impl Page {
         page.finish();
         Ok(())
     }
+}
+
+// A retained LayerImage can itself contain more paint recordings. Check the
+// entire document before entering either its vector or raster PDF paths.
+fn contains_canvas_image_filter(list: &DisplayList) -> bool {
+    use incular_rendering::PaintCommand;
+    if !list.may_contain_canvas_filter() {
+        return false;
+    }
+    let mut pending = vec![list];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(list) = pending.pop() {
+        if !list.may_contain_canvas_filter() || !seen.insert(std::ptr::from_ref(list)) {
+            continue;
+        }
+        for command in incular_rendering::expand_pictures(list.commands()) {
+            match command {
+                PaintCommand::PushCanvasFilterLayer { .. } => return true,
+                PaintCommand::LayerImage { image, .. } => pending.push(image.display_list()),
+                _ => {}
+            }
+        }
+    }
+    false
 }

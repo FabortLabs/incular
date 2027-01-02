@@ -15,7 +15,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Text | `draw_text`, `draw_text_painter`, `glyph_run` |
 | Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
-| Stack | `save_layer`, `save_opacity_layer`, `restore`, `finish` |
+| Stack | `save_layer`, `save_layer_filtered`, `save_opacity_layer`, `restore`, `finish` |
 
 ## Drawing
 
@@ -118,6 +118,30 @@ previous canvas. The default blend mode is `BlendMode::SrcOver`. A filter
 or blend that changes the output where the source is transparent uses the
 previous clip rather than the bounds hint. For example, restoring an empty
 `BlendMode::Src` layer clears that clip.
+
+Use `save_layer_filtered(bounds, paint, filter)` for an image filter over the
+whole isolated layer. The image-filter stages run **before** restore opacity,
+color filtering and destination blending. The filter takes the combined
+pixels, not each child; the previous clip limits the output, not the source
+pixels that can contribute to a blur. Bounds are in the layer's local space.
+
+```rust
+use incular::rendering::{Canvas, CanvasLayerPaint, ImageFilter};
+use incular::core::{Color, Offset, Rect, Size};
+
+let mut canvas = Canvas::default();
+canvas.save_layer_filtered(None, CanvasLayerPaint { opacity: 0.75, ..Default::default() },
+    ImageFilter::blur(3.0, 3.0));
+canvas.rect(Rect::from_origin_size(Offset::new(8.0, 8.0), Size::new(30.0, 20.0)), Color::WHITE);
+canvas.restore();
+```
+
+The WGPU renderer reuses the same filter stages as `ImageFiltered`, including
+matrix sampling, blur edge modes, morphology, color and composed filters.
+This is image filtering, not mask blur: it operates on all composited pixel
+channels. PDF cannot yet export a filtered Canvas layer and returns
+`PdfError::UnsupportedCanvasImageFilter` rather than silently dropping it.
+
 
 ## DisplayList and CustomPaint
 

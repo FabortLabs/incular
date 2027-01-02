@@ -208,6 +208,7 @@ impl Writer<'_, '_> {
                 }
                 C::PushOpacity { .. }
                 | C::PushCanvasLayer { .. }
+                | C::PushCanvasFilterLayer { .. }
                 | C::PushBlur { .. }
                 | C::PushMorphology { .. }
                 | C::PushViewportStretch { .. }
@@ -252,6 +253,9 @@ impl Writer<'_, '_> {
                 if alpha > 0. {
                     self.isolated(content, transform, alpha, BlendMode::SrcOver);
                 }
+            }
+            C::PushCanvasFilterLayer { .. } => {
+                unreachable!("PDF validates unsupported image-filter layers before drawing")
             }
             C::PushCanvasLayer { bounds, paint } => {
                 if let Some(bounds) = bounds {

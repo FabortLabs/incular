@@ -388,7 +388,13 @@ impl WgpuRenderer {
             parent_clip,
             ..
         } = group;
-        let Some(source) = self.lower_source_group(group)? else {
+        let Some(source) = self.lower_source_group_with_transparency(
+            group,
+            None,
+            false,
+            filter.apply([0.; 4])[3] > 0.,
+        )?
+        else {
             return Ok(None);
         };
         let Some(effect) =

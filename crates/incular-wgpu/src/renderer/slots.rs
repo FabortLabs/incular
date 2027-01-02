@@ -727,6 +727,7 @@ pub(super) fn slot_holds_still(command: &PaintCommand) -> bool {
             | PaintCommand::FilteredPath { .. }
             | PaintCommand::HardEdgePath { .. }
             | PaintCommand::PushCanvasLayer { .. }
+            | PaintCommand::PushCanvasFilterLayer { .. }
             | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::TintedAtlasSprite { .. }
     )

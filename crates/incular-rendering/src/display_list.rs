@@ -328,6 +328,14 @@ pub enum PaintCommand {
         bounds: Option<Rect>,
         paint: Arc<CanvasLayerPaint>,
     },
+    /// Canvas save-layer with an image filter applied to its composite before
+    /// paint alpha/color filtering/blending. Separate from the common layer
+    /// command so unfiltered paint retains its size and Copy semantics.
+    PushCanvasFilterLayer {
+        bounds: Option<Rect>,
+        paint: Arc<CanvasLayerPaint>,
+        filter: Arc<crate::ImageFilter>,
+    },
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
     /// when that target is composited back into its parent.
@@ -854,6 +862,7 @@ const PARTITION_PUSH_COMMAND: u8 = 1 << 2;
 const PARTITION_INSIDE_PICTURE: u8 = 1 << 3;
 // Conservative: whether the mode or clip really reads it is for the renderer.
 const DESTINATION_COMMAND: u8 = 1 << 4;
+const CANVAS_FILTER_COMMAND: u8 = 1 << 5;
 
 impl DisplayList {
     #[must_use]
@@ -1235,7 +1244,17 @@ impl DisplayList {
 
     fn note_command(&mut self, command: &PaintCommand) {
         self.command_flags |= match command {
-            PaintCommand::LayerImage { .. } => LAYER_IMAGE_COMMAND,
+            PaintCommand::LayerImage { image, .. } => {
+                LAYER_IMAGE_COMMAND | (image.display_list().command_flags & CANVAS_FILTER_COMMAND)
+            }
+            PaintCommand::PushCanvasFilterLayer { paint, .. } => {
+                CANVAS_FILTER_COMMAND
+                    | if paint.blend_mode != BlendMode::SrcOver {
+                        DESTINATION_COMMAND
+                    } else {
+                        0
+                    }
+            }
             PaintCommand::PushSurfacePartition { .. } => PARTITION_PUSH_COMMAND,
             PaintCommand::PushBlend { .. }
             | PaintCommand::CanvasColor { .. }
@@ -1258,7 +1277,8 @@ impl DisplayList {
         } else {
             0
         };
-        let carried = self.command_flags & (LAYER_IMAGE_COMMAND | DESTINATION_COMMAND);
+        let carried = self.command_flags
+            & (LAYER_IMAGE_COMMAND | DESTINATION_COMMAND | CANVAS_FILTER_COMMAND);
         PICTURE_COMMAND | inside | carried
     }
 
@@ -1312,6 +1332,15 @@ impl DisplayList {
     #[must_use]
     pub fn has_layer_images(&self) -> bool {
         self.command_flags & LAYER_IMAGE_COMMAND != 0
+    }
+
+    /// Whether this recording, a picture, or a retained layer image may
+    /// contain a filtered Canvas restore. False is exact; a previously
+    /// replaced picture may leave a conservative true. Exporters which do
+    /// not support the filter can skip walking ordinary recordings.
+    #[must_use]
+    pub fn may_contain_canvas_filter(&self) -> bool {
+        self.command_flags & CANVAS_FILTER_COMMAND != 0
     }
 
     fn append_commands(&mut self, other: &mut Self) {
@@ -3077,7 +3106,8 @@ impl Canvas {
             },
         );
     }
-    /// Saves a layer. Restore fades its source, filters it, then blends it once.
+    /// Saves a layer. Restore fades its source, color filters it, then blends
+    /// it once. Use [`Self::save_layer_filtered`] for an image filter.
     pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
         paint.opacity = crate::flutter_layer_opacity(paint.opacity);
         self.push_canvas_state(SaveKind::Layer, true);
@@ -3086,6 +3116,25 @@ impl Canvas {
             paint: Arc::new(paint),
         });
     }
+    /// Saves a layer with an image filter over its entire composite. Restore
+    /// applies the image filter, paint alpha and color filter, then blends it
+    /// once into the original canvas. Shader and mask filter do not apply to
+    /// a save layer, consistent with Flutter's saveLayer attributes.
+    pub fn save_layer_filtered(
+        &mut self,
+        bounds: Option<Rect>,
+        mut paint: CanvasLayerPaint,
+        filter: impl Into<crate::ImageFilter>,
+    ) {
+        paint.opacity = crate::flutter_layer_opacity(paint.opacity);
+        self.push_canvas_state(SaveKind::Layer, true);
+        self.list.push(PaintCommand::PushCanvasFilterLayer {
+            bounds,
+            paint: Arc::new(paint),
+            filter: Arc::new(filter.into()),
+        });
+    }
+
     /// Number of saves that still need a matching restore.
     #[must_use]
     pub const fn save_depth(&self) -> usize {

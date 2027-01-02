@@ -257,3 +257,31 @@ fn a_filtered_layer_keeps_its_blend_mode() {
     assert!(has_images(&pdf));
     assert!(unpacked(&pdf).contains("/BM/Multiply"));
 }
+
+#[test]
+fn canvas_image_filter_restore_is_explicitly_unsupported_not_silently_omitted() {
+    let mut canvas = Canvas::default();
+    canvas.save_layer_filtered(None, CanvasLayerPaint::default(), ImageFilter::blur(2., 2.));
+    canvas.rect(rect(5., 5., 10., 10.), RED);
+    canvas.restore();
+    let filtered = canvas.finish();
+    let image = incular_rendering::LayerImageScene::from_display_list(
+        filtered.clone(),
+        Size::new(20., 20.),
+        1.,
+    )
+    .unwrap();
+    let mut nested = incular_rendering::DisplayList::default();
+    nested.push(incular_rendering::PaintCommand::LayerImage {
+        image: Arc::new(image),
+        destination: rect(0., 0., 20., 20.),
+    });
+    for list in [filtered, nested] {
+        assert!(matches!(
+            Document::new("filtered")
+                .scene(PageFormat::A4, list)
+                .build(),
+            Err(incular_pdf::PdfError::UnsupportedCanvasImageFilter)
+        ));
+    }
+}

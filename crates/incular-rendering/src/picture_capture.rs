@@ -69,6 +69,7 @@ impl LayerImageScene {
                 PushSurfacePartition { .. } => (4, true),
                 PopSurfacePartition => (4, false),
                 PushCanvasLayer { .. }
+                | PushCanvasFilterLayer { .. }
                 | PushBlur { .. }
                 | PushMorphology { .. }
                 | PushViewportStretch { .. }
