@@ -2955,6 +2955,7 @@ dependencies = [
  "libloading",
  "raw-window-handle",
  "sys-locale",
+ "tokio",
  "tracing",
  "winit",
  "x11-dl",
