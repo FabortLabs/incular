@@ -1,0 +1,55 @@
+---
+title: Widget previews
+description: Install the SDK-matched previewer and browse widget factories.
+icon: AppWindow
+---
+
+The previewer discovers public zero-argument widget factories in a Cargo
+library's public module tree. It builds a design-system-neutral gallery on
+WebGPU without starting the app's ordinary UI.
+
+Put a factory in `src/lib.rs` (or a public module):
+
+```rust
+incular::widget_preview! {
+    "Greeting";
+    pub fn greeting() {
+        incular::widgets::Text::new("Hello").into()
+    }
+}
+```
+
+Resolve the package's dependency lockfile first; then from the package's
+directory:
+
+```sh
+cargo incular preview --install
+cargo incular preview
+```
+
+The install command uses the exact Incular SDK version resolved by Cargo.
+A full local checkout builds its own companion; a registry SDK needs the
+matching published `incular-devtools` release. The tool remains in the
+project's Cargo target cache, and normal launch never installs automatically.
+Supply `--app DIR` or `-p PACKAGE` to select a different library.
+
+Install Rust's `wasm32-unknown-unknown` target, a `wasm-bindgen` that matches
+the generated preview lockfile, and a browser supporting WebGPU. A local
+SDK checkout uses its own source path in the generated host manifest.
+By default the preview build is offline; use `--online` explicitly if
+dependencies must be fetched. Press Ctrl-C to stop it.
+
+| Option | Behavior |
+| --- | --- |
+| `--web-server` | Print a loopback URL without starting a browser |
+| `--headless` | Start the browser without a visible window |
+| `--watch` / `--no-watch` | Rebuild on source saves, or build once |
+| `--machine` | Emit JSON events on stdout for editor integrations |
+| `--restart-on-stdin` | Accept a restart command on stdin |
+| `--locked` | Do not reconcile the generated preview lockfile |
+| `--target-dir DIR` | Use the specified build cache |
+
+Launch is local-development tooling; a preview is not an app release and
+does not run arbitrary app flavors or import their build-only variables.
+Private or conditional factories are not automatically exposed by source
+discovery. Failed rebuilds leave the last good gallery in place.

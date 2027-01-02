@@ -140,6 +140,41 @@ struct Metadata {
     workspace_root: PathBuf,
 }
 
+// Read this extra graph only for tool commands, not ordinary app builds.
+#[derive(Debug, Deserialize)]
+struct ToolGraph {
+    resolve: Option<ResolvedGraph>,
+    packages: Vec<SourcePackage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SourcePackage {
+    id: String,
+    source: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolvedGraph {
+    nodes: Vec<ResolvedNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolvedNode {
+    id: String,
+    deps: Vec<ResolvedEdge>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolvedEdge {
+    pkg: String,
+    dep_kinds: Vec<ResolvedKind>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolvedKind {
+    kind: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct Package {
     id: String,
@@ -671,6 +706,120 @@ enum Manifest {
     Preferred(PathBuf),
 }
 
+/// The actual SDK dependency of a selected project (including libraries
+/// that have preview factories but no runnable app target).
+pub(crate) struct ToolProject {
+    pub dir: PathBuf,
+    pub target_dir: PathBuf,
+    pub sdk_version: semver::Version,
+    pub sdk_manifest: PathBuf,
+    pub source: Option<String>,
+}
+
+impl ToolProject {
+    pub(crate) fn find(selection: &Selection) -> Result<Self> {
+        // Do not select an arbitrary version from the workspace-wide package
+        // list: two packages can resolve different incular crate versions.
+        let (start, manifest) = Metadata::locate(selection)?;
+        let output = Metadata::read(&start, &selection.cargo_flags)?;
+        let metadata: Metadata =
+            serde_json::from_slice(&output.stdout).context("cannot read Cargo metadata")?;
+        let graph: ToolGraph =
+            serde_json::from_slice(&output.stdout).context("cannot read SDK dependency graph")?;
+        let app = metadata.select(selection.package.as_deref(), &manifest)?;
+        let node = graph
+            .resolve
+            .as_ref()
+            .and_then(|graph| graph.nodes.iter().find(|node| node.id == app.id))
+            .context("Cargo metadata did not resolve the selected package's dependencies")?;
+        let candidates: BTreeSet<_> = node
+            .deps
+            .iter()
+            .filter(|edge| edge.dep_kinds.iter().any(|kind| kind.kind.is_none()))
+            .filter_map(|edge| {
+                metadata
+                    .packages
+                    .iter()
+                    .find(|package| package.id == edge.pkg && package.name == "incular")
+                    .map(|package| package.id.as_str())
+            })
+            .collect();
+        let mut candidates = candidates.into_iter();
+        let id = candidates
+            .next()
+            .context("the selected package needs a resolved normal incular dependency")?;
+        if candidates.next().is_some() {
+            bail!(
+                "the selected package resolves more than one incular version/source; choose an unambiguous dependency before launching tools"
+            );
+        }
+        let sdk = metadata
+            .packages
+            .iter()
+            .find(|package| package.id == id)
+            .context("the resolved incular package is missing")?;
+        Ok(Self {
+            dir: app
+                .manifest_path
+                .parent()
+                .context("package manifest has no directory")?
+                .to_path_buf(),
+            target_dir: metadata.target_directory,
+            sdk_version: semver::Version::parse(&sdk.version)
+                .context("invalid SDK version in Cargo metadata")?,
+            sdk_manifest: sdk.manifest_path.clone(),
+            source: graph
+                .packages
+                .into_iter()
+                .find(|package| package.id == id)
+                .context("SDK source is missing from Cargo metadata")?
+                .source,
+        })
+    }
+
+    /// Validate a known local companion package before compiling it. No
+    /// dependencies are fetched during this check.
+    pub(crate) fn verify_local_tool(
+        manifest: &Path,
+        package: &str,
+        binary: &str,
+        version: &semver::Version,
+    ) -> Result<()> {
+        let output = crate::process::output(
+            Command::new(cargo_program())
+                .args([
+                    "metadata",
+                    "--format-version",
+                    "1",
+                    "--no-deps",
+                    "--offline",
+                    "--manifest-path",
+                ])
+                .arg(manifest),
+        )?;
+        let metadata: Metadata = serde_json::from_slice(&output.stdout)
+            .context("cannot inspect local companion tool")?;
+        let canonical = std::fs::canonicalize(manifest)?;
+        let found = metadata
+            .packages
+            .iter()
+            .find(|candidate| {
+                std::fs::canonicalize(&candidate.manifest_path).is_ok_and(|path| path == canonical)
+            })
+            .context("local companion tool manifest does not name a package")?;
+        if found.name != package
+            || semver::Version::parse(&found.version).ok().as_ref() != Some(version)
+            || !found
+                .targets
+                .iter()
+                .any(|target| target.name == binary && target.kind.iter().any(|kind| kind == "bin"))
+        {
+            bail!("local companion tool does not match {package} {version} ({binary})");
+        }
+        Ok(())
+    }
+}
+
 /// A package with tests, which need not be an app: it may have no binary and
 /// no `Incular.toml`.
 #[derive(Debug)]
@@ -718,6 +867,11 @@ impl Metadata {
     /// The workspace that the command line's directory is in, and the
     /// manifest it names.
     fn find(selection: &Selection) -> Result<(Self, Manifest)> {
+        let (start, manifest) = Self::locate(selection)?;
+        Ok((Self::load(&start, &selection.cargo_flags)?, manifest))
+    }
+
+    fn locate(selection: &Selection) -> Result<(PathBuf, Manifest)> {
         let (start, manifest) = match (&selection.app, &selection.package) {
             (Some(dir), _) => {
                 let manifest =
@@ -746,19 +900,23 @@ impl Metadata {
                 (cwd, manifest)
             }
         };
-        Ok((Self::load(&start, &selection.cargo_flags)?, manifest))
+        Ok((start, manifest))
     }
 
     /// Resolves with every feature enabled: apps usually make the mobile
     /// shell a non-default feature, and its packages must still be found.
     fn load(dir: &Path, cargo_flags: &[&str]) -> Result<Self> {
-        let output = crate::process::output(
+        let output = Self::read(dir, cargo_flags)?;
+        serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata` output")
+    }
+
+    fn read(dir: &Path, cargo_flags: &[&str]) -> Result<std::process::Output> {
+        crate::process::output(
             Command::new(cargo_program())
                 .args(["metadata", "--format-version", "1", "--all-features"])
                 .args(cargo_flags)
                 .current_dir(dir),
-        )?;
-        serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata` output")
+        )
     }
 
     fn select(&self, name: Option<&str>, manifest: &Manifest) -> Result<&Package> {

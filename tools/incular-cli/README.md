@@ -326,6 +326,39 @@ The generated projects live under `target/incular/<binary>/{android,ios,web,desk
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
+### Install matched DevTools and widget previews
+
+From an app or library package with a resolved `incular` dependency and
+`Cargo.lock` (or select it with `--app DIR` or `-p PACKAGE`):
+
+```sh
+cargo incular devtools --install
+cargo incular devtools --target-pid 12345
+cargo incular preview --install
+cargo incular preview --web-server
+```
+
+`--install` explicitly installs or refreshes just that companion and exits.
+It uses Cargo's locked install with one build job and the exact SDK version
+resolved for this package (not the CLI version or another workspace package).
+The install root is `<target>/incular-tools/<version>/<source>/`, never
+the machine-wide Cargo bin directory. Launch checks the exact reported
+version and never installs automatically or searches for an arbitrary tool
+on PATH. Use `--offline` for cached dependencies only. If the matching
+registry release has not been published, use a full matching local Incular
+checkout; a resolved local/Git checkout uses its own companion source and
+local preview SDK path. Re-run `--install` after local SDK source changes.
+
+DevTools connects to a running app's opt-in diagnostics; the desktop chooser
+is used without a PID. The previewer discovers public zero-argument
+`incular::widget_preview!` factories in the selected library and serves
+a local WebGPU gallery. Its normal launch is offline; `--online` explicitly
+allows the preview's build to retrieve missing dependencies. It needs
+`wasm32-unknown-unknown`, compatible `wasm-bindgen` and a WebGPU browser.
+Use `--watch` or `--no-watch`, `--machine` and `--restart-on-stdin` for
+editor integrations. Tools select the SDK package independently of flavor;
+app build-only variables are not forwarded to the tools.
+
 ### Build flavors and build-only variables
 
 Keep production settings in the base `Incular.toml`, then override only the
