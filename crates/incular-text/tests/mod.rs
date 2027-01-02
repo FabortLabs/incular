@@ -90,6 +90,8 @@ mod label_memory;
 mod lookup_allocations;
 #[path = "paragraph_direction.rs"]
 mod paragraph_direction;
+#[path = "rewrap_widths.rs"]
+mod rewrap_widths;
 #[path = "rich_runs.rs"]
 mod rich_runs;
 #[path = "selection_spans.rs"]
