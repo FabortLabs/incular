@@ -34,8 +34,15 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let mut executable =
-        compile(project, profile, &features, profile == Profile::Dist, &[])?.executable;
+    let original = compile(project, profile, &features, profile == Profile::Dist, &[])?.executable;
+    let mut executable = crate::symbols::native_artifact(
+        project,
+        profile,
+        &original,
+        crate::symbols::strip(project, profile),
+        None,
+    )?;
+    crate::symbols::copy_runtime_libraries(&original, &executable)?;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(
@@ -95,7 +102,9 @@ fn compile(
         command.env("INCULAR_PACKAGED", "1");
     }
     add_features(&mut command, features);
-    if !rustc.is_empty() {
+    if rustc.is_empty() {
+        crate::symbols::configure(&mut command, profile, false);
+    } else {
         command.arg("--").args(rustc);
     }
     let mut cargo = command.spawn().context("cannot start cargo")?;

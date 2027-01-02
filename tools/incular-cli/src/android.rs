@@ -175,9 +175,41 @@ pub fn build(
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
+    let mut symbol_ids = Vec::new();
+    let objcopy = sdk
+        .ndk
+        .join("toolchains/llvm/prebuilt")
+        .join(host_tag())
+        .join("bin")
+        .join(format!("llvm-objcopy{}", std::env::consts::EXE_SUFFIX));
     for &abi in abis {
-        let library = build_library(project, sdk, profile, features, abi, strip(profile))?;
-        process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        let library = build_library(project, sdk, profile, features, abi, false)?;
+        let shipped = crate::symbols::native_artifact(
+            project,
+            profile,
+            &library,
+            crate::symbols::Strip::Symbols,
+            Some(&objcopy),
+        )?;
+        let source = if crate::symbols::enabled(profile) && package == PackageKind::Bundle {
+            // AGP extracts FULL Play symbols from the original linked library
+            // and strips the copy inside base/lib. Feeding a stripped .so
+            // would silently omit those symbols from the AAB.
+            symbol_ids.push((abi.name().to_owned(), crate::symbols::build_id(&library)?));
+            &library
+        } else {
+            &shipped
+        };
+        if crate::symbols::enabled(profile) {
+            // Cache mtime/length alone is insufficient when a new symbol
+            // policy uses the same generated Gradle directory.
+            crate::symbols::copy_native_if_changed(
+                source,
+                &jni_libs.join(abi.name()).join(LIBRARY),
+            )?;
+        } else {
+            process::copy_if_changed(source, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        }
     }
     remove_other_abis(&jni_libs, abis)?;
     let packaged = gradle_project.join("app").join("assets");
@@ -269,11 +301,15 @@ pub fn build(
              which `finish` under [background] declares"
         );
     }
-    Ok(gradle_project
+    let built = gradle_project
         .join("app")
         .join("build")
         .join("outputs")
-        .join(output))
+        .join(output);
+    if !symbol_ids.is_empty() {
+        crate::symbols::verify_android_bundle(&built, LIBRARY, &symbol_ids)?;
+    }
+    Ok(built)
 }
 
 /// A release key with its environment variables read.
@@ -376,7 +412,7 @@ pub(crate) fn library_with_names(
     abi: Abi,
 ) -> Result<PathBuf> {
     let features = features.unwrap_or(&project.config.mobile_features);
-    build_library(project, sdk, profile, features, abi, "strip=none")
+    build_library(project, sdk, profile, features, abi, true)
 }
 
 /// Cross-compiles the app's binary into a shared object. Its C `main` runs
@@ -387,7 +423,7 @@ fn build_library(
     profile: Profile,
     features: &[String],
     abi: Abi,
-    strip: &str,
+    with_names: bool,
 ) -> Result<PathBuf> {
     let min_sdk = project.config.android.min_sdk;
     let bin = sdk
@@ -422,7 +458,15 @@ fn build_library(
     }
     cmake_env(&mut command, &sdk.root, min_sdk);
     // Link the binary as a shared object the activity can load, keep the
-    // JNI entry point, and leave out what `strip` says.
+    // JNI entry point, and leave out what the package does not need.
+    let strip = if with_names {
+        "strip=none"
+    } else if crate::symbols::enabled(profile) {
+        crate::symbols::configure(&mut command, profile, false);
+        "strip=none"
+    } else {
+        strip(profile)
+    };
     let exports = project.generated_dir("android").join("exports.map");
     process::write_if_changed(&exports, EXPORTS)?;
     let mut exports_argument = std::ffi::OsString::from("link-arg=-Wl,--version-script=");
@@ -685,6 +729,7 @@ android {{
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
+        ndk.debugSymbolLevel = "FULL"
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})

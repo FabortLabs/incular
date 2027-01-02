@@ -54,6 +54,13 @@ pub fn build(
     let files = assets::collect(project)?;
     let executable = compile(project, profile, features, destination, &[])?;
     let name = project.target.name();
+    let executable = crate::symbols::native_artifact(
+        project,
+        profile,
+        &executable,
+        crate::symbols::strip(project, profile),
+        None,
+    )?;
     let app = project.generated_dir("ios").join(format!("{name}.app"));
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
@@ -113,7 +120,9 @@ fn compile(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
-    if !rustc.is_empty() {
+    if rustc.is_empty() {
+        crate::symbols::configure(&mut command, profile, false);
+    } else {
         command.arg("--").args(rustc);
     }
     process::run(&mut command)?;
