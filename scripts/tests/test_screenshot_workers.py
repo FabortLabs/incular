@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import json
 from pathlib import Path
 import struct
 import sys
@@ -120,6 +121,40 @@ class ScreenshotWorkers(unittest.TestCase):
             summary = (Path(out) / "SUMMARY.md").read_text()
             self.assertIn("4/5 examples ok", summary)
             self.assertIn("reported an error", summary)
+
+    def smoke_page(self, *states):
+        """Checks a page that records `states` one after another."""
+        states = list(states)
+
+        def call(method, params=None, session=None):
+            if method == "Runtime.evaluate":
+                state = states.pop(0) if len(states) > 1 else states[0]
+                return {"result": {"value": json.dumps(state)}}
+            return {
+                "Target.createTarget": {"targetId": "t"},
+                "Target.attachToTarget": {"sessionId": "s"},
+                "Page.captureScreenshot": {"data": ""},
+                "Page.getLayoutMetrics": {"cssLayoutViewport": {"clientWidth": 1, "clientHeight": 1}},
+            }.get(method, {})
+
+        chrome = web.Chrome.__new__(web.Chrome)
+        chrome.events = []
+        chrome.call = call
+        clock = iter(range(1000))
+        with (
+            patch.object(web.time, "sleep"),
+            patch.object(web.time, "monotonic", lambda: next(clock)),
+            patch.object(web, "is_blank", return_value=False),
+        ):
+            return chrome.check("http://page", "webgl", 4)["problems"]
+
+    def test_a_page_that_starts_late_passes_and_one_that_never_does_fails(self):
+        waiting = {"errors": [], "frames": 0, "contexts": []}
+        running = {"errors": [], "frames": 3, "contexts": ["webgl2"]}
+        self.assertEqual(self.smoke_page(waiting, waiting, waiting, running), [])
+        self.assertIn("no frame presented", self.smoke_page(waiting))
+        panicked = {**waiting, "errors": ["panicked"]}
+        self.assertIn("panicked", self.smoke_page(waiting, panicked))
 
     def test_browsers_keep_all_results_including_a_failed_page(self):
         names = ["a", "b", "c", "d", "e"]
