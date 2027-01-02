@@ -3629,6 +3629,16 @@ impl Navigator {
             .collect()
     }
 
+    /// Reads the routes, the active one last, where copies of them would cost
+    /// too much. `read` can't navigate.
+    #[doc(hidden)]
+    pub fn with_routes<R>(
+        &self,
+        read: impl FnOnce(&mut dyn DoubleEndedIterator<Item = &Route>) -> R,
+    ) -> R {
+        read(&mut self.state.borrow().routes.iter().map(|entry| &entry.route))
+    }
+
     /// Monotonic stack revision. Applications that bridge navigator state to
     /// a `Signal` can compare this value without exposing retained internals.
     #[must_use]
@@ -3704,6 +3714,12 @@ impl Navigator {
                 .routes
                 .last()
                 .is_some_and(|entry| entry.lifetime.handles_pop_internally())
+    }
+
+    /// Whether both are handles to one navigator.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
     }
 
     pub(crate) fn downgrade(&self) -> WeakNavigator {
