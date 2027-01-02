@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
@@ -100,10 +101,14 @@ internal object IncularNative {
     }
 
     /** The app's native library, as the manifest names it for [activity]. */
-    fun libraryName(context: Context, activity: ComponentName): String {
-        val info = context.packageManager.getActivityInfo(activity, PackageManager.GET_META_DATA)
-        return info.metaData?.getString("dev.incular.lib_name") ?: DEFAULT_LIBRARY
-    }
+    fun activityInfo(context: Context, activity: ComponentName): ActivityInfo =
+        context.packageManager.getActivityInfo(activity, PackageManager.GET_META_DATA)
+
+    fun libraryName(info: ActivityInfo): String =
+        info.metaData?.getString("dev.incular.lib_name") ?: DEFAULT_LIBRARY
+
+    fun libraryName(context: Context, activity: ComponentName): String =
+        libraryName(activityInfo(context, activity))
 
     @JvmStatic private external fun nativeCreate(
         context: Context,

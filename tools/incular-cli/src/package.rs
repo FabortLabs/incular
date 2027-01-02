@@ -5,6 +5,7 @@
 //! Every package holds [`PackageInfo`], by which the app knows what it was
 //! installed from and where its updates are.
 
+pub mod branding;
 pub mod config;
 pub mod icons;
 pub mod linux;

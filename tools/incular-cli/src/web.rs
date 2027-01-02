@@ -67,8 +67,16 @@ pub fn build(
 ) -> Result<PathBuf> {
     // Before the build, which takes longer than finding a mistake here.
     let files = assets::collect(project)?;
+    let icon = crate::package::icons::Icon::configured(&project.config, &project.dir)?;
     let bindgen = compile(project, profile, features, &[])?;
-    package(project, profile, &bindgen, &files, purpose.directory())
+    package(
+        project,
+        profile,
+        &bindgen,
+        &files,
+        purpose.directory(),
+        icon.as_ref(),
+    )
 }
 
 /// Builds the app's module as it is in the site, but with its function names,
@@ -167,12 +175,13 @@ fn package(
     bindgen: &Path,
     files: &AppFiles,
     name: &str,
+    icon: Option<&crate::package::icons::Icon>,
 ) -> Result<PathBuf> {
     let site = project.generated_dir(name);
     // Written aside, and by this process alone, so that a page that is open
     // meanwhile finds its files.
     let staging = project.generated_dir(&format!("{name}.{}", std::process::id()));
-    let written = write_site(project, profile, bindgen, files, &staging)
+    let written = write_site(project, profile, bindgen, files, &staging, icon)
         .and_then(|()| replace(&site, &staging));
     if written.is_err() {
         // The first error is the one to report.
@@ -211,6 +220,7 @@ fn write_site(
     bindgen: &Path,
     files: &AppFiles,
     staging: &Path,
+    icon: Option<&crate::package::icons::Icon>,
 ) -> Result<()> {
     let module = module(project, profile);
     clear(staging)?;
@@ -250,17 +260,21 @@ fn write_site(
             return Err(error).with_context(|| format!("cannot read {}", custom.display()));
         }
     };
+    let branding = icon
+        .map(|icon| crate::package::branding::web_image(icon, staging))
+        .transpose()?;
     let page = Page {
         name: &project.config.name,
         base: project.config.web.base.as_deref(),
         icon: page::ICONS
             .into_iter()
-            .find(|icon| staging.join(icon).is_file()),
+            .find(|icon| staging.join(icon).is_file())
+            .or(branding.as_deref()),
         script: &script,
         files: files.as_ref(),
     };
     let page = page
-        .render(&template)
+        .render_with_branding(&template, branding.as_deref())
         .with_context(|| format!("in {}", custom.display()))?;
     process::write_if_changed(&staging.join("index.html"), page)
 }

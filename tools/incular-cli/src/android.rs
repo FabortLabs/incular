@@ -165,6 +165,7 @@ pub fn build(
     package: PackageKind,
 ) -> Result<PathBuf> {
     let config = &project.config.android;
+    let icon = crate::package::icons::Icon::configured(&project.config, &project.dir)?;
     let files = assets::collect(project)?;
     let signing = config
         .signing
@@ -275,6 +276,14 @@ pub fn build(
         resources: overlay("res"),
         keep_rules: overlay("proguard-rules.pro"),
     };
+    if let Some(icon) = &icon {
+        crate::package::branding::android_resources(
+            icon,
+            &gradle_project
+                .join("app")
+                .join(crate::package::branding::ANDROID_DIR),
+        )?;
+    }
     for (path, contents) in gradle.files() {
         process::write_if_changed(&gradle_project.join(path), contents)?;
     }
@@ -645,6 +654,20 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
             kotlin_path(resources)
         );
     }
+    let (app_icon, launch_theme, runtime_theme) = if config.package.icon.is_some() {
+        let _ = writeln!(
+            source_sets,
+            "    sourceSets.getByName(\"main\").res.srcDir(\"{}\")",
+            crate::package::branding::ANDROID_DIR
+        );
+        (
+            "\n        android:icon=\"@mipmap/incular_app_icon\"\n        android:roundIcon=\"@mipmap/incular_app_icon\"",
+            "@style/Incular_Launch",
+            "            <meta-data android:name=\"dev.incular.launch_theme\" android:resource=\"@style/Incular_Launch\" />\n            <meta-data android:name=\"dev.incular.runtime_theme\" android:resource=\"@android:style/Theme.Material.Light.NoActionBar\" />\n",
+        )
+    } else {
+        ("", "@android:style/Theme.Material.Light.NoActionBar", "")
+    };
     let (signing_config, signing_name) = project.signing.map_or_else(
         || (String::new(), "debug"),
         |signing| {
@@ -783,7 +806,7 @@ android {{
     </queries>
     <application
         android:label="{label}"
-        android:hasCode="true"{network_attributes}
+        android:hasCode="true"{network_attributes}{app_icon}
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name="dev.incular.IncularActivity"
@@ -793,8 +816,8 @@ android {{
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|fontScale|layoutDirection|locale"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar">
-            <meta-data android:name="dev.incular.lib_name" android:value="incular_app" />
+            android:theme="{launch_theme}">
+{runtime_theme}            <meta-data android:name="dev.incular.lib_name" android:value="incular_app" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

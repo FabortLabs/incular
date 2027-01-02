@@ -4,7 +4,7 @@
 
 use crate::{
     Attach, assets,
-    config::AppConfig,
+    config::{AppConfig, PlistValue},
     permissions::{Location, Precision},
     plist, process,
     project::{Profile, Project},
@@ -13,6 +13,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use incular_assets::AssetManifestFormat;
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
@@ -51,6 +52,7 @@ pub fn build(
     destination: Destination,
 ) -> Result<PathBuf> {
     let config = &project.config;
+    let icon = crate::package::icons::Icon::configured(config, &project.dir)?;
     let files = assets::collect(project)?;
     let name = project.target.name();
     let built = crate::symbols::NativeCapture::new(profile, false, true, None).build(
@@ -68,11 +70,22 @@ pub fn build(
         std::fs::remove_dir_all(&app).with_context(|| format!("cannot clear {}", app.display()))?;
     }
     process::copy_if_changed(&executable, &app.join(name))?;
+    assets::package(&files, &app, &[AssetManifestFormat::Binary])?;
+    let icon_entries = if let Some(icon) = &icon {
+        crate::package::branding::compile_ios(
+            icon,
+            &project.generated_dir("ios").join("branding"),
+            &app,
+            &destination.platform().to_ascii_lowercase(),
+            &config.ios.deployment_target,
+        )?
+    } else {
+        BTreeMap::new()
+    };
     process::write_if_changed(
         &app.join("Info.plist"),
-        info_plist(config, name, destination),
+        info_plist_with_icon_entries(config, name, destination, &icon_entries),
     )?;
-    assets::package(&files, &app, &[AssetManifestFormat::Binary])?;
     let mut sign = Command::new("codesign");
     sign.args(["--force", "--sign", "-"]);
     // Entitlements count only with a provisioning profile, which an ad hoc
@@ -150,6 +163,30 @@ const IPAD_ORIENTATIONS: &str = "UISupportedInterfaceOrientations~ipad";
 /// `[ios.info]`, whose entries replace generated ones with the same key.
 #[must_use]
 pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination) -> String {
+    info_plist_with_icon_entries(config, executable, destination, &BTreeMap::new())
+}
+
+/// Generated icon metadata from actool, overridden by explicit [ios.info].
+#[must_use]
+pub fn info_plist_with_icon_entries(
+    config: &AppConfig,
+    executable: &str,
+    destination: Destination,
+    icon_entries: &BTreeMap<String, PlistValue>,
+) -> String {
+    let branded = config.package.icon.is_some()
+        && !icon_entries.is_empty()
+        && !config.ios.info.contains_key("UILaunchStoryboardName")
+        && !config.ios.info.contains_key("UILaunchScreens");
+    let launch = if branded {
+        format!(
+            "<dict><key>UIImageName</key>{}<key>UIColorName</key>{}<key>UIImageRespectsSafeAreaInsets</key><true/></dict>",
+            plist::string(crate::package::branding::IOS_LAUNCH_IMAGE),
+            plist::string(crate::package::branding::IOS_LAUNCH_COLOR)
+        )
+    } else {
+        "<dict/>".to_owned()
+    };
     let mut generated = plist::shared_entries(config, executable);
     generated.extend([
         (
@@ -165,7 +202,7 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
             "UIDeviceFamily",
             "<array><integer>1</integer><integer>2</integer></array>".to_owned(),
         ),
-        ("UILaunchScreen", "<dict/>".to_owned()),
+        ("UILaunchScreen", launch),
         (
             "UIRequiredDeviceCapabilities",
             "<array><string>arm64</string><string>metal</string></array>".to_owned(),
@@ -228,6 +265,16 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
             let shadowed = *key == IPAD_ORIENTATIONS && info.contains_key(ORIENTATIONS);
             !shadowed && !info.contains_key(*key)
         })
+        .chain(
+            icon_entries
+                .iter()
+                .filter(|(key, _)| !info.contains_key(*key))
+                .map(|(key, value)| {
+                    let mut xml = String::new();
+                    plist::write_value(&mut xml, value);
+                    (key.as_str(), xml)
+                }),
+        )
         .chain(configured);
     plist::document(entries)
 }

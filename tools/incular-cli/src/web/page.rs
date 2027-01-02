@@ -60,6 +60,16 @@ impl SiteFiles {
 impl Page<'_> {
     /// `template` with `{{app}}` and `{{name}}` filled in.
     pub fn render(&self, template: &str) -> Result<String> {
+        self.render_with_branding(template, None)
+    }
+
+    /// An optional image replaces the normal spinner in templates that use
+    /// the loading placeholder; the first-frame/error logic is unchanged.
+    pub fn render_with_branding(
+        &self,
+        template: &str,
+        launch_icon: Option<&str>,
+    ) -> Result<String> {
         if template.matches("{{app}}").count() != 1 {
             bail!(
                 "the page needs {{{{app}}}} once, at the start of its <head>: \
@@ -78,7 +88,7 @@ impl Page<'_> {
             .replace(
                 "{{icon}}",
                 &self.icon.map_or_else(String::new, |icon| {
-                    format!("\n  <link rel=\"icon\" href=\"./{icon}\">")
+                    format!("\n  <link rel=\"icon\" href=\"./{}\">", xml_escape(icon))
                 }),
             )
             .replace("{{script}}", self.script)
@@ -87,7 +97,17 @@ impl Page<'_> {
                 "{{files}}",
                 &self.files.map_or_else(String::new, SiteFiles::elements),
             );
+        let loading = launch_icon.map_or_else(
+            || "<div class=\"loading\" role=\"status\" aria-label=\"Loading\"></div>".to_owned(),
+            |icon| {
+                format!(
+                    "<img class=\"brand-loading\" src=\"./{}\" role=\"status\" alt=\"Loading\">",
+                    xml_escape(icon)
+                )
+            },
+        );
         Ok(template
+            .replace("{{loading}}", &loading)
             .replace("{{name}}", &xml_escape(self.name))
             .replace("{{app}}", &app))
     }

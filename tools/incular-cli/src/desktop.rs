@@ -10,6 +10,7 @@
 use crate::{
     assets,
     config::AppConfig,
+    package::icons::Icon,
     plist, process,
     project::{HotReload, Profile, Project, Target},
     shortcuts::shortcuts_variable,
@@ -41,6 +42,11 @@ fn build_with_capture(
 ) -> Result<PathBuf> {
     let files = assets::collect(project)?;
     let bundled = needs_bundle(&project.config);
+    let icon = if bundled || cfg!(target_os = "linux") {
+        Icon::configured(&project.config, &project.dir)?
+    } else {
+        None
+    };
     let mut features = features.unwrap_or_default().to_vec();
     if bundled {
         features.extend(project.permission_features());
@@ -68,22 +74,33 @@ fn build_with_capture(
             project.target.name(),
             &executable,
             &dir,
+            icon.as_ref(),
         );
     }
     if !files.is_empty() {
         executable = directory(project, &files, &executable)?;
     }
-    if cfg!(target_os = "linux") && !project.config.links.schemes.is_empty() {
+    if cfg!(target_os = "linux") && (!project.config.links.schemes.is_empty() || icon.is_some()) {
         // Windows name the program unless a package tells them the id.
         let window_class = executable.file_name().unwrap_or_default().to_string_lossy();
-        let entry = desktop_entry(&project.config, &executable, &window_class);
-        let path = project
-            .generated_dir("linux")
-            .join(format!("{}.desktop", project.config.id));
+        let directory = project.generated_dir("linux");
+        let icon_path = if let Some(icon) = &icon {
+            let path = directory.join("app-icon.png");
+            process::write_if_changed(&path, icon.png(256)?)?;
+            Some(std::path::absolute(path)?)
+        } else {
+            None
+        };
+        let entry = desktop_entry_with_icon(
+            &project.config,
+            &executable,
+            &window_class,
+            icon_path.as_deref(),
+        );
+        let path = directory.join(format!("{}.desktop", project.config.id));
         process::write_if_changed(&path, entry)?;
         eprintln!(
-            "note: links open the app once its desktop entry is installed: \
-             xdg-desktop-menu install --novendor {}",
+            "note: install the generated desktop menu entry with:\n  xdg-desktop-menu install --novendor {}",
             path.display()
         );
     }
@@ -217,7 +234,9 @@ fn directory(project: &Project, files: &AppFiles, executable: &Path) -> Result<P
 
 /// Whether this computer needs an `.app` to see what the app declares.
 fn needs_bundle(config: &AppConfig) -> bool {
-    let declares = !config.permissions.names().is_empty() || !config.links.schemes.is_empty();
+    let declares = !config.permissions.names().is_empty()
+        || !config.links.schemes.is_empty()
+        || config.package.icon.is_some();
     cfg!(target_os = "macos") && declares
 }
 
@@ -229,9 +248,13 @@ pub fn bundle(
     name: &str,
     executable: &Path,
     dir: &Path,
+    icon: Option<&Icon>,
 ) -> Result<PathBuf> {
     let app = dir.join(format!("{name}.app"));
     write_bundle(&app, files, name, executable, info_plist(config, name))?;
+    if let Some(icon) = icon {
+        process::write_if_changed(&app.join("Contents/Resources/AppIcon.icns"), icon.icns()?)?;
+    }
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
@@ -263,7 +286,11 @@ pub(crate) fn write_bundle(
 /// The macOS bundle's `Info.plist`.
 #[must_use]
 pub fn info_plist(config: &AppConfig, executable: &str) -> String {
-    plist::document(plist_entries(config, executable))
+    let mut entries = plist_entries(config, executable);
+    if config.package.icon.is_some() {
+        entries.push(("CFBundleIconFile", plist::string("AppIcon")));
+    }
+    plist::document(entries)
 }
 
 /// What every macOS bundle's `Info.plist` holds.
@@ -281,6 +308,17 @@ pub(crate) fn plist_entries(config: &AppConfig, executable: &str) -> plist::Entr
 /// which ties them to the entry.
 #[must_use]
 pub fn desktop_entry(config: &AppConfig, executable: &Path, window_class: &str) -> String {
+    desktop_entry_with_icon(config, executable, window_class, None)
+}
+
+/// A generated development entry uses the absolute icon file; packaged
+/// entries continue using the installed icon theme name.
+pub fn desktop_entry_with_icon(
+    config: &AppConfig,
+    executable: &Path,
+    window_class: &str,
+    icon_path: Option<&Path>,
+) -> String {
     // The format's own escapes apply on top of the quoting of `Exec`.
     let escape = |text: &str| text.replace('\\', r"\\");
     let quote = |text: &str| {
@@ -304,7 +342,15 @@ pub fn desktop_entry(config: &AppConfig, executable: &Path, window_class: &str) 
         // Writing to a `String` can't fail.
         let _ = writeln!(entry, "{key}={value}");
     };
-    add("Icon", &config.id);
+    let icon = icon_path.map_or_else(
+        || config.id.clone(),
+        |p| {
+            escape(&p.to_string_lossy())
+                .replace('\n', "\\n")
+                .replace('\r', "\\r")
+        },
+    );
+    add("Icon", &icon);
     add("StartupWMClass", &escape(window_class));
     if let Some(description) = &config.package.description {
         add("Comment", &escape(description));
