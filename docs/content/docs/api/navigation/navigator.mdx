@@ -5,7 +5,7 @@ icon: Navigation
 ---
 
 Cloneable stack with imperative, declarative (`set_pages`), and restorable
-driving.
+driving. A navigator is a widget, which shows its routes.
 
 | Method | Effect |
 | --- | --- |
@@ -18,6 +18,50 @@ driving.
 | `can_pop()` | `len > 1` |
 | `observe(f)` | Subscribe to push/pop/replace events |
 | `set_pop_guard(f)` | Veto pops per route |
+
+## Show a navigator
+
+Create the navigator outside the builders, and put a clone of it where its pages
+go:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let navigator = Navigator::new();
+    let open = {
+        let navigator = navigator.clone();
+        move || {
+            let note = GestureDetector::new(Text::new("Back")).on_tap({
+                let navigator = navigator.clone();
+                move || {
+                    navigator.pop();
+                }
+            });
+            let note = Page::new("/note", note).transition(RouteTransition::fade_upwards());
+            navigator.push_page(note);
+        }
+    };
+    let home = GestureDetector::new(Text::new("Open the note")).on_tap(open);
+    navigator.push_page(Page::new("/", home));
+
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, navigator.clone()).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+- A page enters with its `RouteTransition` and leaves with the reverse. Covered
+  pages stay mounted with their state.
+- Dialogs, the focus of each page, the system's Back and the predictive Back
+  gesture of Android work without more code. For shared elements, put a
+  [`HeroControllerScope`](/docs/api/navigation/hero) around it.
+- A navigator inside a page of another keeps its own pages, and takes Back first.
+- A page that was there when the navigator is first shown doesn't move in.
+
+Show a navigator in one place at a time.
 
 ## Navigator
 

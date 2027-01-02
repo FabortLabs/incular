@@ -226,6 +226,8 @@ mod token_screens;
 mod translations;
 #[path = "typed_form.rs"]
 mod typed_form;
+#[path = "typed_router_pages.rs"]
+mod typed_router_pages;
 #[path = "typed_routes.rs"]
 mod typed_routes;
 #[path = "widgets_api.rs"]

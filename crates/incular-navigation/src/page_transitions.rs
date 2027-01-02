@@ -4,21 +4,68 @@
 use std::{cell::OnceCell, time::Duration};
 
 use incular_animation::{Curve, CurvedAnimation, DoubleAnimation};
+use incular_config::{TargetPlatform, TextDirection};
 use incular_core::{Color, Offset};
 use incular_widgets::{
-    Align, Alignment, AnimatedBuilder, ClipRect, ColoredBox, FractionalTranslation, LayoutBuilder,
-    Opacity, OverflowBox, SizedBox, Widget,
+    Align, Alignment, AnimatedBuilder, Builder, ClipRect, ColoredBox, Directionality,
+    FadeTransition, FractionalTranslation, LayoutBuilder, Opacity, OverflowBox, SizedBox, Widget,
 };
 
 use crate::{RouteAnimation, RouteTransition};
 
 const DURATION: Duration = Duration::from_millis(300);
+const SHORT: Duration = Duration::from_millis(150);
 
 fn lerp(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
 impl RouteTransition {
+    /// How pages move where nobody chose: up with a fade on Android, and in
+    /// from the side on iOS. Desktop apps change pages at once, and so do
+    /// browsers, whose own Back gestures already move the page.
+    #[must_use]
+    pub fn platform_default() -> Self {
+        if cfg!(target_arch = "wasm32") {
+            return Self::None;
+        }
+        match TargetPlatform::current() {
+            TargetPlatform::Android | TargetPlatform::Fuchsia => Self::fade_upwards(),
+            TargetPlatform::Ios => Self::slide_from_end(),
+            TargetPlatform::Linux | TargetPlatform::MacOs | TargetPlatform::Windows => Self::None,
+        }
+    }
+
+    /// The page fades in over the one below, in 150 ms.
+    #[must_use]
+    pub fn fade() -> Self {
+        Self::Animated(RouteAnimation::new(SHORT, SHORT, |page, _, child| {
+            FadeTransition::from_animation(page.clone(), child)
+        }))
+    }
+
+    /// The page slides in from the end side of the text direction, while the
+    /// one below moves a third of its width the other way.
+    #[must_use]
+    pub fn slide_from_end() -> Self {
+        Self::Animated(RouteAnimation::new(
+            DURATION,
+            DURATION,
+            |page, above, child| {
+                let (page, above) = (page.clone(), above.clone());
+                Builder::new(move |context| {
+                    let end = match Directionality::maybe_of(context) {
+                        Some(TextDirection::Rtl) => -1.0,
+                        _ => 1.0,
+                    };
+                    let under = slide(&above, 0.0, -end / 3.0, child.clone());
+                    slide(&page, end, 0.0, under)
+                })
+                .into()
+            },
+        ))
+    }
+
     /// The page fades in while it rises from a quarter of its height below
     /// (Flutter's `FadeUpwardsPageTransitionsBuilder`).
     #[must_use]
@@ -50,6 +97,18 @@ impl RouteTransition {
             },
         ))
     }
+}
+
+/// Moves `child` sideways by a part of its width as `animation` runs.
+fn slide(animation: &DoubleAnimation, from: f32, to: f32, child: Widget) -> Widget {
+    let animation = animation.clone();
+    AnimatedBuilder::new(animation.clone(), move |_, child| {
+        let t = Curve::FastOutSlowIn.apply(animation.value());
+        let offset = Offset::new(lerp(from, to, t), 0.0);
+        FractionalTranslation::new(offset, child.expect("the page")).into()
+    })
+    .child(child)
+    .into()
 }
 
 /// Moves and fades a page as `animation` runs, for
