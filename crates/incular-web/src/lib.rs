@@ -18,6 +18,8 @@ mod background;
 #[cfg(target_arch = "wasm32")]
 mod base_path;
 #[cfg(target_arch = "wasm32")]
+mod child_order;
+#[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
@@ -44,6 +46,8 @@ mod page_events;
 mod permissions;
 #[cfg(target_arch = "wasm32")]
 mod segmentation;
+#[cfg(target_arch = "wasm32")]
+mod semantic_values;
 #[cfg(target_arch = "wasm32")]
 mod semantics;
 #[cfg(target_arch = "wasm32")]

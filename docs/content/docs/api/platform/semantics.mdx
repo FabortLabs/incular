@@ -8,6 +8,13 @@ Desktop accessibility uses AccessKit; screen-reader behavior needs native
 validation. Semantics expose logical counts and materialized indices without
 one node per logical row.
 
+On the web, a reader that turns accessibility on gets a page of elements that
+lie over the canvas and let pointers through. Sliders are range inputs there,
+scrollable nodes are scroll containers and links have an `href`, if their
+address is a web, mail or phone one. A dialog is modal (`aria-modal`) once the
+page behind it is out of reach, as under `BlockSemantics`. Tests that drive the
+page find a node by its `identifier`, in `data-incular-identifier`.
+
 ## Core types
 
 | Type | Purpose |

@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Web apps work better with a screen reader. The field that is being edited
+  goes by its name, and on a computer the reader can read its text. Sliders and
+  scrollable lists can be adjusted through the reader, links carry their
+  address, a modal dialog says that it is one, a change in a live region is
+  announced, and `lang`, `aria-controls` and identifiers
+  (`data-incular-identifier`) reach the page.
+- On the web, a changed list moves only the accessibility elements that are out
+  of place: adding one to 10,000 makes 1 insertion instead of 10,001. A dropped
+  `sleep` takes its timer from the page at once, and moving the caret at the
+  end of a 1 MB text no longer counts the text before it.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

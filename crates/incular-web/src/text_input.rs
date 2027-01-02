@@ -15,8 +15,14 @@
 //!
 //! The element keeps one placeholder character so a Backspace on an
 //! otherwise empty field still produces an `input` event to translate.
+//!
+//! A screen reader follows the page focus, so for one the element goes by the
+//! name of the field. It also has the field's text and selection then, which
+//! the reader reads from: in read-only fields always, and in the others
+//! unless the device is made for touch. An on-screen keyboard would compose
+//! again what the element has, and the word would come twice.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use incular_core::{
     Code, ImeEvent, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey,
@@ -37,6 +43,7 @@ const ELEMENT_STYLE: &str = "position:fixed;margin:0;padding:0;border:0;outline:
 
 thread_local! {
     static EDITOR: RefCell<Option<Editor>> = const { RefCell::new(None) };
+    static FIELD: RefCell<Option<(WindowId, EditedField)>> = const { RefCell::new(None) };
     static EVENTS: RefCell<Vec<(WindowId, PlatformEvent)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -44,8 +51,18 @@ struct Editor {
     element: web_sys::HtmlTextAreaElement,
     client: Option<Client>,
     composing: bool,
-    read_only: Option<ReadOnlyClient>,
+    read_only: bool,
+    /// Never place an obscured value in a plain DOM textarea.
+    is_password: bool,
+    mirror: Option<Mirror>,
     listeners: Vec<EditorListener>,
+}
+
+/// What a screen reader says about the field that is being edited.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EditedField {
+    pub(crate) label: Option<String>,
+    pub(crate) attributes: [(&'static str, Option<String>); 5],
 }
 
 #[derive(Clone)]
@@ -76,11 +93,32 @@ impl Drop for Editor {
     }
 }
 
-struct ReadOnlyClient {
-    id: TextInputClientId,
-    /// Never place an obscured value in a plain DOM textarea.
-    mirror: bool,
+/// The text of a field as the element shows it.
+#[derive(Default)]
+struct Mirror {
     selection: Option<(u32, u32)>,
+    /// The text that the element holds.
+    text: Option<Arc<str>>,
+    /// The last end of a selection in `text`, in bytes and in UTF-16.
+    position: (usize, u32),
+}
+
+impl Mirror {
+    /// The UTF-16 offset of a byte of `text`, counted from the last one.
+    fn utf16_offset(&mut self, text: &str, byte: usize) -> Option<u32> {
+        if !text.is_char_boundary(byte) {
+            return None;
+        }
+        let (from, units) = self.position;
+        let count = |range: Range<usize>| u32::try_from(text[range].encode_utf16().count()).ok();
+        let units = if byte < from {
+            units - count(byte..from)?
+        } else {
+            units.checked_add(count(from..byte)?)?
+        };
+        self.position = (byte, units);
+        Some(units)
+    }
 }
 
 pub(crate) fn take_events() -> Vec<(WindowId, PlatformEvent)> {
@@ -105,6 +143,11 @@ fn is_attached_editor(target: &web_sys::EventTarget) -> bool {
 }
 
 impl Editor {
+    /// Whether the element has the text of the field.
+    fn mirrors(&self) -> bool {
+        !self.is_password && (self.read_only || reads_from_element())
+    }
+
     fn owns_target(&self, target: &web_sys::EventTarget) -> bool {
         self.element.unchecked_ref::<web_sys::EventTarget>() == target
     }
@@ -143,33 +186,27 @@ pub(crate) fn apply_to_canvas(
             };
             configure(&element, configuration);
             element.set_read_only(configuration.read_only);
-            let was_read_only = EDITOR.with_borrow_mut(|editor| {
+            EDITOR.with_borrow_mut(|editor| {
                 let Some(editor) = editor else {
-                    return false;
+                    return;
                 };
-                let was_read_only = editor.read_only.is_some();
                 if let Some(client) = &mut editor.client {
                     client.canvas = canvas.clone();
                 }
-                editor.read_only = configuration.read_only.then(|| ReadOnlyClient {
-                    id: configuration.client,
-                    mirror: !incular_platform::autofill::is_password_input(
-                        configuration.obscure_text,
-                        configuration.input_type,
-                        configuration.traits.autofill_hints.as_deref(),
-                    ),
-                    selection: None,
-                });
+                editor.read_only = configuration.read_only;
+                editor.is_password = incular_platform::autofill::is_password_input(
+                    configuration.obscure_text,
+                    configuration.input_type,
+                    configuration.traits.autofill_hints.as_deref(),
+                );
                 if configuration.read_only {
                     editor.composing = false;
                 }
-                was_read_only
+                if editor.mirror.take().is_some() && !editor.mirrors() {
+                    reset_value(&element);
+                }
             });
-            if configuration.read_only {
-                sync_read_only(&element, configuration.client, state);
-            } else if was_read_only {
-                reset_value(&element);
-            }
+            sync_mirror(&element, configuration.client, state);
             place(&element, &canvas, caret_rect);
             focus(&element);
         }
@@ -181,7 +218,7 @@ pub(crate) fn apply_to_canvas(
         }
         TextInputCommand::Update { client, state } => {
             if let Some(element) = active_element(window, *client) {
-                sync_read_only(&element, *client, state);
+                sync_mirror(&element, *client, state);
                 focus(&element);
             }
         }
@@ -246,16 +283,23 @@ fn editor_element(client: Client) -> Option<web_sys::HtmlTextAreaElement> {
         .dyn_into::<web_sys::HtmlTextAreaElement>()
         .ok()?;
     element.set_attribute("style", ELEMENT_STYLE).ok()?;
-    element.set_attribute("aria-hidden", "true").ok()?;
     element.set_attribute("tabindex", "-1").ok()?;
     reset_value(&element);
     document.body()?.append_child(&element).ok()?;
     let listeners = listen(&element);
+    FIELD.with_borrow(|field| {
+        let field = field
+            .as_ref()
+            .filter(|(window, _)| *window == client.window);
+        describe(&element, field.map(|(_, field)| field));
+    });
     EDITOR.set(Some(Editor {
         element: element.clone(),
         client: Some(client),
         composing: false,
-        read_only: None,
+        read_only: false,
+        is_password: false,
+        mirror: None,
         listeners,
     }));
     Some(element)
@@ -402,41 +446,46 @@ fn reset_value(element: &web_sys::HtmlTextAreaElement) {
     let _ = element.set_selection_range(end, end);
 }
 
-fn sync_read_only(
+fn sync_mirror(
     element: &web_sys::HtmlTextAreaElement,
     id: TextInputClientId,
     state: &TextInputState,
 ) {
-    let selection = |byte| {
-        state
-            .text
-            .get(..byte)
-            .and_then(|prefix| u32::try_from(prefix.encode_utf16().count()).ok())
-    };
-    let offsets = selection(state.selection_start).zip(selection(state.selection_end));
-    let selected = EDITOR.with_borrow_mut(|editor| {
-        let client = editor.as_mut()?.read_only.as_mut()?;
-        if client.id != id {
+    // Most fields are editable, and without a reader the element never has
+    // their text.
+    let Some((set_text, selection)) = EDITOR.with_borrow_mut(|editor| {
+        let editor = editor.as_mut()?;
+        if editor.client.as_ref()?.id != id || !editor.mirrors() {
             return None;
         }
-        client.selection = if client.mirror { offsets } else { None };
-        Some(client.selection)
-    });
-    match selected {
-        Some(Some((base, extent))) => {
-            if element.value() != *state.text {
-                element.set_value(&state.text);
-            }
-            let direction = if base > extent { "backward" } else { "forward" };
-            let _ = element.set_selection_range_with_direction(
-                base.min(extent),
-                base.max(extent),
-                direction,
-            );
+        let client = editor.mirror.get_or_insert_default();
+        let set_text = client.text.as_ref() != Some(&state.text);
+        if set_text {
+            client.position = (0, 0);
         }
-        Some(None) => reset_value(element),
-        None => (),
+        let base = client.utf16_offset(&state.text, state.selection_start);
+        let extent = base.and_then(|_| client.utf16_offset(&state.text, state.selection_end));
+        client.selection = base.zip(extent);
+        client.text = client.selection.map(|_| state.text.clone());
+        // The input method owns the element until the composition ends.
+        (!editor.composing).then_some((set_text, client.selection))
+    }) else {
+        return;
+    };
+    let Some((base, extent)) = selection else {
+        reset_value(element);
+        return;
+    };
+    if set_text {
+        element.set_value(&state.text);
     }
+    select(element, base, extent);
+}
+
+fn select(element: &web_sys::HtmlTextAreaElement, base: u32, extent: u32) {
+    let direction = if base > extent { "backward" } else { "forward" };
+    let _ =
+        element.set_selection_range_with_direction(base.min(extent), base.max(extent), direction);
 }
 
 fn report_read_only_selection(element: &web_sys::HtmlTextAreaElement) {
@@ -454,12 +503,16 @@ fn report_read_only_selection(element: &web_sys::HtmlTextAreaElement) {
     let active = EDITOR.with_borrow_mut(|editor| {
         let editor = editor.as_mut()?;
         let window = editor.client.as_ref()?.window;
-        let client = editor.read_only.as_mut()?;
-        if !client.mirror || client.selection == Some((base, extent)) {
+        let id = editor.client.as_ref()?.id;
+        if !editor.read_only {
             return None;
         }
-        client.selection = Some((base, extent));
-        Some((window, client.id))
+        let mirror = editor.mirror.as_mut()?;
+        if mirror.selection == Some((base, extent)) {
+            return None;
+        }
+        mirror.selection = Some((base, extent));
+        Some((window, id))
     });
     if let Some((window, client)) = active {
         push_platform(
@@ -474,11 +527,67 @@ fn report_read_only_selection(element: &web_sys::HtmlTextAreaElement) {
 }
 
 fn read_only_active() -> bool {
-    EDITOR.with_borrow(|editor| {
-        editor
+    EDITOR.with_borrow(|editor| editor.as_ref().is_some_and(|editor| editor.read_only))
+}
+
+/// Whether a reader is there that reads an editable field from the element.
+fn reads_from_element() -> bool {
+    crate::semantics::is_enabled()
+        && !web_sys::window()
+            .and_then(|window| window.match_media("(pointer: coarse)").ok().flatten())
+            .is_some_and(|touch| touch.matches())
+}
+
+/// Tells a reader which field is being edited in `window`, if any is.
+pub(crate) fn name_editor(window: WindowId, field: Option<EditedField>) {
+    let is_news = FIELD.with_borrow_mut(|known| {
+        let old = known
             .as_ref()
-            .is_some_and(|editor| editor.read_only.is_some())
-    })
+            .filter(|(of, _)| *of == window)
+            .map(|(_, field)| field);
+        let is_news = old != field.as_ref();
+        if is_news {
+            *known = field.clone().map(|field| (window, field));
+        }
+        is_news
+    });
+    let element = EDITOR.with_borrow(|editor| {
+        let editor = editor.as_ref()?;
+        (editor.client.as_ref()?.window == window).then(|| editor.element.clone())
+    });
+    if is_news && let Some(element) = element {
+        describe(&element, field.as_ref());
+    }
+}
+
+fn describe(element: &web_sys::HtmlTextAreaElement, field: Option<&EditedField>) {
+    let set = |name: &str, value: Option<&str>| {
+        let _ = match value {
+            Some(value) => element.set_attribute(name, value),
+            None => element.remove_attribute(name),
+        };
+    };
+    // Without a reader, the page should not seem to have a field of its own.
+    set("aria-hidden", field.is_none().then_some("true"));
+    set("aria-label", field.and_then(|field| field.label.as_deref()));
+    for (name, value) in field.iter().flat_map(|field| &field.attributes) {
+        set(name, value.as_deref());
+    }
+}
+
+/// Undoes what the browser did to the element's text.
+fn restore_value(element: &web_sys::HtmlTextAreaElement) {
+    let shown = EDITOR.with_borrow(|editor| {
+        let mirror = editor.as_ref()?.mirror.as_ref()?;
+        Some((mirror.text.clone()?, mirror.selection?))
+    });
+    match shown {
+        Some((text, (base, extent))) => {
+            element.set_value(&text);
+            select(element, base, extent);
+        }
+        None => reset_value(element),
+    }
 }
 
 fn client() -> Option<(Client, bool)> {
@@ -609,7 +718,7 @@ fn listen(element: &web_sys::HtmlTextAreaElement) -> Vec<EditorListener> {
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
             {
-                reset_value(&element);
+                restore_value(&element);
             }
         }),
     );
@@ -627,7 +736,7 @@ fn listen(element: &web_sys::HtmlTextAreaElement) -> Vec<EditorListener> {
                 return;
             };
             let Some((client, composing)) = client() else {
-                reset_value(&element);
+                restore_value(&element);
                 return;
             };
             if composing || event.is_composing() {
@@ -650,7 +759,7 @@ fn listen(element: &web_sys::HtmlTextAreaElement) -> Vec<EditorListener> {
                 }
                 _ => {}
             }
-            reset_value(&element);
+            restore_value(&element);
         }),
     );
     add(
