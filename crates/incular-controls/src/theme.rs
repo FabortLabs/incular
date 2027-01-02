@@ -478,6 +478,36 @@ pub struct GroupTheme {
 pub type CheckboxGroupTheme = GroupTheme;
 pub type ToggleGroupTheme = GroupTheme;
 
+/// Dockable panes: the tab strips, the dividers and in-page floating panels.
+#[derive(Clone, Copy, Debug, PartialEq, SmartDefault)]
+pub struct DockTheme {
+    #[default(34.)]
+    pub tab_height: f32,
+    #[default(12.)]
+    pub tab_padding: f32,
+    /// The line that marks the tab that shows.
+    #[default(2.)]
+    pub indicator_height: f32,
+    /// The visible width of a divider.
+    #[default(1.)]
+    pub divider: f32,
+    /// How wide a divider is for the pointer, centered on its line.
+    #[default(9.)]
+    pub divider_target: f32,
+    /// The smallest content of a pane that names no minimum of its own.
+    #[default(80.)]
+    pub min_pane_width: f32,
+    #[default(48.)]
+    pub min_pane_height: f32,
+    /// How wide the edges that resize a panel in the page are, centered on
+    /// its border. Phones and tablets use at least 24.
+    #[default(8.)]
+    pub panel_grip: f32,
+    /// The corners of a panel that floats inside the page.
+    #[default(8.)]
+    pub panel_radius: f32,
+}
+
 /// Full generic design token theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlTheme {
@@ -519,6 +549,7 @@ pub struct ControlTheme {
     pub navigation_menu: NavigationMenuTheme,
     pub checkbox_group: CheckboxGroupTheme,
     pub toggle_group: ToggleGroupTheme,
+    pub dock: DockTheme,
     pub tree: TreeTheme,
 }
 
@@ -571,6 +602,7 @@ impl ControlTheme {
             navigation_menu: NavigationMenuTheme::default(),
             checkbox_group: CheckboxGroupTheme::default(),
             toggle_group: ToggleGroupTheme::default(),
+            dock: DockTheme::default(),
             tree: TreeTheme::default(),
         }
     }

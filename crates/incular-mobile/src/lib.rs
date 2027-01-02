@@ -18,6 +18,7 @@ pub mod accessibility;
 pub mod character_rects;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
+mod device_losses;
 mod entry;
 mod environment;
 mod feedback;
@@ -28,6 +29,7 @@ pub mod text_mirror;
 pub mod text_offsets;
 
 pub use delayed_frame_wake::DelayedFrameWake;
+pub use device_losses::DeviceLosses;
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
 pub use feedback::MobileFeedback;
@@ -155,6 +157,7 @@ pub struct MobileEngine {
     /// Attempts to get a renderer that failed in a row, and when to try next.
     renderer_failures: u32,
     renderer_retry_at: Option<Instant>,
+    device_losses: DeviceLosses,
     /// The native surface reported before the application asked for a
     /// window, applied when the window arrives.
     pending_surface: Option<(WindowSurfaceTarget, PhysicalSize, f64)>,
@@ -195,6 +198,7 @@ impl MobileEngine {
             shared_gpu: None,
             renderer_failures: 0,
             renderer_retry_at: None,
+            device_losses: DeviceLosses::default(),
             pending_surface: None,
             environment: MobileEnvironment::default(),
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
@@ -905,8 +909,13 @@ impl MobileEngine {
             }
             // Also asks the sources of external textures to let go of it.
             self.shared_gpu = None;
+            let delay = self.device_losses.note(now);
+            if delay.is_some() && SharedGpuContext::give_up_backend() {
+                tracing::warn!("the GPU devices of this driver do not last; trying another one");
+            }
+            self.renderer_retry_at = Some(now + delay.unwrap_or_default());
         }
-        if lost || self.renderer_retry_at.is_some_and(|at| at <= now) {
+        if self.renderer_retry_at.is_some_and(|at| at <= now) {
             self.renderer_retry_at = None;
             self.bind_pending_surface();
         }
@@ -922,17 +931,26 @@ impl MobileEngine {
         // The old renderer must go before a new surface is created for the
         // same native window.
         window.surface = None;
-        let created = pollster::block_on(incular_host::create_renderer(
-            self.shared_gpu.clone(),
-            target,
-            size,
-            window.options.transparency_mode,
-            window.options.background_color,
-        ));
-        let (renderer, shared) = match created {
-            Ok(created) => created,
-            Err(error) => {
-                tracing::error!("Incular renderer initialization failed: {error}");
+        let (renderer, shared) = loop {
+            // A device that cannot draw on the screen is dropped here, and
+            // its hold on the native window with it.
+            let existing = self.shared_gpu.take();
+            let new_device = existing.is_none();
+            let created = pollster::block_on(incular_host::create_renderer(
+                existing,
+                target.clone(),
+                size,
+                window.options.transparency_mode,
+                window.options.background_color,
+            ));
+            let error = match created {
+                Ok(created) => break created,
+                Err(error) => error,
+            };
+            tracing::error!("Incular renderer initialization failed: {error}");
+            // Another driver may work. The device of before tells nothing of
+            // its driver, so a new one gets a try first.
+            if new_device && !SharedGpuContext::give_up_backend() {
                 // A driver that restarts may need a moment.
                 let delay = Duration::from_millis(100 << self.renderer_failures.min(6));
                 self.renderer_retry_at = Some(Instant::now() + delay);
@@ -943,7 +961,7 @@ impl MobileEngine {
         self.renderer_failures = 0;
         self.renderer_retry_at = None;
         self.first_frame = FirstFrame::Awaited;
-        self.shared_gpu.get_or_insert(shared);
+        self.shared_gpu = Some(shared);
         let metrics = WindowMetrics::new(size, scale);
         // The embedder presents on the platform's frame callback thread; a
         // compositor thread is not wired up on mobile yet (ROADMAP.md).

@@ -589,6 +589,37 @@ fn touch_fling_reduced_motion_settles_without_demand() {
     assert_eq!(ends.get(), 1);
 }
 
+#[test]
+fn touch_fling_keeps_going_when_only_motion_is_reduced() {
+    // iOS reports Reduce Motion apart from disabled animations. Flutter's
+    // scrolling looks at neither, and UIKit's lists still fling.
+    use std::time::Duration;
+    let controller = ScrollController::new();
+    let rows: Vec<Widget> = (0..5)
+        .map(|_| Widget::box_(Size::new(100., 40.), Color::WHITE))
+        .collect();
+    let mut application = app(ListView::new(rows).controller(controller.clone()).into());
+    let id = application.primary_window();
+    touch_fling_up(&mut application);
+    let released = controller.offset();
+    application.set_window_environment(
+        id,
+        RuntimeEnvironment {
+            viewport: Size::new(100., 40.),
+            physical_width: 100,
+            physical_height: 40,
+            scale_factor: 1.0,
+            reduced_motion: true,
+            disable_animations: Some(false),
+            ..RuntimeEnvironment::default()
+        },
+    );
+    let mut now = Instant::now() + Duration::from_millis(16);
+    frame(&mut application, &mut now);
+    frame(&mut application, &mut now);
+    assert!(controller.offset() > released, "the fling goes on");
+}
+
 fn frame(application: &mut Application, now: &mut Instant) {
     let id = application.primary_window();
     *now += std::time::Duration::from_millis(16);

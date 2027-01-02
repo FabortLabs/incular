@@ -73,9 +73,11 @@ mod selection_overlay;
 mod slotted_layout;
 mod stateful_builder;
 mod status_transition;
+mod svg;
 mod system_context_menu;
 mod text_selection_gestures;
 mod text_selection_handles;
+pub use dx::compose::{WidgetListItem, local};
 pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
@@ -430,6 +432,7 @@ pub use incular_scroll::{
 pub use incular_semantics::{
     AccessibilityFocusBlockType, SemanticValidationResult, SemanticsInputType,
 };
+pub use incular_svg::{SkippedFeature, SvgColors, SvgError, SvgFeature, SvgPicture};
 pub use incular_text::{
     BoxHeightStyle, BoxWidthStyle, FontFeature, FontVariation, FontWeight, Hyphens, IconData,
     IconDataProperty, RichText, StrutStyle, TextAlign, TextBaseline, TextEditingController,
@@ -621,6 +624,7 @@ pub use stateful_builder::{
     DependencyEffect, MountedState, StateSetter, StateSetterError, StatefulBuilder,
 };
 pub use status_transition::StatusTransitionWidget;
+pub use svg::{Svg, SvgLoadError};
 pub use system_context_menu::SystemContextMenu;
 #[doc(hidden)]
 pub use system_context_menu::SystemContextMenuRequest;

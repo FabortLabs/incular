@@ -83,6 +83,7 @@ plans and audits are input, not authority.
 - `incular-android`: Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
+- `incular-audio`: Microphones, and sound that the app makes as it plays.
 - `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
 - `incular-camera`: The device's cameras: preview, photos and frames.
@@ -100,9 +101,10 @@ plans and audits are input, not authority.
 - `incular-layout`: Layout algorithms over measured sizes; config values are exact re-exports.
 - `incular-linux`: Linux desktop entry and native services over the shared desktop host.
 - `incular-macos`: macOS desktop entry and native services over the shared desktop host.
-- `incular-macros`: Derive macros that expand to the facade's public API.
+- `incular-macros`: Derives, `asset!` and `translations!`, which check an app's files, for the facade.
 - `incular-material`: Material presentation composed from controls and neutral widgets.
 - `incular-material-icons`: The Material icon set: the outlines and names of Flutter's `Icons`.
+- `incular-messages`: Parser and checks for translated message patterns.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.
 - `incular-navigation`: Application route stacks, routing, restoration and route composition.
 - `incular-package`: What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.
@@ -113,9 +115,11 @@ plans and audits are input, not authority.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
 - `incular-screen-capture`: Captures the screen, as frames or a screenshot.
 - `incular-scroll`: Scroll controllers, physics, metrics, extent indexing and geometry.
+- `incular-secrets`: Small secrets in the store that each system has for them, with fakes for tests.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.
 - `incular-testing`: Headless application tests and picture tests that agree on every system.
+- `incular-svg`: SVG pictures: reading files and drawing them as paint commands.
 - `incular-text`: Font selection, shaping, metrics, text layout and editing values.
 - `incular-video`: Video frames of cameras, screens and decoders, and the widget that shows them.
 - `incular-wgpu`: Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.

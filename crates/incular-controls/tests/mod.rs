@@ -4,6 +4,8 @@
 
 #[path = "button_content_alignment.rs"]
 mod button_content_alignment;
+#[path = "chart.rs"]
+mod chart;
 #[path = "checkbox_contract.rs"]
 mod checkbox_contract;
 #[path = "context_menu_pointer.rs"]
@@ -12,8 +14,14 @@ mod context_menu_pointer;
 mod controls_test;
 #[path = "data_grid.rs"]
 mod data_grid;
+#[path = "dock_area.rs"]
+mod dock_area;
+#[path = "dock_layout.rs"]
+mod dock_layout;
 #[path = "document_editor.rs"]
 mod document_editor;
+#[path = "menu_items.rs"]
+mod menu_items;
 #[path = "migrated_tests.rs"]
 mod migrated_tests;
 #[path = "resize_rebuilds.rs"]

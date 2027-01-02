@@ -15,6 +15,8 @@ mod base_ui_controls;
 mod camera;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
 mod canvas_layers;
+#[path = "../../../examples/charts/tests/example_tests.rs"]
+mod charts;
 #[path = "../../../examples/codec/tests/example_tests.rs"]
 mod codec;
 #[path = "../../../examples/color_effects/tests/example_tests.rs"]
@@ -31,6 +33,8 @@ mod custom;
 mod data_grid;
 #[path = "../../../examples/devtools_playground/tests/example_tests.rs"]
 mod devtools_playground;
+#[path = "../../../examples/dock/tests/example_tests.rs"]
+mod dock;
 #[path = "../../../examples/effects/tests/example_tests.rs"]
 mod effects;
 #[path = "../../../examples/environment/tests/example_tests.rs"]
@@ -85,6 +89,8 @@ mod screen_capture;
 mod scroll;
 #[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]
 mod scrolling_complete;
+#[path = "../../../examples/secrets/tests/example_tests.rs"]
+mod secrets;
 #[path = "../../../examples/semantics_gallery/tests/example_tests.rs"]
 mod semantics_gallery;
 #[path = "../../../examples/simulation/tests/example_tests.rs"]
@@ -93,8 +99,12 @@ mod simulation;
 mod slivers;
 #[path = "../../../examples/snake/tests/example_tests.rs"]
 mod snake;
+#[path = "../../../examples/sound_lab/tests/example_tests.rs"]
+mod sound_lab;
 #[path = "../../../examples/studio/tests/example_tests.rs"]
 mod studio;
+#[path = "../../../examples/svg/tests/example_tests.rs"]
+mod svg;
 #[path = "../../../examples/text/tests/example_tests.rs"]
 mod text;
 #[path = "../../../examples/text_field/tests/example_tests.rs"]

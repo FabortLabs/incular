@@ -8,6 +8,7 @@ pub mod app;
 pub mod autocomplete;
 pub mod avatar;
 pub mod button;
+pub mod chart;
 pub mod checkbox;
 pub mod checkbox_group;
 pub mod collapsible;
@@ -17,6 +18,7 @@ pub mod containers;
 pub mod context_menu;
 pub mod data_grid;
 pub mod dialog;
+pub mod dock;
 pub mod drawer;
 pub mod field;
 pub mod fieldset;
@@ -64,6 +66,7 @@ pub use checkbox::CheckedState;
 pub use composite::{CompositeController, CompositeItem, CompositeOrientation, Slot};
 pub use containers::{Card, Divider};
 pub use data_grid::{DataGrid, DataGridController, GridColumn};
+pub use dock::{DockArea, DockController, DockLayout, DockNode, DropZone, Pane};
 pub use icons::ControlIcon;
 pub use meter::Root as Meter;
 pub use progress::Root as Progress;
@@ -78,11 +81,11 @@ pub use text_input::{DocumentEditor, Input, TextArea, TextField};
 pub use theme::{
     AlertDialogTheme, AutocompleteTheme, AvatarTheme, ButtonTheme, CheckboxGroupTheme,
     CheckboxTheme, ContextMenuTheme, ControlColors, ControlDensity, ControlMetrics, ControlMotion,
-    ControlTheme, ControlTypography, DrawerTheme, ElevationTokens, GroupTheme, InputTheme,
-    MenuTheme, MenubarTheme, MeterTheme, MotionTokens, NavigationMenuTheme, PaletteTokens,
-    PopupTheme, ProgressTheme, RadioTheme, RadiusTokens, ScrollAreaTheme, ScrollbarTheme,
-    SliderTheme, SpacingTokens, SwitchTheme, TabsTheme, ToastTheme, ToggleGroupTheme, TooltipTheme,
-    TreeTheme, current_control_theme,
+    ControlTheme, ControlTypography, DockTheme, DrawerTheme, ElevationTokens, GroupTheme,
+    InputTheme, MenuTheme, MenubarTheme, MeterTheme, MotionTokens, NavigationMenuTheme,
+    PaletteTokens, PopupTheme, ProgressTheme, RadioTheme, RadiusTokens, ScrollAreaTheme,
+    ScrollbarTheme, SliderTheme, SpacingTokens, SwitchTheme, TabsTheme, ToastTheme,
+    ToggleGroupTheme, TooltipTheme, TreeTheme, current_control_theme,
 };
 pub use toast::Root as Toast;
 pub use tree_view::{

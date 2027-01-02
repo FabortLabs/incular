@@ -12,12 +12,15 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
+use incular_assets::{AssetsConfig, FontsConfig};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
 };
+
+mod build_version;
 
 /// The configuration file's name.
 pub const FILE_NAME: &str = "Incular.toml";
@@ -136,6 +139,8 @@ pub struct NetworkConfig {
 pub struct RawConfig {
     app: RawApp,
     build: RawBuild,
+    assets: AssetsConfig,
+    fonts: FontsConfig,
     network: NetworkConfig,
     permissions: Permissions,
     links: Links,
@@ -265,6 +270,10 @@ pub struct AppConfig {
     /// Cargo features of Android and iOS builds, which turn default features
     /// off.
     pub mobile_features: Vec<String>,
+    /// The files that ship with the app; see [`crate::assets`].
+    pub assets: AssetsConfig,
+    /// The font files of each family the app registers.
+    pub fonts: FontsConfig,
     pub network: NetworkConfig,
     pub permissions: Permissions,
     pub links: Links,
@@ -325,6 +334,8 @@ impl AppConfig {
         let RawConfig {
             app,
             build,
+            assets,
+            fonts,
             network,
             permissions,
             links,
@@ -363,6 +374,8 @@ impl AppConfig {
             version: app.version.unwrap_or_else(|| defaults.version.to_owned()),
             build: app.build.unwrap_or(1),
             mobile_features,
+            assets,
+            fonts,
             network,
             permissions,
             links,

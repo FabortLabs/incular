@@ -232,6 +232,14 @@ checks run in a scope that ends with the form. The first builder that reads the
 form gives it the application to run them in, and work from before then waits.
 Changes to a form never subscribe the effect that makes them.
 
+## Translated texts
+
+`Translations` keeps the languages of one `translations!` on the UI thread.
+`Translations::of` resolves the locale around a builder and subscribes it to
+that. A language that is not in the program loads from the asset bundle when it
+is first wanted, and the previous one shows until then. A failure is tried again
+after ten seconds, or with `Translations::load`.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

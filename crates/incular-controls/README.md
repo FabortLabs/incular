@@ -45,6 +45,11 @@ parts live in the `checkbox`, `switch`, `radio`, `field`, `tabs`, `menu`,
 `dialog`, `popover`, `tooltip`, `select`, and `overlay` modules. The repository
 README and this crate README are the durable architecture overview.
 
+`menu::Item` runs its `on_press` on a click, Enter or Space, and `disabled(true)`
+takes it out of all three and out of the focus order. Put the items of an open
+menu in a `menu::Popup`, which carries the menu role; `menu::Group` carries the
+group role.
+
 `context_menu::Trigger` is a secondary-button trigger built directly on the
 Widgets `Listener` metadata path. It receives the original `RawPointerEvent`
 (including local position and button chord) and never converts a right click
@@ -74,6 +79,15 @@ A `DataGridController` holds the selection, sort order, widths and scroll
 position. Material's `DataTable` is a separate, Flutter-shaped widget that
 builds every row.
 
+## Dockable panes
+
+`dock::DockArea` shows tabs in resizable splits. The user drags tabs to
+rearrange them and tears them off into native windows, or into panels inside
+the page where the system has no such windows. A `DockController` owns the
+layout, which saves as one line of text. The crate depends on
+`incular-platform` for the options of those windows; it opens them through the
+`WindowRegistry` of `incular-widgets`.
+
 ## Tree view
 
 `TreeController` holds keyed `TreeNode`s, the open branches and the selection;
@@ -81,6 +95,20 @@ builds every row.
 drag and drop, also between trees that share a `TreeDragGroup`. The controller
 never holds a borrow while it calls the application, so callbacks may edit the
 tree. Its sizes are the `TreeTheme` in `ControlTheme::tree`.
+
+## Charts
+
+`chart::Chart` draws line, area, bar and scatter series over one pair of axes,
+with a legend, values under the pointer, keyboard use and animation. Drawing
+follows the pixels, not the points, so a million points are fine:
+
+```rust
+Chart::new([
+    Series::bar("Sales", [120, 180, 150]),
+    Series::line("Goal", [100, 140, 180]),
+])
+.x_axis(ChartAxis::categories(["May", "June", "July"]))
+```
 
 ## W7 retained-control contract
 

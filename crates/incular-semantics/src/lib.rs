@@ -1102,6 +1102,8 @@ struct RetainedNode {
     changed_at: u64,
     /// The last such revision that changed more than framework tags.
     exported_at: u64,
+    /// The last such revision that changed more than the bounds.
+    content_at: u64,
 }
 
 /// Retained semantic arena. IDs are generational, so stale platform actions
@@ -1226,6 +1228,7 @@ impl SemanticsTree {
             node: Some(node),
             changed_at: self.diagnostics.revisions,
             exported_at: self.diagnostics.revisions,
+            content_at: self.diagnostics.revisions,
         }));
         self.nodes
             .get_mut(id.0)
@@ -1277,6 +1280,9 @@ impl SemanticsTree {
             self.diagnostics.nodes_updated += 1;
             self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
             retained.changed_at = self.diagnostics.revisions;
+            if properties_changed {
+                retained.content_at = retained.changed_at;
+            }
             if exported {
                 retained.exported_at = retained.changed_at;
             }
@@ -1343,6 +1349,9 @@ impl SemanticsTree {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         retained.changed_at = self.diagnostics.revisions;
         retained.exported_at = retained.changed_at;
+        if children_changed || visibility_changed {
+            retained.content_at = retained.changed_at;
+        }
         self.block_revisions[id.0.index() as usize / 64] = retained.changed_at;
         true
     }
@@ -1384,6 +1393,7 @@ impl SemanticsTree {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         slot.changed_at = self.diagnostics.revisions;
         slot.exported_at = slot.changed_at;
+        slot.content_at = slot.changed_at;
         self.block_revisions[id.0.index() as usize / 64] = slot.changed_at;
         slot.node = Some(SemanticNode { id, ..node });
         true
@@ -1448,6 +1458,17 @@ impl SemanticsTree {
         &self,
         revision: u64,
     ) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode)> {
+        self.exports_and_moves_since(revision)
+            .map(|(id, node, _)| (id, node))
+    }
+
+    /// [`Self::exported_since`], with whether nothing but the node's bounds
+    /// changed since `revision`. A projection that published the node then
+    /// need not compare or copy the rest of it.
+    pub fn exports_and_moves_since(
+        &self,
+        revision: u64,
+    ) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode, bool)> {
         self.block_revisions
             .iter()
             .enumerate()
@@ -1457,7 +1478,10 @@ impl SemanticsTree {
                     .iter_slots(block * 64..(block * 64).saturating_add(64))
             })
             .filter(move |(_, retained)| retained.exported_at > revision)
-            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
+            .filter_map(move |(id, retained)| {
+                let only_moved = retained.content_at <= revision;
+                Some((SemanticNodeId(id), retained.node.as_ref()?, only_moved))
+            })
     }
 
     /// IDs removed or parked since a previous [`SemanticsDiagnostics::nodes_removed`]

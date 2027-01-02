@@ -391,6 +391,8 @@ pub(crate) struct RenderDraggableSheetState {
 pub(crate) struct RenderTwoDimensionalState {
     pub(crate) viewport: Option<Box<TwoDimensionalViewport<Widget>>>,
     pub(crate) layout: Option<TwoDimensionalViewportLayout<Widget>>,
+    /// Offsets of the cells kept alive outside `layout`, in child order.
+    pub(crate) parked_offsets: Vec<Offset>,
     // Requests follow the mounted element rather than its current vicinity,
     // so a keyed reorder cannot give the request to another cell.
     pub(crate) keep_alive: FastHashMap<ElementId, u8>,
