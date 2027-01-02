@@ -1,7 +1,7 @@
 //! Native pen delivery for platforms where Winit reduces pens to mouse
 //! events. The same NativePointerSample metadata is used by the existing
 //! Winit touch enrichment hook (e.g. Win32).
-use crate::{pointer::PointerDeviceRegistry, winit_adapter::pointer_event_with_metadata};
+use super::{pointer::PointerDeviceRegistry, winit_adapter::pointer_event_with_metadata};
 use incular_core::{
     PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     SECONDARY_POINTER_BUTTON,
