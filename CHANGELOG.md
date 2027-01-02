@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- macOS editable text now accepts AppKit emoji, dictation, text replacement
+  and marked text using exact UTF-16 ranges and surrounding selection,
+  without inserting the same keyboard text twice. Password fields keep their
+  private Winit input path, including safe direct insertion.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

@@ -2129,7 +2129,22 @@ impl DesktopHost {
             let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
                 continue;
             };
+            #[cfg(target_os = "macos")]
+            let replacement = matches!(
+                &event,
+                PlatformEvent::TextInputReplacementForClient { .. }
+                    | PlatformEvent::TextInputForClient { .. }
+            );
+            #[cfg(target_os = "macos")]
+            if replacement && !self.application.accepts_native_text_input(id) {
+                continue;
+            }
             self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
+            #[cfg(target_os = "macos")]
+            if replacement {
+                self.application.refresh_window_text_input(id, false);
+                self.apply_text_input_commands(id);
+            }
             self.request_frame_if_needed(id);
         }
     }
@@ -2882,6 +2897,15 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .adapter
                 .process_event(&state.window, &event);
         }
+        #[cfg(target_os = "macos")]
+        let refresh_editor = matches!(
+            &event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::Focused(_)
+                | WindowEvent::Touch(_)
+        );
         match event {
             WindowEvent::CloseRequested => self.route_window_event(
                 native_id,
@@ -3066,6 +3090,14 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.redraw_window(target, id);
             }
             _ => self.handle_native_input(native_id, id, &event),
+        }
+        #[cfg(target_os = "macos")]
+        if refresh_editor {
+            let editor = self.application.refresh_window_text_input(id, false);
+            if editor != id {
+                self.apply_text_input_commands(id);
+            }
+            self.apply_text_input_commands(editor);
         }
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();

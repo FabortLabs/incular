@@ -1765,3 +1765,6 @@ mod reactive_graph;
 mod video_player;
 #[path = "window_id_snapshots.rs"]
 mod window_id_snapshots;
+
+#[path = "native_text_replacement.rs"]
+mod native_text_replacement;

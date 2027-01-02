@@ -23,6 +23,11 @@ mod platform_menus;
 #[cfg(target_os = "macos")]
 mod termination;
 
+#[cfg(target_os = "macos")]
+mod text_input;
+#[cfg(target_os = "macos")]
+mod text_input_state;
+
 pub use incular_desktop::RunError;
 
 /// Returns the static application-shell capability matrix advertised by the
@@ -77,7 +82,31 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
     }
 
     fn window_destroyed(&self, window: &winit::window::Window) {
+        text_input::window_destroyed(window);
         self.native_views.window_destroyed(window);
+    }
+
+    fn apply_text_input_command_to(
+        &self,
+        window: &winit::window::Window,
+        editor: winit::window::WindowId,
+        command: &incular_platform::TextInputCommand,
+    ) -> bool {
+        text_input::apply(window, editor, command)
+    }
+
+    fn needs_text_input_client(
+        &self,
+        window: &winit::window::Window,
+        editor: winit::window::WindowId,
+    ) -> bool {
+        text_input::needs_client(window, editor)
+    }
+
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
+        text_input::take_events()
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
@@ -101,6 +130,7 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
         termination::install(wake.clone());
+        text_input::start_watch(wake.clone());
         self.environment.start_watch(wake);
     }
 

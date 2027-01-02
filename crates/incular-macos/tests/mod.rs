@@ -6,3 +6,6 @@
 mod application_shell;
 #[path = "application_shell_capabilities.rs"]
 mod application_shell_capabilities;
+
+#[path = "text_input_state.rs"]
+mod text_input_state;
