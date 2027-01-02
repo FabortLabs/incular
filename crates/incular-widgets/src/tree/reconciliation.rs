@@ -746,7 +746,9 @@ impl WidgetTree {
             {
                 editor.unavailable_spell_check_notice = None;
             }
-            editor.spell_check_session = None;
+            if let Some(session) = editor.spell_check_session.take() {
+                session.clear();
+            }
             editor.native_spell_checker = None;
             return;
         }
@@ -833,7 +835,8 @@ impl WidgetTree {
             .spell_check_session
             .get_or_insert_with(Rc::default)
             .clone();
-        let native_locale = service.supports_word_actions().then(&locale);
+        let native_locale =
+            (service.supports_word_actions() || service.supports_lazy_suggestions()).then(&locale);
         session.bind(&service, &controller, native_locale.as_ref());
         let (on_edit_session, on_edit_service, on_edit_locale) =
             (session.clone(), service.clone(), locale.clone());

@@ -63,15 +63,6 @@ impl Api {
     fn dictionary(&self, locale: &Locale) -> Result<Dictionary<'_>, PlatformOperationError> {
         // SAFETY: live library, broker and NUL-terminated language tag.
         unsafe {
-            let detected;
-            let locale = if *locale == Locale::UNKNOWN {
-                detected = sys_locale::get_locale()
-                    .and_then(|value| value.parse().ok())
-                    .ok_or_else(PlatformOperationError::unavailable)?;
-                &detected
-            } else {
-                locale
-            };
             let tag = CString::new(locale.id.to_string().replace('-', "_"))
                 .map_err(|_| PlatformOperationError::unavailable())?;
             let broker = (self.init)();
@@ -130,42 +121,82 @@ impl Dictionary<'_> {
                     1 => {}
                     _ => return Err(PlatformOperationError::unavailable()),
                 }
-                let mut count = 0;
-                let raw =
-                    (self.api.suggest)(self.dict, cword.as_ptr(), word.len() as isize, &mut count);
-                let mut suggestions = Vec::new();
-                if !raw.is_null() {
-                    for i in 0..count.min(32) {
-                        let ptr = *raw.add(i);
-                        if !ptr.is_null()
-                            && let Ok(value) = CStr::from_ptr(ptr).to_str()
-                        {
-                            suggestions.push(value.to_owned());
-                        }
-                    }
-                    (self.api.free_list)(self.dict, raw);
-                }
-                spans.push(SuggestionSpan::new(start..start + word.len(), suggestions));
+                // Replacement candidates are requested only for the open menu.
+                spans.push(SuggestionSpan::new(
+                    start..start + word.len(),
+                    Vec::<String>::new(),
+                ));
             }
         }
         Ok(spans)
     }
 }
+fn resolve(locale: &Locale) -> Result<Locale, PlatformOperationError> {
+    if *locale != Locale::UNKNOWN {
+        return Ok(locale.clone());
+    }
+    sys_locale::get_locale()
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(PlatformOperationError::unavailable)
+}
 fn check(
     locale: &Locale,
     parts: &[String],
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<Vec<SuggestionSpan>>, PlatformOperationError> {
+    complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+) -> PlatformOperationResult {
     if cancelled() {
         return Err(PlatformOperationError::stale_resource());
     }
-    let api = api()?;
-    let dict = api.dictionary(locale)?;
-    parts
-        .iter()
-        .map(|part| dict.check(part, cancelled))
-        .collect()
+    let dict = api()?.dictionary(locale)?;
+    for part in parts {
+        let spans = dict.check(part, cancelled)?;
+        complete(part, spans);
+    }
+    Ok(())
 }
+fn suggest(
+    locale: &Locale,
+    text: &str,
+    range: std::ops::Range<usize>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<String>, PlatformOperationError> {
+    if cancelled() {
+        return Err(PlatformOperationError::stale_resource());
+    }
+    let word = text
+        .get(range)
+        .ok_or_else(PlatformOperationError::stale_resource)?;
+    let cword = CString::new(word).map_err(|_| PlatformOperationError::unavailable())?;
+    let dict = api()?.dictionary(locale)?;
+    let mut suggestions = Vec::new();
+    // SAFETY: valid UTF-8 NUL-terminated word, live dictionary, and the
+    // returned string list (including partial results) is always released.
+    unsafe {
+        let mut count = 0;
+        let raw = (dict.api.suggest)(dict.dict, cword.as_ptr(), word.len() as isize, &mut count);
+        if !raw.is_null() {
+            for i in 0..count.min(32) {
+                if cancelled() {
+                    break;
+                }
+                let ptr = *raw.add(i);
+                if !ptr.is_null()
+                    && let Ok(value) = CStr::from_ptr(ptr).to_str()
+                {
+                    suggestions.push(value.to_owned());
+                }
+            }
+            (dict.api.free_list)(dict.dict, raw);
+        }
+    }
+    if cancelled() {
+        Err(PlatformOperationError::stale_resource())
+    } else {
+        Ok(suggestions)
+    }
+}
+
 fn learn(locale: &Locale, word: &str) -> PlatformOperationResult {
     let api = api()?;
     let dict = api.dictionary(locale)?;
@@ -184,7 +215,7 @@ fn learn(locale: &Locale, word: &str) -> PlatformOperationResult {
 pub(super) fn provider(
     spawner: incular_runtime::RuntimeSpawner,
 ) -> incular_widgets::DefaultSpellCheckProvider {
-    spell_check::provider(spawner, check, learn, true)
+    spell_check::provider(spawner, resolve, check, suggest, learn, true)
 }
 
 #[cfg(test)]

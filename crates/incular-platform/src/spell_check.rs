@@ -5,7 +5,13 @@
 //! Ranges are byte offsets into the checked text, as everywhere in
 //! Incular's text APIs; Flutter's are UTF-16 code units.
 
-use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    fmt,
+    ops::Range,
+    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use incular_config::Locale;
 
@@ -138,6 +144,11 @@ pub type SpellCheckCallback = Box<dyn FnOnce(Option<Vec<SuggestionSpan>>)>;
 pub type SpellCheckResultCallback =
     Box<dyn FnOnce(Result<Vec<SuggestionSpan>, crate::PlatformOperationError>)>;
 
+/// Answer for one requested spelling-menu word. Unlike a document check,
+/// the candidates are computed only when the menu needs them.
+pub type SpellCheckSuggestionsCallback =
+    Box<dyn FnOnce(Result<Vec<String>, crate::PlatformOperationError>)>;
+
 /// Changes to a spelling dictionary. Ignore is scoped to the current checker;
 /// Learn requests a persistent addition to the user's installed dictionary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +187,26 @@ pub trait SpellCheckService {
     /// Cancel outstanding checks when a mounted editor changes identity or
     /// becomes private. Older custom services may ignore this notification.
     fn cancel_pending(&self) {}
+
+    /// Opt-in lazy menu suggestions. Existing Flutter/custom providers keep
+    /// their eager SuggestionSpan answers without another request.
+    fn supports_lazy_suggestions(&self) -> bool {
+        false
+    }
+
+    /// Resolve suggestions for an exact UTF-8 range within its paragraph.
+    /// The cancellation flag is set when the toolbar is dismissed or replaced.
+    /// Superseded requests may be cancelled without delivering a reply.
+    fn fetch_word_suggestions(
+        &self,
+        _locale: &Locale,
+        _paragraph: &str,
+        _range: Range<usize>,
+        _cancelled: Arc<AtomicBool>,
+        done: SpellCheckSuggestionsCallback,
+    ) {
+        done(Err(crate::PlatformOperationError::unsupported()));
+    }
 
     /// Whether this provider supports explicit learn and ignore operations.
     fn supports_word_actions(&self) -> bool {
@@ -279,8 +310,30 @@ impl fmt::Debug for DefaultSpellCheckService {
 
 impl SpellCheckService for DefaultSpellCheckService {
     fn cancel_pending(&self) {
+        self.last_saved_results.borrow_mut().take();
         if let Some(native) = &self.native {
             native.cancel_pending();
+        }
+    }
+
+    fn supports_lazy_suggestions(&self) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|native| native.supports_lazy_suggestions())
+    }
+
+    fn fetch_word_suggestions(
+        &self,
+        locale: &Locale,
+        paragraph: &str,
+        range: Range<usize>,
+        cancelled: Arc<AtomicBool>,
+        done: SpellCheckSuggestionsCallback,
+    ) {
+        if let Some(native) = &self.native {
+            native.fetch_word_suggestions(locale, paragraph, range, cancelled, done);
+        } else {
+            done(Err(crate::PlatformOperationError::unsupported()));
         }
     }
 

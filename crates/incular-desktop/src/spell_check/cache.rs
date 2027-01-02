@@ -8,35 +8,82 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Cache {
-    locale: Option<Locale>,
-    pub(super) paragraphs: HashMap<String, Vec<SuggestionSpan>>,
+    pub(super) locale: Option<Locale>,
+    pub(super) epoch: u64,
+    // The keys are exactly the non-empty paragraphs wanted by the current
+    // document. A missing value is unchecked; an empty vec is a clean result.
+    pub(super) paragraphs: HashMap<String, Option<Vec<SuggestionSpan>>>,
     pub(super) ignored: HashMap<Locale, HashSet<String>>,
 }
-
-/// Convert an exact UTF-16 range, rejecting half-surrogates and overflow.
-pub fn utf16_range(text: &str, start: usize, length: usize) -> Option<Range<usize>> {
-    let end = start.checked_add(length)?;
-    if length == 0 {
-        return None;
+impl Cache {
+    pub(super) fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.paragraphs.clear();
     }
-    let mut units = 0;
-    let mut first = None;
-    for (byte, ch) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), '\0')))
-    {
-        if units == start {
-            first = Some(byte);
+    pub(super) fn commit(&mut self, epoch: u64, part: &str, spans: Vec<SuggestionSpan>) {
+        if self.epoch == epoch
+            && let Some(entry @ None) = self.paragraphs.get_mut(part)
+        {
+            *entry = Some(spans);
         }
-        if units == end {
-            return Some(first?..byte);
+    }
+    pub(super) fn missing(&self, epoch: u64, part: &str) -> bool {
+        self.epoch == epoch && self.paragraphs.get(part).is_some_and(Option::is_none)
+    }
+    pub(super) fn ready(&self) -> bool {
+        self.paragraphs.values().all(Option::is_some)
+    }
+}
+
+/// Maps monotonically ordered UTF-16 error ranges to exact UTF-8 byte
+/// boundaries in one pass. Invalid, half-surrogate or out-of-order ranges
+/// are rejected, without consuming a following valid range.
+pub struct Utf16Cursor<'a> {
+    text: &'a str,
+    byte: usize,
+    units: usize,
+}
+impl<'a> Utf16Cursor<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            byte: 0,
+            units: 0,
         }
-        if units > end {
+    }
+    fn seek(&mut self, target: usize) -> Option<usize> {
+        if target < self.units {
             return None;
         }
-        units += ch.len_utf16();
+        while self.units < target {
+            let ch = self.text[self.byte..].chars().next()?;
+            let next = self.units + ch.len_utf16();
+            // Reject a half-surrogate, leaving the cursor at the preceding
+            // scalar boundary, so the next ordered range can still be read.
+            if next > target {
+                return None;
+            }
+            self.byte += ch.len_utf8();
+            self.units = next;
+        }
+        Some(self.byte)
     }
-    None
+
+    pub fn range(&mut self, start: usize, length: usize) -> Option<Range<usize>> {
+        let end = start.checked_add(length)?;
+        if length == 0 {
+            return None;
+        }
+        let first = self.seek(start)?;
+        let last = self.seek(end)?;
+        Some(first..last)
+    }
+}
+
+/// Convert a single exact UTF-16 range. Repeated ordered native errors use
+/// Utf16Cursor instead of restarting this lookup from the paragraph start.
+pub fn utf16_range(text: &str, start: usize, length: usize) -> Option<Range<usize>> {
+    Utf16Cursor::new(text).range(start, length)
 }
 
 fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
@@ -48,26 +95,32 @@ fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
 pub(super) fn changes(state: &mut Cache, locale: &Locale, text: &str) -> Vec<String> {
     if state.locale.as_ref() != Some(locale) {
         state.locale = Some(locale.clone());
-        state.paragraphs.clear();
+        state.invalidate();
     }
-    let current: HashSet<_> = paragraphs(text).collect();
+    let current: HashSet<_> = paragraphs(text)
+        .filter(|part| !part.trim().is_empty())
+        .collect();
     state
         .paragraphs
         .retain(|part, _| current.contains(part.as_str()));
     let mut missing = HashSet::new();
-    paragraphs(text)
-        .filter(|&part| {
-            !part.trim().is_empty() && !state.paragraphs.contains_key(part) && missing.insert(part)
-        })
-        .map(str::to_owned)
-        .collect()
+    let mut work = Vec::new();
+    for part in paragraphs(text).filter(|part| !part.trim().is_empty()) {
+        if !state.paragraphs.contains_key(part) {
+            state.paragraphs.insert(part.to_owned(), None);
+        }
+        if state.paragraphs[part].is_none() && missing.insert(part) {
+            work.push(part.to_owned());
+        }
+    }
+    work
 }
 
 pub(super) fn combine(state: &Cache, locale: &Locale, text: &str) -> Vec<SuggestionSpan> {
     let mut offset = 0;
     let mut spans = Vec::new();
     for part in paragraphs(text) {
-        if let Some(local) = state.paragraphs.get(part) {
+        if let Some(Some(local)) = state.paragraphs.get(part) {
             let mut last = 0;
             for span in local {
                 if span.range.start >= last

@@ -12,24 +12,40 @@ fn stale_generation_cancelled() {
 thread_local! {
     static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
+fn resolve(locale: &Locale) -> Result<Locale, PlatformOperationError> {
+    Ok(locale.clone())
+}
+
 fn fake_check(
     _: &Locale,
     parts: &[String],
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<Vec<SuggestionSpan>>, PlatformOperationError> {
-    parts
-        .iter()
-        .map(|part| {
-            if cancelled() {
-                return Err(PlatformOperationError::stale_resource());
-            }
-            CALLS.with(|calls| calls.borrow_mut().push(part.clone()));
-            Ok(part
-                .match_indices("wrng")
-                .map(|(start, word)| SuggestionSpan::new(start..start + word.len(), ["wrong"]))
-                .collect())
-        })
-        .collect()
+    complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+) -> PlatformOperationResult {
+    for part in parts {
+        if cancelled() {
+            return Err(PlatformOperationError::stale_resource());
+        }
+        CALLS.with(|calls| calls.borrow_mut().push(part.clone()));
+        complete(
+            part,
+            part.match_indices("wrng")
+                .map(|(start, word)| {
+                    SuggestionSpan::new(start..start + word.len(), Vec::<String>::new())
+                })
+                .collect(),
+        );
+    }
+    Ok(())
+}
+fn fake_suggest(
+    _: &Locale,
+    text: &str,
+    range: Range<usize>,
+    _: &dyn Fn() -> bool,
+) -> Result<Vec<String>, PlatformOperationError> {
+    assert_eq!(&text[range], "wrng");
+    Ok(vec!["wrong".into()])
 }
 fn fake_learn(_: &Locale, _: &str) -> PlatformOperationResult {
     Ok(())
@@ -39,7 +55,14 @@ fn fake_learn(_: &Locale, _: &str) -> PlatformOperationResult {
 fn provider_only_rechecks_changed_paragraphs_and_ignores_locally() {
     let runtime =
         incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
-    let checker = provider(runtime.spawner(), fake_check, fake_learn, false)();
+    let checker = provider(
+        runtime.spawner(),
+        resolve,
+        fake_check,
+        fake_suggest,
+        fake_learn,
+        false,
+    )();
     let locale: Locale = "en-US".parse().unwrap();
     let results = Rc::new(RefCell::new(Vec::new()));
     let request = |text: &str| {
@@ -74,20 +97,31 @@ fn worker_abandons_older_checks_before_delivery() {
         _: &Locale,
         parts: &[String],
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Vec<Vec<SuggestionSpan>>, PlatformOperationError> {
+        complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+    ) -> PlatformOperationResult {
         WORKERS.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(std::time::Duration::from_millis(15));
         if cancelled() {
             return Err(PlatformOperationError::stale_resource());
         }
-        Ok(parts
-            .iter()
-            .map(|part| vec![SuggestionSpan::new(0..part.len(), ["fix"])])
-            .collect())
+        for part in parts {
+            complete(
+                part,
+                vec![SuggestionSpan::new(0..part.len(), Vec::<String>::new())],
+            );
+        }
+        Ok(())
     }
     let mut runtime =
         incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
-    let checker = provider(runtime.spawner(), worker, fake_learn, true)();
+    let checker = provider(
+        runtime.spawner(),
+        resolve,
+        worker,
+        fake_suggest,
+        fake_learn,
+        true,
+    )();
     let locale: Locale = "en-US".parse().unwrap();
     let results = Rc::new(RefCell::new(Vec::new()));
     for text in ["a", "abcd"] {
@@ -118,10 +152,19 @@ fn ui_batches_yield_at_paragraph_boundaries_and_drop_stale_work() {
     let finished = Rc::new(RefCell::new(None));
     let result = finished.clone();
     let first = format!("{}\n", "a".repeat(4096));
+    let cache = SharedCache::default();
+    let locale: Locale = "en-US".parse().unwrap();
+    let epoch = {
+        let mut cache = cache_lock(&cache);
+        changes(&mut cache, &locale, &format!("{first}wrng"));
+        cache.epoch
+    };
     let batch = UiBatch {
-        locale: "en-US".parse().unwrap(),
+        locale,
         paragraphs: vec![first.clone(), "wrng".to_owned()],
-        results: Vec::new(),
+        next: 0,
+        cache: cache.clone(),
+        epoch,
         check: fake_check,
         latest: latest.clone(),
         generation: 1,
@@ -134,7 +177,8 @@ fn ui_batches_yield_at_paragraph_boundaries_and_drop_stale_work() {
     };
     CALLS.with(|calls| calls.borrow_mut().clear());
     let remaining = batch.advance().expect("bytes force a slice boundary");
-    CALLS.with(|calls| assert_eq!(*calls.borrow(), [first]));
+    CALLS.with(|calls| assert_eq!(*calls.borrow(), [first.clone()]));
+    assert!(cache_lock(&cache).paragraphs[&first].is_some());
     assert!(finished.borrow().is_none());
     latest.store(2, Ordering::Release);
     assert!(remaining.advance().is_none());
@@ -146,7 +190,13 @@ fn ui_batches_yield_at_paragraph_boundaries_and_drop_stale_work() {
 fn sliced_provider_replaces_pending_work_and_resumes_next_frame() {
     let mut runtime =
         incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
-    let checker = sliced_provider(runtime.spawner(), fake_check, fake_learn)();
+    let checker = sliced_provider(
+        runtime.spawner(),
+        resolve,
+        fake_check,
+        fake_suggest,
+        fake_learn,
+    )();
     let locale: Locale = "en-US".parse().unwrap();
     let last = Rc::new(RefCell::new(None));
     CALLS.with(|calls| calls.borrow_mut().clear());
@@ -175,12 +225,24 @@ fn sliced_provider_replaces_pending_work_and_resumes_next_frame() {
 
 #[test]
 fn typed_backend_failure_is_not_empty_success() {
-    fn missing(_: &Locale, _: &[String], _: &dyn Fn() -> bool) -> BatchResult {
+    fn missing(
+        _: &Locale,
+        _: &[String],
+        _: &dyn Fn() -> bool,
+        _: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+    ) -> PlatformOperationResult {
         Err(PlatformOperationError::unavailable())
     }
     let runtime =
         incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
-    let checker = provider(runtime.spawner(), missing, fake_learn, false)();
+    let checker = provider(
+        runtime.spawner(),
+        resolve,
+        missing,
+        fake_suggest,
+        fake_learn,
+        false,
+    )();
     let locale: Locale = "en-US".parse().unwrap();
     checker.fetch_spell_check_result(
         &locale,
@@ -199,4 +261,193 @@ fn typed_backend_failure_is_not_empty_success() {
             assert!(result.unwrap().is_empty());
         }),
     );
+}
+
+#[test]
+fn interrupted_first_check_makes_progress_across_twenty_long_document_edits() {
+    let mut runtime =
+        incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
+    let checker = sliced_provider(
+        runtime.spawner(),
+        resolve,
+        fake_check,
+        fake_suggest,
+        fake_learn,
+    )();
+    let locale: Locale = "en-US".parse().unwrap();
+    let mut paragraphs = (0..256)
+        .map(|n| format!("{n}:{}\n", "x".repeat(4096)))
+        .collect::<Vec<_>>();
+    let constraints = incular_config::Constraints::tight(incular_core::Size::new(40., 30.));
+    let delivered = Rc::new(std::cell::Cell::new(0));
+    CALLS.with(|calls| calls.borrow_mut().clear());
+    for edit in 0..20 {
+        paragraphs[255] = format!("255:{edit}\n");
+        let delivered = delivered.clone();
+        checker.fetch_spell_check_result(
+            &locale,
+            &paragraphs.concat(),
+            Box::new(move |r| {
+                if r.is_ok() {
+                    delivered.set(delivered.get() + 1);
+                }
+            }),
+        );
+        runtime.run_frame(constraints).unwrap();
+    }
+    CALLS.with(|calls| {
+        let calls = calls.borrow();
+        assert_eq!(calls.len(), 20);
+        assert_eq!(
+            calls.iter().collect::<std::collections::HashSet<_>>().len(),
+            20
+        );
+    });
+    assert_eq!(delivered.get(), 0);
+    for _ in 0..256 {
+        if delivered.get() != 0 {
+            break;
+        }
+        runtime.run_frame(constraints).unwrap();
+    }
+    assert_eq!(delivered.get(), 1);
+    CALLS.with(|calls| assert_eq!(calls.borrow().len(), 256));
+}
+
+#[test]
+fn menu_requests_only_the_selected_word_and_can_be_cancelled() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    static GUESSES: AtomicUsize = AtomicUsize::new(0);
+    fn suggest(
+        _: &Locale,
+        text: &str,
+        range: Range<usize>,
+        _: &dyn Fn() -> bool,
+    ) -> Result<Vec<String>, PlatformOperationError> {
+        assert_eq!(&text[range], "wrng");
+        GUESSES.fetch_add(1, Ordering::Relaxed);
+        Ok(vec!["wrong".into()])
+    }
+    let mut runtime =
+        incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
+    let checker = sliced_provider(runtime.spawner(), resolve, fake_check, suggest, fake_learn)();
+    let locale: Locale = "en-US".parse().unwrap();
+    let text = "wrng ".repeat(1000);
+    let counted = Rc::new(std::cell::Cell::new(0));
+    let copy = counted.clone();
+    checker.fetch_spell_check_result(
+        &locale,
+        &text,
+        Box::new(move |result| {
+            let spans = result.unwrap();
+            assert!(spans.iter().all(|s| s.suggestions.is_empty()));
+            copy.set(spans.len());
+        }),
+    );
+    let constraints = incular_config::Constraints::tight(incular_core::Size::new(40., 30.));
+    runtime.run_frame(constraints).unwrap();
+    assert_eq!(counted.get(), 1000);
+    assert_eq!(GUESSES.load(Ordering::Relaxed), 0);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    checker.fetch_word_suggestions(
+        &locale,
+        &text,
+        0..4,
+        cancelled.clone(),
+        Box::new(|_| panic!("dismissed")),
+    );
+    cancelled.store(true, Ordering::Release);
+    let received = Rc::new(RefCell::new(None));
+    let result = received.clone();
+    checker.fetch_word_suggestions(
+        &locale,
+        &text,
+        100..104,
+        Arc::new(AtomicBool::new(false)),
+        Box::new(move |r| {
+            result.replace(Some(r.unwrap()));
+        }),
+    );
+    assert!(
+        received.borrow().is_none(),
+        "native guesses wait for a slice"
+    );
+    runtime.run_frame(constraints).unwrap();
+    assert_eq!(GUESSES.load(Ordering::Relaxed), 1);
+    assert_eq!(*received.borrow(), Some(vec!["wrong".to_owned()]));
+}
+
+fn in_flight_paragraph(privacy: bool) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    static ENTERED: AtomicBool = AtomicBool::new(false);
+    static RELEASE: AtomicBool = AtomicBool::new(false);
+    static KEEP: AtomicUsize = AtomicUsize::new(0);
+    ENTERED.store(false, Ordering::Release);
+    RELEASE.store(false, Ordering::Release);
+    KEEP.store(0, Ordering::Release);
+    fn worker(
+        _: &Locale,
+        parts: &[String],
+        cancelled: &dyn Fn() -> bool,
+        complete: &mut dyn FnMut(&str, Vec<SuggestionSpan>),
+    ) -> PlatformOperationResult {
+        for part in parts {
+            if cancelled() {
+                return Err(PlatformOperationError::stale_resource());
+            }
+            if part == "keep\n" {
+                KEEP.fetch_add(1, Ordering::Relaxed);
+                if !ENTERED.swap(true, Ordering::AcqRel) {
+                    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    while !RELEASE.load(Ordering::Acquire) && std::time::Instant::now() < timeout {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            }
+            // A real indivisible dictionary call already in flight can
+            // complete after cancellation. Publish only its paragraph.
+            complete(part, Vec::new());
+        }
+        Ok(())
+    }
+    let mut runtime =
+        incular_runtime::Runtime::new(incular_widgets::SizedBox::shrink().into()).unwrap();
+    let checker = provider(
+        runtime.spawner(),
+        resolve,
+        worker,
+        fake_suggest,
+        fake_learn,
+        true,
+    )();
+    let locale: Locale = "en-US".parse().unwrap();
+    checker.fetch_spell_check_result(&locale, "keep\nold", Box::new(|_| panic!("stale result")));
+    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !ENTERED.load(Ordering::Acquire) && std::time::Instant::now() < timeout {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(ENTERED.load(Ordering::Acquire));
+    if privacy {
+        checker.cancel_pending();
+    }
+    let received = Rc::new(std::cell::Cell::new(false));
+    let answer = received.clone();
+    checker.fetch_spell_check_result(
+        &locale,
+        "keep\nnew",
+        Box::new(move |r| answer.set(r.is_ok())),
+    );
+    RELEASE.store(true, Ordering::Release);
+    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !received.get() && std::time::Instant::now() < timeout {
+        runtime.process_runtime_work();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(received.get());
+    assert_eq!(KEEP.load(Ordering::Relaxed), if privacy { 2 } else { 1 });
+}
+#[test]
+fn worker_caches_an_in_flight_exact_paragraph_after_an_edit_but_not_privacy() {
+    in_flight_paragraph(false);
+    in_flight_paragraph(true);
 }

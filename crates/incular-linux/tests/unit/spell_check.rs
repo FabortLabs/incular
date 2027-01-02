@@ -4,7 +4,17 @@ use super::*;
 fn optional_dictionary_is_truthful_and_offsets_are_bytes() {
     let locale: Locale = "en-US".parse().unwrap();
     let text = "😀 hello wrng".to_owned();
-    let Ok(result) = check(&locale, &[text.clone()], &|| false) else {
+    let collect = |locale: &Locale| {
+        let mut result = Vec::new();
+        check(
+            locale,
+            std::slice::from_ref(&text),
+            &|| false,
+            &mut |_, spans| result.push(spans),
+        )?;
+        Ok::<_, PlatformOperationError>(result)
+    };
+    let Ok(result) = collect(&locale) else {
         // Distribution may omit Enchant or dictionaries entirely. A host
         // fixture that has both must not silently skip.
         assert!(std::env::var_os("INCULAR_REQUIRED_ENCHANT").is_none());
@@ -21,9 +31,19 @@ fn optional_dictionary_is_truthful_and_offsets_are_bytes() {
             .iter()
             .all(|s| text.is_char_boundary(s.range.start) && text.is_char_boundary(s.range.end))
     );
-    assert!(check(&"qaa-Qaaa".parse().unwrap(), &[text.clone()], &|| false).is_err());
+    assert!(collect(&"qaa-Qaaa".parse().unwrap()).is_err());
+    assert!(result[0].iter().all(|span| span.suggestions.is_empty()));
+    let wrong = result[0]
+        .iter()
+        .find(|span| text.get(span.range.clone()) == Some("wrng"))
+        .unwrap();
+    assert!(
+        !suggest(&locale, &text, wrong.range.clone(), &|| false)
+            .unwrap()
+            .is_empty()
+    );
     // Repeated jobs must not unload GObject types and crash on re-entry.
     for _ in 0..3 {
-        assert_eq!(check(&locale, &[text.clone()], &|| false).unwrap(), result);
+        assert_eq!(collect(&locale).unwrap(), result);
     }
 }

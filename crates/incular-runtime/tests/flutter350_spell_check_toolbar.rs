@@ -796,3 +796,172 @@ fn native_word_actions_recheck_without_editing_and_stale_menu_does_nothing() {
             .is_empty()
     );
 }
+
+#[test]
+fn lazy_menu_requests_only_current_paragraph_and_rejects_dismissal_edit_and_privacy() {
+    use incular_platform::SpellCheckSuggestionsCallback;
+    use std::{
+        ops::Range,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    type Request = (
+        String,
+        Range<usize>,
+        Arc<AtomicBool>,
+        SpellCheckSuggestionsCallback,
+    );
+    #[derive(Default)]
+    struct Lazy {
+        checked: RefCell<Vec<String>>,
+        pending: RefCell<Vec<Request>>,
+    }
+    impl SpellCheckService for Lazy {
+        fn fetch_spell_check_suggestions(&self, _: &Locale, text: &str, done: SpellCheckCallback) {
+            self.checked.borrow_mut().push(text.to_owned());
+            done(Some(
+                text.match_indices("wrng")
+                    .map(|(at, word)| {
+                        SuggestionSpan::new(at..at + word.len(), Vec::<String>::new())
+                    })
+                    .collect(),
+            ));
+        }
+        fn supports_lazy_suggestions(&self) -> bool {
+            true
+        }
+        fn fetch_word_suggestions(
+            &self,
+            _: &Locale,
+            text: &str,
+            range: Range<usize>,
+            cancelled: Arc<AtomicBool>,
+            done: SpellCheckSuggestionsCallback,
+        ) {
+            self.pending
+                .borrow_mut()
+                .push((text.to_owned(), range, cancelled, done));
+        }
+    }
+    let service = Rc::new(Lazy::default());
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let shown = BuiltMenus::default();
+    let private = incular_runtime::Signal::new(false);
+    let root = incular_widgets::Builder::new({
+        let (controller, focus, shown, private, service) = (
+            controller.clone(),
+            focus.clone(),
+            shown.clone(),
+            private.clone(),
+            service.clone(),
+        );
+        move |_| {
+            EditableText::new(controller.clone())
+                .size(Size::new(260., 100.))
+                .max_lines(Some(if private.get() { 1 } else { 3 }))
+                .focus_node(focus.clone())
+                .obscure_text(private.get())
+                .text_direction(TextDirection::Ltr)
+                .context_menu_builder(|_, _| SizedBox::shrink().into())
+                .spell_check_configuration(
+                    SpellCheckConfiguration::new()
+                        .shared_spell_check_service(service.clone())
+                        .misspelled_text_style(
+                            TextStyle::new().decoration(TextDecoration::UNDERLINE),
+                        )
+                        .suggestion_delete_action(true)
+                        .spell_check_suggestions_toolbar_builder({
+                            let shown = shown.clone();
+                            move |_, menu| {
+                                shown.borrow_mut().push(menu.clone());
+                                SizedBox::shrink().into()
+                            }
+                        }),
+                )
+                .into()
+        }
+    });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(300., 120.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    let field = runtime.focused_element().unwrap();
+    controller.insert_text("good\n😀 wrng tail\nnext wrng");
+    let text = controller.text();
+    let first = text.find("wrng").unwrap();
+    let second = text.rfind("wrng").unwrap();
+    controller.set_selection(TextSelection::collapsed(first + 1));
+    frame(&mut runtime);
+    assert!(
+        service.pending.borrow().is_empty(),
+        "underlining does not fetch candidates"
+    );
+    assert!(runtime.show_spell_check_suggestions_toolbar(field));
+    frame(&mut runtime);
+    let (paragraph, range, cancelled, reply) = service.pending.borrow_mut().pop().unwrap();
+    assert_eq!(paragraph, "😀 wrng tail\n");
+    assert_eq!(range, 5..9);
+    assert_eq!(
+        last_menu(&shown).button_items.len(),
+        1,
+        "delete is usable before guessing"
+    );
+    last_menu(&shown).hide();
+    assert!(cancelled.load(Ordering::Acquire));
+    reply(Ok(vec!["must not reopen".into()]));
+    frame(&mut runtime);
+    assert!(
+        !runtime
+            .tree()
+            .text_field_toolbar_state(field)
+            .unwrap()
+            .is_showing()
+    );
+    assert!(runtime.show_spell_check_suggestions_toolbar(field));
+    let (_, _, old_token, old_reply) = service.pending.borrow_mut().pop().unwrap();
+    controller.set_selection(TextSelection::collapsed(second + 1));
+    frame(&mut runtime);
+    assert!(runtime.show_spell_check_suggestions_toolbar(field));
+    let (paragraph, range, _, new_reply) = service.pending.borrow_mut().pop().unwrap();
+    assert_eq!(paragraph, "next wrng");
+    assert_eq!(range, 5..9);
+    assert!(old_token.load(Ordering::Acquire));
+    old_reply(Ok(vec!["obsolete".into()]));
+    new_reply(Ok(vec!["wrong".into()]));
+    frame(&mut runtime);
+    let menu = last_menu(&shown);
+    assert_eq!(menu.spell_check_span().unwrap().range, second..second + 4);
+    assert_eq!(menu.button_items[0].resolved_label(), "wrong");
+    menu.button_items[0].press();
+    frame(&mut runtime);
+    assert!(controller.text().ends_with("next wrong"));
+    assert!(controller.text().contains("😀 wrng"));
+    controller.set_selection(TextSelection::collapsed(first + 1));
+    frame(&mut runtime);
+    assert!(runtime.show_spell_check_suggestions_toolbar(field));
+    let (_, _, token, reply) = service.pending.borrow_mut().pop().unwrap();
+    private.set(true);
+    frame(&mut runtime);
+    assert!(token.load(Ordering::Acquire));
+    let checked = service.checked.borrow().len();
+    controller.insert_text("private");
+    reply(Ok(vec!["leak".into()]));
+    frame(&mut runtime);
+    assert_eq!(service.checked.borrow().len(), checked);
+    assert!(service.pending.borrow().is_empty());
+    assert!(
+        !runtime
+            .tree()
+            .text_field_toolbar_state(field)
+            .is_some_and(|menu| menu.is_showing())
+    );
+}

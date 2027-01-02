@@ -1170,6 +1170,44 @@ impl WidgetTree {
             && self.text_field_spell_check_toolbar(element).is_some()
     }
 
+    /// Whether the current spell provider fetches menu suggestions lazily.
+    #[doc(hidden)]
+    pub fn text_field_lazy_spell_suggestions(&self, element: ElementId) -> bool {
+        self.elements
+            .get(element.0)
+            .and_then(Element::editor_state)
+            .and_then(|editor| editor.spell_check_session.as_ref())
+            .is_some_and(|session| session.lazy_suggestions())
+    }
+
+    /// Resolve one current misspelled span, without retaining the field in
+    /// an asynchronous native callback or sending any private text.
+    #[doc(hidden)]
+    pub fn text_field_request_spell_suggestions(
+        &self,
+        element: ElementId,
+        controller: &TextEditingController,
+        span: &incular_platform::SuggestionSpan,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        done: incular_platform::SpellCheckSuggestionsCallback,
+    ) -> bool {
+        let Some(owner) = self.elements.get(element.0) else {
+            return false;
+        };
+        let WidgetKind::TextField(spec) = owner.widget.kind() else {
+            return false;
+        };
+        if spec.spell_check_suppressed || &spec.controller != controller {
+            return false;
+        }
+        owner
+            .editor_state()
+            .and_then(|editor| editor.spell_check_session.as_ref())
+            .is_some_and(|session| {
+                session.fetch_word_suggestions(controller, span, cancelled, done)
+            })
+    }
+
     /// Extra dictionary actions for the current native-check result.
     #[doc(hidden)]
     pub fn text_field_spell_word_buttons(

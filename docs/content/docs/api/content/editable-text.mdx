@@ -169,8 +169,15 @@ editor and locale. Neither is automatic. Password, obscured and password-oriente
 autofill fields do not send text to any spelling provider.
 
 The desktop provider caches the unchanged paragraphs of the current editor
-only. It returns UTF-8 byte ranges, including for text with emoji, and discards
-stale answers. Windows uses the system Spell Checking API on a worker; Linux
+only, retaining completed unchanged paragraphs across rapid edits, even if the
+previous request was superseded. Changing the effective locale or dictionary,
+or entering a private field, invalidates that cache. It returns UTF-8 byte
+ranges, including for text with emoji, and never delivers stale answers.
+Checking the document underlines misspellings without computing replacement
+words. Only opening the suggestions toolbar requests replacements for its
+selected word; dismissal, another word, edits, focus loss and private fields
+cancel or discard pending guesses. Existing custom and mobile providers keep
+their original eager suggestions behavior. Windows uses the system Spell Checking API on a worker; Linux
 loads `libenchant-2.so.2` on demand and needs an installed dictionary; macOS uses
 AppKit's NSSpellChecker. The macOS synchronous API runs only changed
 paragraphs in post-frame slices

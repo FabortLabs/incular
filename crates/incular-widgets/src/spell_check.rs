@@ -2,7 +2,15 @@
 //! configuration an [`EditableText`](crate::EditableText) takes, and the
 //! text span that styles misspelled words.
 
-use std::{fmt, ops::Range, rc::Rc};
+use std::{
+    fmt,
+    ops::Range,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use incular_config::TargetPlatform;
 use incular_platform::{SpellCheckResults, SpellCheckService, SuggestionSpan};
@@ -500,8 +508,7 @@ impl SpellCheckSession {
             .replace(Some((service.clone(), locale.clone())));
         let session = Rc::downgrade(self);
         let checked = text.to_owned();
-        let snapshot = service
-            .supports_word_actions()
+        let snapshot = (service.supports_word_actions() || service.supports_lazy_suggestions())
             .then(|| (controller.clone(), controller.revisions().0));
         service.fetch_spell_check_suggestions(
             locale,
@@ -650,11 +657,88 @@ impl SpellCheckSession {
         .collect()
     }
 
+    pub(crate) fn lazy_suggestions(&self) -> bool {
+        self.last_service
+            .borrow()
+            .as_ref()
+            .is_some_and(|(service, _)| service.supports_lazy_suggestions())
+    }
+
+    pub(crate) fn fetch_word_suggestions(
+        self: &Rc<Self>,
+        controller: &incular_text::TextEditingController,
+        span: &SuggestionSpan,
+        cancelled: Arc<AtomicBool>,
+        done: incular_platform::SpellCheckSuggestionsCallback,
+    ) -> bool {
+        let Some((service, locale)) = self.last_service.borrow().clone() else {
+            return false;
+        };
+        if !service.supports_lazy_suggestions() || cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+        let paragraph = {
+            let Some(results) = self.received() else {
+                return false;
+            };
+            let text = &results.spell_checked_text;
+            if !controller.with_value(|value| value.text == *text) {
+                return false;
+            }
+            let (Some(before), Some(word), Some(after)) = (
+                text.get(..span.range.start),
+                text.get(span.range.clone()),
+                text.get(span.range.end..),
+            ) else {
+                return false;
+            };
+            let delimiters = ['\n', '\r', '\u{2028}', '\u{2029}'];
+            if word.is_empty() || word.contains(delimiters) {
+                return false;
+            }
+            let start = before.rfind(delimiters).map_or(0, |at| {
+                at + before[at..].chars().next().expect("delimiter").len_utf8()
+            });
+            let end = after.find(delimiters).map_or(text.len(), |at| {
+                span.range.end + at + after[at..].chars().next().expect("delimiter").len_utf8()
+            });
+            (
+                text[start..end].to_owned(),
+                (span.range.start - start)..(span.range.end - start),
+            )
+        };
+        let generation = self.generation.get();
+        let revisions = controller.revisions();
+        let controller = controller.clone();
+        let weak = Rc::downgrade(self);
+        let token = cancelled.clone();
+        service.fetch_word_suggestions(
+            &locale,
+            &paragraph.0,
+            paragraph.1,
+            cancelled,
+            Box::new(move |result| {
+                if !token.load(Ordering::Acquire)
+                    && weak.upgrade().is_some_and(|session| {
+                        session.generation.get() == generation
+                            && !session.bound_controller_changed(&controller)
+                            && controller.revisions() == revisions
+                    })
+                {
+                    done(result);
+                }
+            }),
+        );
+        true
+    }
+
     pub(crate) fn requires_current_text(&self) -> bool {
         self.last_service
             .borrow()
             .as_ref()
-            .is_some_and(|(service, _)| service.supports_word_actions())
+            .is_some_and(|(service, _)| {
+                service.supports_word_actions() || service.supports_lazy_suggestions()
+            })
     }
 
     /// Flutter `_spellCheckResultsReceived`: the results, when they have at

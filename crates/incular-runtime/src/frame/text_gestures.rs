@@ -1446,8 +1446,9 @@ impl Runtime {
         };
         let content_revision = controller.revisions().0;
         let collapse_selection = self.tree.text_field_collapses_suggestion_selection(field);
-        let apply = |replacement: String| {
-            let controller = controller.clone();
+        let apply_controller = controller.clone();
+        let apply = move |replacement: String| {
+            let controller = apply_controller.clone();
             move || {
                 if controller.revisions().0 != content_revision
                     || controller.selection_if_set() != Some(selection)
@@ -1461,27 +1462,76 @@ impl Runtime {
                 }
             }
         };
-        let mut buttons = span
+        let mut extras = Vec::new();
+        if self.tree.text_field_offers_suggestion_delete(field) {
+            extras.push(ContextMenuButtonItem::new(
+                ContextMenuButtonType::Delete,
+                apply(String::new()),
+            ));
+        }
+        extras.extend(
+            self.tree
+                .text_field_spell_word_buttons(field, &controller, &span),
+        );
+        let buttons = span
             .suggestions
             .iter()
             .map(|suggestion| {
                 ContextMenuButtonItem::custom(suggestion.clone(), apply(suggestion.clone()))
             })
+            .chain(extras.iter().cloned())
             .collect::<Vec<_>>();
-        if self.tree.text_field_offers_suggestion_delete(field) {
-            buttons.push(ContextMenuButtonItem::new(
-                ContextMenuButtonType::Delete,
-                apply(String::new()),
-            ));
-        }
-        buttons.extend(
-            self.tree
-                .text_field_spell_word_buttons(field, &controller, &span),
-        );
         let anchors = self.text_field_spell_menu_anchors(field, snapshot.caret_rect.origin);
         self.hide_text_field_handles(field);
         self.frame_requested = true;
-        menu.show_spell_check(anchors, buttons, span)
+        // Older Flutter/custom providers already supplied the suggestions.
+        // Native lazy providers show the existing dictionary actions first.
+        if !self.tree.text_field_lazy_spell_suggestions(field) {
+            return menu.show_spell_check(anchors, buttons, span);
+        }
+        if !menu.show_spell_check(anchors, buttons, span.clone()) {
+            return false;
+        }
+        let Some((presentation, cancelled)) = menu.begin_spell_suggestions() else {
+            return true;
+        };
+        let weak = Rc::downgrade(&menu);
+        let token = cancelled.clone();
+        let mut answer_span = span.clone();
+        let requested = self.tree.text_field_request_spell_suggestions(
+            field,
+            &controller,
+            &span,
+            cancelled,
+            Box::new(move |answer| {
+                let (Ok(suggestions), Some(menu)) = (answer, weak.upgrade()) else {
+                    return;
+                };
+                if token.load(std::sync::atomic::Ordering::Acquire)
+                    || menu.spell_presentation() != Some(presentation)
+                {
+                    return;
+                }
+                answer_span.suggestions = suggestions;
+                let buttons = answer_span
+                    .suggestions
+                    .iter()
+                    .map(|suggestion| {
+                        ContextMenuButtonItem::custom(suggestion.clone(), apply(suggestion.clone()))
+                    })
+                    .chain(extras)
+                    .collect();
+                // Rewrap the raw extra buttons for the new incarnation, never
+                // reuse the old menu's presentation-bound wrappers.
+                if menu.show_spell_check(anchors, buttons, answer_span) {
+                    incular_widgets::internal::schedule_frame();
+                }
+            }),
+        );
+        // A failed request leaves the immediately usable Learn/Ignore actions
+        // visible; the menu presentation still owns the cancellation token.
+        let _ = requested;
+        true
     }
 
     /// Shows or moves a configured editor magnifier at a point in the view.
