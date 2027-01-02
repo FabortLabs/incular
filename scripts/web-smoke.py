@@ -210,6 +210,7 @@ def build(profile, only, out):
             subprocess.run(["cargo", "run", "--locked", "-p", "incular-cli", "--",
                             "assets", "-p", package, "--out", str(page)], cwd=ROOT, check=True)
             head = '<meta name="incular-assets" content="incular_assets/">'
+        (page / "index.html").write_text(PAGE.format(name=name, head=head), encoding="utf-8")
         (page / "incular-worker.js").write_text(WORKER, encoding="utf-8")
     return names
 
