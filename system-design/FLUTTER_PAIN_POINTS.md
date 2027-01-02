@@ -40,8 +40,9 @@ is a recommendation: impact first, then how well it fits what exists.
    cells on screen, over the two-dimensional viewport. Still open: moving
    columns by dragging, several separate ranges, pasting, rows of different
    heights and grouped rows.
-7. **A tree view** with virtual rows, keyboard navigation and drag and drop.
-   DevTools already contains a private one to start from.
+7. **A tree view**, done: `TreeView` in `incular-controls` has virtual rows,
+   lazy branches, range selection, the usual keys and drag and drop, also
+   between trees. DevTools still uses its own private one.
 8. **Dockable panes and tabs that tear off** into windows. Satellite windows,
    parents and cross-window placement now exist; Flutter cannot do this without
    native code.

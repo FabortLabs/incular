@@ -764,6 +764,7 @@ fn absorb(parent: &mut SemanticBuild, part: SemanticBuild) {
     to.numeric_max = to.numeric_max.or(from.numeric_max);
     to.selection = to.selection.or(from.selection);
     to.heading_level = to.heading_level.or(from.heading_level);
+    to.level = to.level.or(from.level);
     to.max_value_length = to.max_value_length.or(from.max_value_length);
     to.current_value_length = to.current_value_length.or(from.current_value_length);
     to.item_index = to.item_index.or(from.item_index);

@@ -122,6 +122,9 @@ Additional visual feature demos:
   and constraint-driven LayoutBuilder output.
 - `cargo run -p incular-slivers-example` — a pinned `SliverAppBar`, a
   second persistent header, and lazy sliver grid content.
+- `cargo run -p incular-tree-view-example` — two trees that exchange files by
+  dragging or with Alt and the arrow keys, a folder that loads when it opens,
+  and 100,000 rows.
 - `cargo run -p incular-scrolling-complete-example` — nested wheel boundary
   transfer, variable-height lazy rows, and the composable scroll-policy API.
 - `cargo run -p incular-async-runtime-example` — Tokio timers,

@@ -74,6 +74,14 @@ A `DataGridController` holds the selection, sort order, widths and scroll
 position. Material's `DataTable` is a separate, Flutter-shaped widget that
 builds every row.
 
+## Tree view
+
+`TreeController` holds keyed `TreeNode`s, the open branches and the selection;
+`TreeView` shows them with virtual rows, lazy branches, the usual tree keys and
+drag and drop, also between trees that share a `TreeDragGroup`. The controller
+never holds a borrow while it calls the application, so callbacks may edit the
+tree. Its sizes are the `TreeTheme` in `ControlTheme::tree`.
+
 ## W7 retained-control contract
 
 Custom/default visuals do not replace action, focus, editing, selection or

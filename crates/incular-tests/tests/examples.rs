@@ -103,6 +103,8 @@ mod text_field;
 mod text_quality;
 #[path = "../../../examples/text_selection/tests/example_tests.rs"]
 mod text_selection;
+#[path = "../../../examples/tree_view/tests/example_tests.rs"]
+mod tree_view;
 #[path = "../../../examples/undecorated_window/tests/example_tests.rs"]
 mod undecorated_window;
 #[path = "../../../examples/updater/tests/example_tests.rs"]

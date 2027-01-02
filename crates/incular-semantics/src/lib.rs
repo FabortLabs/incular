@@ -92,6 +92,11 @@ pub enum Role {
     TextArea,
     List,
     ListItem,
+    /// A list whose items open to show more items under them.
+    Tree,
+    /// One item of a tree. Its state carries the level, whether it is
+    /// expanded, and its place among its siblings.
+    TreeItem,
     /// A tabular collection of semantic rows.
     Table,
     /// One row of a table.
@@ -754,6 +759,8 @@ pub struct SemanticState {
     pub value_bounds_text: Option<Arc<SemanticValueBoundsText>>,
     /// Heading level in the portable tree (1 is the most prominent level).
     pub heading_level: Option<u8>,
+    /// How deep a [`Role::TreeItem`] is nested. Items at the root are level 1.
+    pub level: Option<u16>,
     /// Flutter's `hasToggledState`/`isToggled`, for on/off controls such as
     /// switches; `None` when the node has no toggled state.
     pub toggled: Option<bool>,
@@ -978,6 +985,7 @@ impl Default for SemanticState {
             numeric_step: None,
             value_bounds_text: None,
             heading_level: None,
+            level: None,
             toggled: None,
             hidden: false,
             has_implicit_scrolling: false,

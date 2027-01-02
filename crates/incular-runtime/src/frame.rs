@@ -1069,6 +1069,8 @@ impl Runtime {
                 | WindowLifecycle::Closed
         ) {
             self.retire_focused_password_echo();
+            // Keys let go of in another window are not reported here.
+            self.keyboard_modifiers = incular_core::Modifiers::empty();
         }
         if matches!(
             lifecycle,
@@ -4038,6 +4040,7 @@ impl Runtime {
         metadata_rich: bool,
         measured_delta: bool,
     ) -> Option<EventTarget> {
+        let raw_event = raw_event.with_modifiers(raw_event.modifiers | self.keyboard_modifiers);
         self.cancel_stale_navigation_presses();
         if self.navigation_suppresses(raw_event) {
             return None;

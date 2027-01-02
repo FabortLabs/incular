@@ -35,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Every example package has these features; see examples/README.md.
 FEATURES = "web,material"
 TARGET = "wasm32-unknown-unknown"
+# Seconds after `--settle` that a page without errors has to present a frame.
+START_LIMIT = 30
 
 # Records errors and presented frames before the application starts. The
 # WebGL2 run hides `navigator.gpu`, as a browser without WebGPU would.
@@ -291,6 +293,13 @@ class Chrome:
                 return reply.get("result", {})
             self.events.append(reply)
 
+    def smoke(self, session):
+        """What the page has recorded so far."""
+        state = self.call("Runtime.evaluate", {"expression": "JSON.stringify(window.__smoke)",
+                                               "returnByValue": True}, session=session)
+        return json.loads(state.get("result", {}).get("value")
+                          or '{"errors": ["page did not load"], "frames": 0, "contexts": []}')
+
     def check(self, url, backend, settle, lose_gpu=False):
         target = self.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         session = self.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
@@ -302,13 +311,21 @@ class Chrome:
             self.events.clear()
             self.call("Page.navigate", {"url": url}, session=session)
             time.sleep(settle)
+            # A busy machine may take longer to compile the page than it runs.
+            # A page that reported an error won't start, so that one fails now.
+            deadline = time.monotonic() + START_LIMIT
+            late = False
+            while not (smoke := self.smoke(session))["frames"] and not smoke["errors"]:
+                if time.monotonic() > deadline:
+                    break
+                late = True
+                time.sleep(0.5)
+            if late and smoke["frames"]:
+                time.sleep(settle)
             if lose_gpu:
                 self.call("Runtime.evaluate", {"expression": "window.__loseGpu()"}, session=session)
                 time.sleep(settle)
-            state = self.call("Runtime.evaluate", {"expression": "JSON.stringify(window.__smoke)",
-                                                   "returnByValue": True}, session=session)
-            smoke = json.loads(state.get("result", {}).get("value")
-                               or '{"errors": ["page did not load"], "frames": 0, "contexts": []}')
+            smoke = self.smoke(session)
             screenshot = base64.b64decode(
                 self.call("Page.captureScreenshot", {"format": "png"}, session=session)["data"])
             viewport = self.call("Page.getLayoutMetrics", session=session)["cssLayoutViewport"]
