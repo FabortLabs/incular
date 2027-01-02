@@ -508,7 +508,7 @@ impl Default for PerformanceHub {
         Self {
             inner: std::rc::Rc::new(HubInner {
                 snapshot: RefCell::new(PerformanceSnapshot::default()),
-                version: super::Signal::new(0),
+                version: super::Signal::new_framework(0),
                 observed: Cell::new(false),
                 automatic_overlay: Default::default(),
                 last_publish: Cell::new(None),

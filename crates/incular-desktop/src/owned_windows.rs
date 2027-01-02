@@ -128,6 +128,12 @@ fn moved_text_input(command: TextInputCommand, delta: Offset) -> TextInputComman
     }
 }
 
+impl Ownership {
+    pub(crate) const fn parent(&self) -> Option<NativeWindowId> {
+        self.parent
+    }
+}
+
 impl DesktopHost {
     pub(crate) fn native_window(&self, id: WindowId) -> Option<&Window> {
         let native = self.native_ids.get(&id)?;
@@ -169,7 +175,8 @@ impl DesktopHost {
             state.ownership.parent = parent;
         }
         self.remember_satellite_offset(id);
-        attached.and(self.style_if_dialog(id))
+        let protected = self.settle_content_protection(native_id);
+        attached.and(self.style_if_dialog(id)).and(protected)
     }
 
     /// Gives a dialog the look its parent and its decorations call for.
@@ -248,8 +255,9 @@ impl DesktopHost {
             kind,
             visible,
         ) {
-            incular_core::console_error!(
-                "Incular could not show a window beside its parent: {error}"
+            incular_core::FlutterError::report_unhandled(
+                "desktop host",
+                format!("could not show a window beside its parent: {error}"),
             );
         }
     }
@@ -312,17 +320,23 @@ impl DesktopHost {
         }
     }
 
-    /// Where a window's outer origin is in its parent's client area.
-    pub(crate) fn offset_from_parent(&self, id: WindowId, window: &Window) -> Option<Offset> {
+    /// Where a window's outer and client origins are in its parent's client
+    /// area.
+    pub(crate) fn offsets_from_parent(
+        &self,
+        id: WindowId,
+        window: &Window,
+    ) -> Option<(Offset, Offset)> {
         let parent = self.native_window(self.application.window_parent(id)?)?;
         if self.window_system == Some(NativeWindowSystem::Wayland) || is_minimized(parent) {
             return None;
         }
-        satellite_offset(
-            client_origin(parent)?,
-            frame_origin(window)?,
-            parent.scale_factor(),
-        )
+        let origin = client_origin(parent)?;
+        let scale = parent.scale_factor();
+        Some((
+            satellite_offset(origin, frame_origin(window)?, scale)?,
+            satellite_offset(origin, client_origin(window)?, scale)?,
+        ))
     }
 
     fn is_satellite(&self, id: WindowId) -> bool {

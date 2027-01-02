@@ -94,6 +94,7 @@ struct InspectionPress {
 #[derive(Default)]
 pub struct DevToolsState {
     agent: Option<AgentHandle>,
+    automation: crate::devtools_automation::AutomationState,
     /// Extension calls that answer with a later frame.
     pending_extensions: Vec<(
         incular_runtime::ServiceExtensionReply,
@@ -338,6 +339,15 @@ impl DevToolsState {
                     | RequestMethod::SetDebugOption { .. }
             );
             let reply = match body {
+                RequestMethod::CallServiceExtension { name, parameters }
+                    if name == incular_devtools_protocol::automation::AUTOMATION_SERVICE =>
+                {
+                    if let Some(handle) = &self.agent {
+                        self.automation
+                            .dispatch(application, handle, &parameters, completion);
+                    }
+                    continue;
+                }
                 RequestMethod::CallServiceExtension { name, parameters } => {
                     self.listen_to_service_events(application);
                     let reply = application
@@ -607,6 +617,7 @@ impl DevToolsState {
     }
 
     fn reset_session(&mut self, application: &mut incular_runtime::Application) {
+        self.automation.reset();
         self.service_events = None;
         self.pending_extensions.clear();
         self.select_window = None;
@@ -1382,6 +1393,7 @@ impl DevToolsState {
                 InputEvent::Pointer { phase, position } => (Some((0, 0)), None, *phase, *position),
                 InputEvent::Scroll { .. }
                 | InputEvent::ScrollAt { .. }
+                | InputEvent::PointerScroll(_)
                 | InputEvent::TrackpadGesture(_)
                 | InputEvent::PointerPanZoom(_) => {
                     consumed |= self.is_selecting(window);

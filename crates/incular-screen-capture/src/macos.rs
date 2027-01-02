@@ -2,6 +2,8 @@
 //! that, and for a display that the app names, the app needs the permission to
 //! capture the screen.
 
+#[path = "macos/hidden_windows.rs"]
+mod hidden_windows;
 #[path = "macos/sck.rs"]
 mod sck;
 
@@ -28,14 +30,14 @@ use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString};
 use sck::{
     FrameKeys, SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
-    SCContentSharingPickerObserver, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamOutput, SCStreamOutputType,
+    SCContentSharingPickerObserver, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamOutput, SCStreamOutputType,
 };
 use std::{
     cell::{Cell, RefCell},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -72,7 +74,9 @@ pub(crate) fn answer(request: ScreenCaptureRequest) {
                 // The future only says when the work ended.
                 drop(spawn(async move {
                     match named_display(&options).await {
-                        Ok(display) => capture_display(display, options, keys, reply),
+                        Ok((display, hidden)) => {
+                            capture_display(display, hidden, options, keys, reply);
+                        }
                         Err(error) => reply.send(Err(error)),
                     }
                     Ok(())
@@ -137,8 +141,9 @@ fn pixels(width: f64, height: f64, scale: f64) -> Option<PhysicalSize> {
     (!size.is_zero()).then_some(size)
 }
 
-/// The display of the options, or the main one, once the app may capture it.
-async fn named_display(options: &CaptureOptions) -> Result<DisplayInfo, DeviceError> {
+/// The display of the options, or the main one, once the app may capture it,
+/// and the windows that the app hides.
+async fn named_display(options: &CaptureOptions) -> Result<(DisplayInfo, Vec<u32>), DeviceError> {
     let id = options.display.clone();
     let display = on_ui_thread(move || {
         let mut displays = displays()?.into_iter();
@@ -152,52 +157,39 @@ async fn named_display(options: &CaptureOptions) -> Result<DisplayInfo, DeviceEr
     permissions::request(Permission::ScreenCapture)
         .await?
         .require(Permission::ScreenCapture)?;
-    Ok(display)
+    let hidden = on_ui_thread(|| Ok(hidden_windows::list())).await?;
+    Ok((display, hidden))
 }
 
-/// Finds ScreenCaptureKit's object for the display, and captures it.
+/// Captures the display without the app's `hidden` windows.
 fn capture_display(
     display: DisplayInfo,
+    hidden: Vec<u32>,
     options: CaptureOptions,
     keys: &'static FrameKeys,
     reply: Reply,
 ) {
-    let waiting = Cell::new(Some((display, options, reply)));
-    let found = RcBlock::new(
-        move |content: *mut SCShareableContent, error: *mut NSError| {
-            let Some((display, options, reply)) = waiting.take() else {
-                return;
+    let id = display.id().to_owned();
+    hidden_windows::filter(id, hidden.clone(), move |filter| match filter {
+        Ok(filter) => {
+            let source = Source::Display {
+                id: display.id().to_owned(),
+                hidden,
             };
-            // SAFETY: the system passes live objects or null.
-            let (content, error) = unsafe { (content.as_ref(), error.as_ref()) };
-            let Some(content) = content else {
-                return reply.send(Err(error.map_or(DeviceError::Unavailable, platform_error)));
-            };
-            // SAFETY: plain getters.
-            let found = unsafe {
-                let id = |display: u32| display.to_string();
-                let displays = content.displays();
-                displays
-                    .iter()
-                    .find(|found| id(found.displayID()) == display.id())
-            };
-            let Some(found) = found else {
-                return reply.send(Err(DeviceError::Unavailable));
-            };
-            // SAFETY: an initializer with live objects.
-            let filter = unsafe {
-                SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &found,
-                    &NSArray::new(),
-                )
-            };
-            start(&filter, display.size(), &options, keys, None, reply);
-        },
-    );
-    // SAFETY: the block takes what the method says, and may run on any thread
-    // because all it holds is `Send`.
-    unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&found) };
+            start(&filter, display.size(), &options, keys, source, reply);
+        }
+        Err(error) => reply.send(Err(error)),
+    });
+}
+
+/// Where the pictures of a stream come from.
+enum Source {
+    /// The user chose it, so what it shows is the user's doing.
+    Chosen(PickerUse),
+    Display {
+        id: String,
+        hidden: Vec<u32>,
+    },
 }
 
 /// The system's dialog, while it is open. There is one for the whole app.
@@ -300,7 +292,7 @@ fn capture_choice(filter: &SCContentFilter) {
     // SAFETY: plain getters, which came with the picker.
     let (area, scale) = unsafe { (filter.contentRect().size, filter.pointPixelScale()) };
     match pixels(area.width, area.height, scale.into()) {
-        Some(size) => start(filter, size, &options, keys, Some(active), reply),
+        Some(size) => start(filter, size, &options, keys, Source::Chosen(active), reply),
         None => reply.send(Err(DeviceError::Unavailable)),
     }
 }
@@ -414,7 +406,7 @@ fn start(
     size: PhysicalSize,
     options: &CaptureOptions,
     keys: &'static FrameKeys,
-    active: Option<PickerUse>,
+    source: Source,
     reply: Reply,
 ) {
     let output = Output::new();
@@ -422,7 +414,7 @@ fn start(
         has_pointer: options.has_pointer,
         frame_rate: options.frame_rate,
     };
-    let is_chosen = active.is_some();
+    let is_chosen = matches!(source, Source::Chosen(_));
     let receiver = Receiver::new(Ivars {
         output: output.clone(),
         keys,
@@ -431,6 +423,8 @@ fn start(
         stream: Mutex::default(),
         size: Mutex::new(size),
         is_resizing: Arc::default(),
+        filters_asked: AtomicUsize::new(0),
+        filters_taken: Arc::default(),
     });
     // SAFETY: an initializer with live objects.
     let stream = unsafe {
@@ -454,6 +448,17 @@ fn start(
         return reply.send(Err(platform_error(&error)));
     }
     *receiver.ivars().stream() = Some(Sent(stream.clone()));
+    let active = match source {
+        Source::Chosen(active) => Some(active),
+        Source::Display { id, hidden } => {
+            let receiver = Sent(receiver.clone());
+            post_to_ui_thread(move || {
+                let receiver = receiver;
+                hidden_windows::follow(id, hidden, &receiver.0);
+            });
+            None
+        }
+    };
     let running = Running {
         stream: Sent(stream.clone()),
         receiver: Sent(receiver),
@@ -487,6 +492,10 @@ struct Ivars {
     size: Mutex<PhysicalSize>,
     /// The system has yet to take the last size.
     is_resizing: Arc<AtomicBool>,
+    /// How often the windows that the app hides have changed, and the last
+    /// change that the system has taken. Pictures in between may show one.
+    filters_asked: AtomicUsize,
+    filters_taken: Arc<AtomicUsize>,
 }
 
 impl Ivars {
@@ -557,7 +566,16 @@ impl Receiver {
     }
 
     fn show(&self, sample: &CMSampleBuffer) {
-        let Ivars { output, keys, .. } = self.ivars();
+        let Ivars {
+            output,
+            keys,
+            filters_asked,
+            filters_taken,
+            ..
+        } = self.ivars();
+        if filters_taken.load(Ordering::Acquire) != filters_asked.load(Ordering::Acquire) {
+            return;
+        }
         // SAFETY: a plain getter of a buffer that lives through this call.
         let Some(about) = (unsafe { sample.sample_attachments_array(false) }) else {
             return;

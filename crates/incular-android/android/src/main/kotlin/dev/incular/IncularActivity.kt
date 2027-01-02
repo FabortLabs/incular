@@ -109,6 +109,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         if (savedInstanceState == null) sendIntent(intent)
+        else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) WebAuth.consume(this, intent)
         surfaceView.viewTreeObserver.addOnPreDrawListener(firstDraw)
         sendSettings(resources.configuration)
         settings.observe()
@@ -124,7 +125,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     /** Android repeats the intent when it restores the activity or opens it from the recent apps. */
     private fun sendIntent(intent: Intent) {
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) IncularNative.nativeIntent(intent)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 && !WebAuth.consume(this, intent)) IncularNative.nativeIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -461,6 +462,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        WebAuth.onResume(this)
         takeBack()
         if (isShown) {
             systemBars.restore()
@@ -473,7 +475,10 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (isShown) IncularNative.nativeWindowFocus(hasFocus)
-        if (hasFocus) SystemClipboard.check(applicationContext)
+        if (hasFocus) {
+            WebAuth.onResume(this)
+            SystemClipboard.check(applicationContext)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -493,6 +498,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onPause() {
         if (isShown) IncularNative.nativeLifecycle(LIFECYCLE_PAUSED)
+        WebAuth.onPause()
         super.onPause()
     }
 

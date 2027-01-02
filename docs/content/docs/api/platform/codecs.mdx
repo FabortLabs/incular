@@ -1,0 +1,297 @@
+---
+title: Codecs
+description: The system's video and audio encoders and decoders on every platform.
+icon: Film
+---
+
+`incular::codec` compresses and decompresses video and sound with what the
+system has, on the GPU's own unit where there is one (Windows decodes video on
+the CPU). Turn on the `codec`
+feature of `incular`.
+
+To play a file or an address, use the [video player](/docs/api/content/video) or
+the [audio player](/docs/api/content/audio) instead. They need none of this.
+
+| Call | Reads a stream of | Is a stream of |
+| --- | --- | --- |
+| `encode_video(options, frames)` | `VideoFrame`s | `Packet`s |
+| `decode_video(format, packets)` | `Packet`s | `VideoFrame`s |
+| `encode_audio(options, sound)` | `AudioBuffer`s | `Packet`s |
+| `decode_audio(format, packets)` | `Packet`s | `AudioBuffer`s |
+
+Any `Stream` will do: the frames of a [camera](/docs/api/platform/camera), a
+channel from the network, another codec, or `codec::from_iter` of a list.
+
+```rust
+use incular::codec::{self, VideoCodec};
+use incular::device::DeviceError;
+use incular::prelude::*;
+use incular::video::{PhysicalSize, RgbLayout, VideoFrame, VideoTexture, VideoView};
+use std::cell::OnceCell;
+use std::time::Duration;
+
+/// A second that gets lighter, compressed and decompressed.
+async fn dawn(screen: VideoTexture) -> Result<(), DeviceError> {
+    let frames = (0..30_u8).map(|index| {
+        let pixels = [index * 8, index * 8, 90, 255].repeat(64 * 64);
+        VideoFrame::from_rgb(RgbLayout::Rgba, PhysicalSize::new(64, 64), pixels)
+            .expect("four bytes for each pixel")
+            .with_timestamp(Duration::from_secs(1) * index.into() / 30)
+    });
+    let packets = codec::encode_video(VideoCodec::H264, codec::from_iter(frames));
+    let mut frames = codec::decode_video(VideoCodec::H264, packets);
+    while let Some(frame) = frames.try_next().await? {
+        screen.show(frame);
+    }
+    Ok(())
+}
+
+fn main() {
+    let screen = VideoTexture::new();
+    let problem = Signal::new(None);
+    let started = OnceCell::new();
+    let app = Application::new(move |context| {
+        started.get_or_init(|| {
+            let problem = problem.clone();
+            context.spawn_into(dawn(screen.clone()), move |result, _| {
+                if let Ok(Err(error)) = result {
+                    problem.set(Some(error.to_string()));
+                }
+            });
+        });
+        let page: Widget = match problem.get() {
+            Some(problem) => Text::new(problem).into(),
+            None => VideoView::new(&screen).into(),
+        };
+        Directionality::new(TextDirection::Ltr, page).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+- A stream works while it is read, on any thread. It takes no more from its input
+  than the codec has room for, so nothing piles up: a camera skips frames, and a
+  slow screen slows the decoder down.
+- Dropping a stream stops its codec and throws away what is inside. `finish()`
+  takes no more input and lets the rest come out, before the `None`.
+- What cannot be used is left out, and the stream goes on: a damaged packet, or a
+  frame that iOS refuses while the app is in the background. `lost()` counts it.
+- `None` means that all of it was there. If something was left out, an error
+  comes at the end in its place, so a loop with `?` never takes a part of a file
+  for the whole.
+- An error is the last item. One of the input comes out at the other end, after
+  what went in before it.
+
+## Which codecs there are
+
+```rust
+use incular::codec::{self, VideoCodec};
+use incular::device::DeviceError;
+
+/// The smallest video that this device can make.
+pub async fn best() -> Result<Option<VideoCodec>, DeviceError> {
+    for codec in [VideoCodec::Av1, VideoCodec::H265, VideoCodec::H264] {
+        if codec::can_encode(codec).await? {
+            return Ok(Some(codec));
+        }
+    }
+    Ok(None)
+}
+```
+
+| | |
+| --- | --- |
+| Video | `H264`, `H265`, `Vp8`, `Vp9`, `Av1` |
+| Sound | `Aac`, `Opus`, and to decode only `Mp3` and `Flac` |
+
+`can_decode` and `can_encode` take either. The answer depends on the system, the
+device and what its user installed. H.264 and AAC are nearly everywhere. Using a
+codec that is not there is `DeviceError::Unsupported`, and so are a very large
+video or an unusual sample rate that the codec does not take. `capabilities()` says at
+once whether the platform has codecs at all.
+
+## Making a video
+
+`encode_video` takes a `VideoCodec`, or `VideoOptions` with more:
+
+| `VideoOptions` | |
+| --- | --- |
+| `size(width, height)` | The size of the video in pixels: that of the first frame by default |
+| `bitrate(bits)` | Bits a second to aim for. The default suits the size: 5 million for 1280 by 720 in H.264 |
+| `frame_rate(frames)` | How many frames a second to expect: 30 by default |
+| `key_frame_interval(time)` | The longest time between two frames where a viewer can start: 2 seconds by default |
+
+```rust
+use incular::camera::Camera;
+use incular::codec::{self, VideoCodec};
+use incular::device::DeviceError;
+
+/// A little more than `most` bytes of what the camera sees, as an H.264 file.
+pub async fn film(camera: &Camera, most: usize) -> Result<Vec<u8>, DeviceError> {
+    let mut packets = codec::encode_video(VideoCodec::H264, camera.frames());
+    let mut file = Vec::new();
+    while let Some(packet) = packets.try_next().await? {
+        file.extend_from_slice(packet.data());
+        if file.len() > most {
+            // The last frames are still inside.
+            packets.finish();
+        }
+    }
+    Ok(file)
+}
+```
+
+- Frames of a phone lie sideways. The video is upright.
+- An odd last row or column is cut off.
+- Some encoders leave a frame out when they cannot keep up.
+- Every video is SDR with 8 bits a sample.
+- The video keeps its size and its colors, as files need it. A frame of another
+  size, as from a camera with digital zoom, is scaled to fit. If its shape is
+  another, there is black beside it. Start another `encode_video` to change the
+  size of a call.
+- `VideoEncoder::request_key_frame` makes the next frame one, for a viewer who
+  joins or lost a packet. `Packet::is_key` tells them apart.
+- H.264 and H.265 packets are in Annex B form with their headers in front of
+  every key frame. Written one after the other they are a file that players
+  such as VLC open. The other codecs' packets are as WebM and MP4 hold them.
+- There is no MP4 or WebM writer yet.
+
+## Reading a video
+
+A `VideoCodec` is enough for a stream that has its own headers, like the packets
+above. For the packets of an MP4 or Matroska file, hand over what the file keeps
+beside them:
+
+```rust
+use incular::codec::{self, Packet, VideoCodec, VideoDecoder, VideoFormat};
+use std::time::Duration;
+
+/// `avcc` is the `avcC` box, and each sample has its time in milliseconds.
+pub fn read(avcc: Vec<u8>, samples: Vec<(Vec<u8>, u64)>) -> VideoDecoder {
+    let format = VideoFormat::new(VideoCodec::H264).description(avcc);
+    let packets = samples
+        .into_iter()
+        .map(|(data, time)| Packet::new(data, Duration::from_millis(time)));
+    codec::decode_video(format, codec::from_iter(packets))
+}
+```
+
+- Packets come in the order of the file, one frame each. Frames come in the
+  order in which they are shown, with the times of their packets.
+- H.264 and H.265 headers may also come in a packet of their own, as phones and
+  RTP send them.
+- What comes before the first key frame is skipped. A viewer may join in the
+  middle.
+- The size may change at a key frame.
+- A damaged packet does not end the video. It goes on at the next key frame, and
+  `VideoDecoder::lost` grows: in a call, ask the sender for a key frame then.
+- Let go of each frame soon. Some decoders have only a few buffers.
+
+`AudioFormat` has a `description` too: the `AudioSpecificConfig` of AAC, the
+`OpusHead` of Opus, and the start of a FLAC file up to its first frame. AAC needs
+none if each packet has an ADTS header, Opus none for one or two channels, and
+MP3 never one.
+
+## Sound
+
+An `AudioBuffer` holds samples from -1 to 1, those of all channels for one moment
+next to each other. Buffers may have any length.
+
+```rust
+use incular::codec::{self, AudioBuffer, AudioCodec, AudioOptions, from_iter};
+use incular::device::DeviceError;
+
+/// One channel at 48000 samples a second, as an AAC file.
+pub async fn compress(samples: Vec<f32>) -> Result<Vec<u8>, DeviceError> {
+    let options = AudioOptions::new(AudioCodec::Aac).bitrate(96_000);
+    let sound = AudioBuffer::new(samples, 48_000, 1);
+    let mut packets = codec::encode_audio(options, from_iter(sound));
+    let mut file = Vec::new();
+    while let Some(packet) = packets.try_next().await? {
+        file.extend_from_slice(packet.data());
+    }
+    Ok(file)
+}
+```
+
+- A gap in the timestamps, as when a microphone was muted, stays one: up to a
+  second is filled with silence, and after a longer one the packets go on at the
+  later time. Buffers whose timestamps do not grow follow each other.
+- A decoder follows a stream whose sample rate or channels change, so look at
+  each `AudioBuffer`. It leaves damaged packets out, and `AudioDecoder::lost`
+  counts them.
+- Encoders take one or two channels: AAC at the usual rates, and Opus at 48000,
+  24000, 16000, 12000 or 8000 samples a second. Opus is always decoded at 48000.
+- AAC packets have an ADTS header each, so written one after the other they are
+  a file that players open.
+- Both start with a few milliseconds of silence that they need.
+
+## What each system does
+
+| System | Through |
+| --- | --- |
+| Android 8 and later | MediaCodec |
+| iOS 16 and later, macOS | VideoToolbox and AudioToolbox |
+| Windows | Media Foundation |
+| Linux | GStreamer 1.x, installed by the user |
+| Web | WebCodecs |
+
+- **Android** encodes AV1 and H.265 only on some devices, and Opus from Android
+  10 on. A device may refuse to decode video with 10 bits a sample.
+- **iOS and macOS** encode H.264 and H.265, and have no VP8. VP9 and AV1 are
+  decoded where the chip or the system can. On iOS, video that is read or made
+  while the app is in the background skips frames until it is back, and counts
+  as incomplete.
+- **Windows** gets some codecs from the Microsoft Store, such as H.265 and AV1.
+  It encodes AAC at 44100 and 48000 samples a second, and no Opus. FLAC
+  cannot be decoded there yet. Decoded frames are in CPU memory.
+- **Linux** applications build without GStreamer. It is loaded when a codec is
+  first asked for, and `can_decode` and `can_encode` answer `false` without it.
+  On Debian and Ubuntu:
+  - `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good` for Opus, VP8,
+    VP9, MP3 and FLAC
+  - `gstreamer1.0-libav` to decode H.264, H.265 and AAC, and to encode AAC
+  - `gstreamer1.0-plugins-ugly` to encode H.264
+  - `gstreamer1.0-plugins-bad` for AV1, to encode H.265, and for the GPU's units
+- **Browsers** differ in their codecs, and older ones have no WebCodecs. They
+  want HTTPS or `localhost`.
+
+## Testing
+
+`TestCodecs` are the only codecs there are until they are dropped. They compress
+nothing, so what comes out is what went in. `TestCodecs::only` has a few of them,
+for the way your app does without the others.
+
+```rust
+use incular::codec::{self, AudioCodec, TestCodecs, VideoCodec};
+use incular::device::DeviceError;
+use incular::video::{PhysicalSize, RgbLayout, VideoFrame};
+
+pub async fn can_film() -> bool {
+    codec::can_encode(VideoCodec::H264).await.unwrap_or(false)
+}
+
+#[tokio::test]
+async fn a_frame_comes_back() {
+    let _codecs = TestCodecs::new();
+    let red = [255, 0, 0, 255].repeat(4);
+    let frame = VideoFrame::from_rgb(RgbLayout::Rgba, PhysicalSize::new(2, 2), red).unwrap();
+    let packets = codec::encode_video(VideoCodec::H264, codec::from_iter([frame]));
+    let mut frames = codec::decode_video(VideoCodec::H264, packets);
+    let frame = frames.try_next().await.unwrap().unwrap();
+    assert_eq!(frame.read().await.unwrap().to_rgba()[..4], [255, 0, 0, 255]);
+}
+
+#[tokio::test]
+async fn devices_without_an_encoder() {
+    let _codecs = TestCodecs::only([AudioCodec::Aac.into()]);
+    assert!(!can_film().await);
+}
+
+#[tokio::test]
+async fn the_encoder_is_taken() {
+    let _busy = codec::fake(|request| request.fail(DeviceError::Busy));
+    assert!(!can_film().await);
+}
+```

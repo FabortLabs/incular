@@ -104,7 +104,10 @@ impl DesktopHost {
         let Some(shared) = self.shared_gpu.take() else {
             return;
         };
-        incular_core::console_error!("Incular lost the GPU device and makes a new one");
+        incular_core::FlutterError::report_unhandled(
+            "incular-desktop",
+            "Incular lost the GPU device and makes a new one",
+        );
         self.gpu_recovery
             .begin(!shared.is_software(), Instant::now());
         // Popup windows come back with their owner's next frame.
@@ -189,7 +192,10 @@ impl DesktopHost {
             drop(renderer);
             self.give_up_gpu();
             if self.gpu_recovery.failures == 0 {
-                incular_core::console_error!("Incular has no new GPU device yet: {problem}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular has no new GPU device yet: {problem}"),
+                );
             }
             self.gpu_recovery.pending = true;
             self.gpu_recovery.note_failure(Instant::now());
@@ -208,7 +214,10 @@ impl DesktopHost {
             Ok(renderer) => renderer,
             Err(error) => {
                 // A device without this window's kind of surface.
-                incular_core::console_error!("Incular renderer initialization failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 let _ = self.application.close_window(window.id);
                 return None;
             }

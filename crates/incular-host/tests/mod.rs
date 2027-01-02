@@ -6,6 +6,8 @@
 mod compositor;
 #[path = "gpu_recovery.rs"]
 mod gpu_recovery;
+#[path = "hidden_trim.rs"]
+mod hidden_trim;
 #[path = "platform_views.rs"]
 mod platform_views;
 #[path = "presentation_retry.rs"]

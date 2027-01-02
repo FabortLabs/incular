@@ -164,7 +164,7 @@ fn set_taskbar_state(
     Ok(())
 }
 
-struct ComUninitializeGuard;
+pub(crate) struct ComUninitializeGuard;
 
 impl Drop for ComUninitializeGuard {
     fn drop(&mut self) {
@@ -174,12 +174,12 @@ impl Drop for ComUninitializeGuard {
     }
 }
 
-struct OwnedTaskbarIcon {
-    handle: windows::Win32::UI::WindowsAndMessaging::HICON,
+pub(crate) struct OwnedTaskbarIcon {
+    pub(crate) handle: windows::Win32::UI::WindowsAndMessaging::HICON,
 }
 
 impl OwnedTaskbarIcon {
-    fn new(icon: &WindowIcon) -> Result<Self, ApplicationShellError> {
+    pub(crate) fn new(icon: &WindowIcon) -> Result<Self, ApplicationShellError> {
         use windows::Win32::UI::WindowsAndMessaging::CreateIcon;
 
         let mut bgra = icon.rgba().to_vec();

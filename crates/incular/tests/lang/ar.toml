@@ -1,0 +1,9 @@
+title = "لا داعي للذعر"
+greeting = "مرحبًا {name}"
+transfer = "من {from} إلى {to}"
+rank = "{rank, number}"
+invited = "{host} {guests, number}"
+type = "النوع"
+
+[cart]
+items = "{count, number}"

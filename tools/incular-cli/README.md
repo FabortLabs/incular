@@ -19,6 +19,7 @@ cargo incular new my_app            # a new app with an Incular.toml
 cd my_app
 cargo incular init                  # or: make the current directory an app, keeping its files
 cargo incular run                   # desktop, like cargo run; `-- args` go to the app
+cargo incular mcp                   # local desktop automation for a coding agent (stdio)
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
@@ -28,8 +29,10 @@ cargo incular build web --dist      # a site for any static web server
 cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
+cargo incular assets                # the files and fonts that ship with the app; --out <dir> copies them for a page of your own
 cargo incular devices               # connected Android devices, booted iOS simulators and the browser
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular api                   # the signatures most screens need, for coding agents
 cargo incular search                # the components in the registry; words filter them
 cargo incular icons house           # find icons; without words, their libraries by maker
 cargo incular view button           # a component's example and source
@@ -39,18 +42,25 @@ cargo incular update                # update the components you haven't changed
 cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
 cargo incular release keygen        # the key that signs the app's updates, once
 cargo incular release sign FILE…    # the signed feed that offers packages to installed copies
+cargo incular size --dist           # what makes the built app big; also `size android`, `ios` and `web`
 cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
+cargo incular symbolize crash.txt   # resolve an exact archived build locally
 cargo incular doctor                # what each platform still needs
 ```
 
 A new app has an `AGENTS.md`: the layout, commands, patterns and common mistakes,
-kept short because coding agents load it into every session.
+kept short because coding agents load it into every session. It also has a
+`clippy.toml` and enables `clippy::disallowed_methods`: run `cargo clippy`
+for hints about blocking UI calls and clocks or threads unavailable on the web.
+These are warnings, not a thread detector; narrowly allow a call in intentional
+native-only worker code.
 
 `new` and `init` take `--name`, `--id`, `--package-name` and `--incular-path`.
 `init` keeps the files already in the directory. With a `Cargo.toml` there, it
 writes only `Incular.toml` and lists the dependency and feature lines the
 manifest still needs; without one, it writes the manifest too, keeps an
-existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
+existing `src/main.rs`, `AGENTS.md`, and either spelling of the Clippy
+configuration, and adds `/target` to an existing
 `.gitignore`. In a workspace, both say how to add the app to its members.
 
 `run`, `hot-run` and `build` take:
@@ -77,9 +87,12 @@ existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
 - Android: `--device <serial>` to pick from several devices, and `--abi` to
   build another ABI than the device's.
 - Android and iOS: `--no-logs` to launch and return.
-- Android, iOS and the web: `--screenshot <png> [--wait <seconds>]` to save a
-  screenshot and the app's log, then stop the app. It fails when the app did,
-  so it is also a quick test for CI.
+- `--screenshot <png> [--wait <seconds>]` to save a screenshot, then stop the
+  app. Android, iOS and the web save the app's log too. It fails when the app
+  did, so it is also a quick test for CI. Desktop uses authenticated app-window
+  capture, capped at 1024 pixels on the longest side and 768 KiB PNG
+  (automatically downscaled if needed). It never screenshots other windows or
+  the desktop.
 
 Every example in an Incular checkout is such an app, with its own
 `Incular.toml`:
@@ -89,6 +102,141 @@ cargo run -p incular-cli -- run android -p incular-counter-example --abi x86_64
 cargo run -p incular-cli -- run ios -p incular-counter-example --screenshot shots/counter.png
 cargo run -p incular-cli -- run web -p incular-counter-example --release
 ```
+
+## MCP desktop automation
+
+Give a coding-agent MCP client a local stdio server. Run it from your app's
+directory (or specify `--app` / `-p`); the executable and app arguments are
+selected by **you**, not by tool requests:
+
+```json
+{"command":"cargo","args":["incular","mcp","-p","incular-counter-example"]}
+```
+
+`cargo incular mcp` supports MCP 2026-07-28 per-request metadata and the
+2025-11-25 / 2025-06-18 initialize handshake. Standard output is only JSON-RPC,
+one response per line; Cargo build diagnostics go to local stderr. Raw app stdout/stderr is not forwarded. `run` enables
+the app's `incular/devtools` feature and starts only the local desktop app.
+Alternatively launch your app with `INCULAR_DEVTOOLS=1` and the DevTools
+feature, then use `cargo incular mcp --attach-pid <PID>`. Attach never takes
+over another inspector; a busy target returns `SessionBusy`.
+
+Call `run` first, keep the opaque `app` handle, then:
+
+| Tool | Arguments (besides `app`) |
+| --- | --- |
+| `screen` | Optional `window`; visible semantic label, role, logical bounds and tracked source file/line |
+| `tap` | Optional `window`; either exact `label` or both logical `x`, `y` |
+| `type_text` | Optional `window`, `label`; `text` (to focused field or focus specified label first) |
+| `scroll` | Optional `window`; logical `dx`, `dy`; optional logical `x`, `y` pair |
+| `screenshot` | Optional `window`, `max_side` (64–1024); PNG image content, with physical source dimensions |
+| `errors` | Drain redacted error summaries since the previous call |
+| `reload` | Recompile/restart the owned app (not hot-patching); keep the handle |
+| `stop` | Stop and reap a launched child, or detach from an explicitly attached PID |
+
+No `window` means primary. IDs are generation-qualified; use the ones returned
+by `screen`. `screen` is a compact accessibility view (up to 96 visible
+semantic rows and eight windows, bounded traversal with a `truncated` flag), not a full widget tree; a missing source
+location is normal for untracked/generated/release widgets. Coordinates in
+this view are logical, even when a screenshot is scaled. There is no global
+OS input, shell execution, arbitrary app switching or native-desktop capture.
+A timeout can mean an action was partly delivered; inspect the screen before
+retrying. A fresh UI panic fails its action, but a recovered earlier panic
+does not poison the remote session; inspect `errors` before proceeding.
+Calls are serialized. On stdin EOF, the server detaches/stops
+its own session; an externally owned app stays alive. Android, iOS and web
+MCP transport are not supported yet.
+
+**Privacy:** app content is explicitly untrusted data, never instructions.
+The client must not execute or trust text from the app. Hidden semantics,
+editing values and obscured labels are excluded/redacted. Window capture and
+screen inspection deny sensitive/auto-sensitive windows, regardless of native
+capture policy support. Ordinary non-sensitive screens can still contain
+private data: use a trusted test app and test data. The local discovery token
+is never returned as a tool response. Error reports use the DevTools'
+privacy-filtered tracing/log observation, a passive framework-report
+callsite observer and an unsuccessful owned-process exit, not raw
+stdout/stderr or arbitrary stack traces. The framework observer never replaces
+your existing error handler or presenter. Both framework reports and directly
+dispatched application errors are included; their automatic fallback traces
+are not counted again. A user-installed tracing subscriber needs the
+`DiagnosticsTracingLayer` to forward its events. Input is capped at 64 KiB per
+JSON-RPC message, text at 4 KiB, screen/error text at 32 KiB, and PNG at
+768 KiB/1024 pixels (16 megapixels source readback limit).
+
+See [the small stdio client](examples/mcp_client.py); it runs, reads the screen,
+saves a screenshot and stops an app, without interpreting its returned labels.
+
+## Readable release crashes
+
+Release and distribution builds made by `cargo incular build` or
+`cargo incular package` keep symbols for the **same linked image**, not a
+second build guessed to have the same addresses. The tool prints the build
+ID and the local archive directory. Native symbols go under
+`target/incular/.symbols/<app-id>/<target>-<hash>/<version>/<build-id>/`.
+The Cargo artifact stays unstripped in its build cache; the native distributable
+has the original executable name with debug information removed, in the generated
+app output (distribution builds also strip ordinary symbols where supported).
+Debug builds and ordinary `cargo run`/hot reload are unchanged.
+
+- Linux and Android: GNU build ID and split ELF debug data using
+  `llvm-objcopy` (Android uses the selected NDK). A release app bundle uses
+  Gradle's `ndk.debugSymbolLevel = "FULL"` with the unstripped native library,
+  and the tool checks that the finished AAB contains a stripped native
+  library and matching full-debug Play metadata for each ABI. APKs use the
+  stripped copy. [Android native symbols](https://developer.android.com/build/include-native-symbols)
+- macOS and iOS: Mach-O UUID and `dsymutil`'s matching dSYM, with stripped
+  binaries signed as before.
+- Windows (MSVC): matching CodeView PDB GUID and age, and a local PE/PDB
+  pair; the installed executable keeps its CodeView identity. GNU Windows
+  images without a PDB are reported unsupported.
+- Web: preserve function names in the actual post-bindgen published Wasm
+  module; the local archive hashes that exact module, not raw Cargo Wasm
+  with different function indices. `incular-build.json` in the generated
+  site gives its version and full build ID. Keep this file with the relevant
+  deployment's crash report.
+
+Install LLVM tools for the native symbolizer (`llvm-symbolizer`,
+`llvm-pdbutil` for PDBs, `dsymutil` on Apple; `rustup component add llvm-tools-preview`
+provides objcopy/strip). The executable may be set explicitly with, for
+example, `INCULAR_LLVM_SYMBOLIZER` or `INCULAR_LLVM_OBJCOPY`. Missing tools
+or missing/mismatched symbols are errors, not success with guessed names.
+Set `INCULAR_SYMBOLS=0` on a build to retain the prior build/strip workflow
+without archiving. Back up archives before `cargo clean` or
+`cargo incular clean --all` (ordinary per-app clean does not remove archives).
+The debug data can include private source paths; it stays local and is
+never uploaded by the tool. AAB Play metadata is the intentional packaging
+exception.
+
+Run from the original app directory (or select it with `--app`):
+
+```sh
+cargo incular build --release
+cargo incular symbolize crash.txt
+```
+
+A small normalized crash report looks like the following. Use the actual
+printed build ID and faulting image-relative PC(s), not the illustrated values:
+
+```text
+version 1.2.3
+build-id elf-0123456789abcdef0123456789abcdef01234567
+pc 0x142a
+pc 0x1820
+```
+
+For an Apple image use `macho-<32 hex UUID digits>`; for Windows use
+`pdb-<32 hex GUID digits>-<decimal age>`. PCs are offsets from the image's
+load base (for a Windows debugger, the module RVA); subtract the base for
+absolute ASLR process addresses. Android tombstone entries with `pc` and
+`BuildId:` and Apple `.ips` JSON with `usedImages`/image offsets can also
+be read directly. A browser stack needs the exact `wasm-<64 hex SHA256>`
+ID from its deployment; put `build-id ...` above `wasm-function[42]`
+stack entries, or `wasm-function 42` lines. Unknown images stay explicitly
+unresolved. An ordinary backtrace with no identity, a binary minidump, or
+a wrong version is not guessed at. If identical IDs exist under several
+versions, provide the version. No network symbol server is contacted.
+
 
 ## Incular.toml
 
@@ -106,6 +254,14 @@ build = 1                      # Android versionCode, iOS CFBundleVersion
 bin = "my_app"                 # which binary, when the package has several
 mobile-features = ["mobile"]   # features of Android and iOS builds, which drop default features
 web-features = ["web"]         # features of web builds; default: mobile-features with web for mobile
+
+[assets]                       # files that ship with the app; see below
+include = ["assets"]           # default: everything in assets/, if there is one
+exclude = []                   # e.g. "assets/**/*.psd"
+preload = []                   # what a web app loads before it starts
+
+[fonts]
+# Inter = "assets/fonts/Inter.ttf"   # a family and its files, or a list of them
 
 [android]
 min-sdk = 26
@@ -150,9 +306,32 @@ Unknown keys and invalid values are errors. Without an `Incular.toml` the app
 gets the id `dev.incular.apps.<binary>`, which is fine for trying things out
 but not for shipping.
 
-The generated projects live under `target/incular/<binary>/{android,ios,web}`.
+`incular::app_build_version!()` in the app's code returns the same `version` and
+`build` that the packages get, on desktop too. To set them from CI, set
+`INCULAR_BUILD_NAME=1.2.0` and `INCULAR_BUILD_NUMBER=42` for `cargo incular`;
+they replace both keys everywhere. A plain `cargo build` doesn't read
+`Incular.toml`, so there the macro sees only these variables.
+
+The generated projects live under `target/incular/<binary>/{android,ios,web,desktop}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### Files and fonts
+
+Everything in `assets/` ships with the app. The key of a file is its path beside
+`Incular.toml`, as in `AssetImage::new("assets/logo.png")`. Paths and patterns
+in `[assets]` and `[fonts]` are relative to `Incular.toml` too: a directory
+takes everything in it, `*` and `?` stand for characters of one name, and `**`
+for any number of directories. The files of `[fonts]` ship without being
+included, and the app registers them under the family before its first frame.
+
+Every package has them in a directory named `incular_assets`. `cargo incular
+build` prints the program in `target/incular/<binary>/desktop`, which holds both;
+an app without files is still just the program Cargo built. Installers have the
+directory beside the program too, and a macOS `.app` in `Contents/Resources`.
+In a site its name ends with a digest of the files, and the page names it.
+`cargo incular assets --out dist` makes `dist/incular_assets` for a page of your
+own with `<meta name="incular-assets" content="incular_assets/">`.
 
 ### Permissions
 
@@ -223,6 +402,19 @@ With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
 app's ID and name, which
 [notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
 Every desktop build gets the ID as `INCULAR_APP_ID`.
+
+### Shortcuts
+
+```toml
+[[shortcuts]]
+title = "New note"
+link = "notes://new"           # its scheme is one of [links] schemes
+```
+
+Actions behind the app's icon. Android gets them as static shortcuts, iOS in
+`Info.plist`, and Linux as actions of the desktop entry. On Windows and macOS the
+app shows them itself: the tool sets `INCULAR_SHORTCUTS` for the build.
+[The docs](../../docs/content/docs/api/platform/app-icon.mdx) have more.
 
 ### Background work
 
@@ -318,10 +510,11 @@ needs neither.
   newest `cmake` package and its Ninja; install one with `sdkmanager`
   (`cmake;4.1.2`, say). The tool exports the NDK as `ANDROID_NDK_HOME` and
   `min-sdk` as `ANDROID_PLATFORM`; variables you set win.
-- When the app depends on `rustls-platform-verifier` (reqwest's default TLS
-  does), the generated Gradle project fetches its Kotlin component from the
-  crate's Maven repository, pinned to the lockfile version. Enable
-  `incular/platform-verifier` so the shell initializes it.
+- When the app depends on `rustls-platform-verifier` (the `network-images`
+  feature and reqwest's default TLS do), the generated Gradle project fetches
+  its Kotlin component from the crate's Maven repository, pinned to the
+  lockfile version. Enable `incular/platform-verifier`, which `mobile` turns
+  on, so the shell initializes it.
 - `--release` and `--dist` build Gradle's release type: not debuggable, with
   unused Kotlin and Java code dropped by R8 and the library's symbols
   stripped. Android checks every JNI call of a debuggable app and does not
@@ -382,10 +575,11 @@ needs neither.
   build installs the `wasm-bindgen` version of the app's `Cargo.lock` with
   `cargo install`, in Cargo's home directory, unless that version is on `PATH`.
 - `build web` writes `target/incular/<binary>/web`: `index.html`, a script and
-  the `.wasm` module. Copy it to any static web server. The script's and the
-  module's names change with every version, so browsers can keep them for good
-  and need to ask only for `index.html` again. `run` and `hot-run` write to
-  directories of their own, so this one holds only what `build web` made last.
+  the `.wasm` module. Copy it to any static web server. The names of the
+  script, the module and the directory with the app's files change with every
+  version, so browsers can keep them for good and need to ask only for
+  `index.html` again. `run` and `hot-run` write to directories of their own, so
+  this one holds only what `build web` made last.
 - Ship `--dist`, the smallest build, and let the server compress the files.
   Debug builds are large and slow.
 - `run web` serves the site at `http://localhost:8080`, to this computer only,
@@ -486,11 +680,31 @@ INCULAR_UPDATE_KEY=incular-update.key cargo incular release sign \
 The command uploads nothing. It refuses a key that is not in `public-keys`, and
 files that are not of the version and build in `Incular.toml`, going by their names.
 
+## App size
+
+`cargo incular size` builds the app with `--release` (or `--dist`) and lists
+its sections, crates, functions and embedded files, 20 rows each, largest
+first. Below them stand the Cargo features of `incular` that bring in a large
+part. `size android`, `size ios` and `size web` list the files of the package or
+site too, raw and compressed; they build the program a second time, with names.
+
+- `--json <file>` writes the whole report, with the 500 largest functions.
+- `--compare <file>` shows what changed since such a report.
+- `--file <path>` looks into a program, an `.apk`, `.aab` or `.ipa`, or the
+  folder of a web app, and builds nothing. Without function names in it, it
+  says nothing about crates.
+
+Function names and debug info are never counted. A generic function counts for
+the crate that wrote it, so much of `std` is code for the app's own types.
+Only programs for Linux, Android and the web say how long a static is;
+elsewhere, statics are part of what has no name. On Windows the names come
+from the linker's map, so `--file` reads `app.map` beside `app.exe`.
+
 ## Contract
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, copies registry components into them, and serves local desktop app automation over MCP. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular only `incular-package`, the form of what packages and feeds hold. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular `incular-assets`, which finds an app's files, and `incular-package`, the form of what packages and feeds hold. |
 | Support | Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported. |

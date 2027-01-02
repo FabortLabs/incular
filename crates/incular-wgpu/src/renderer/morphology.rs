@@ -1,11 +1,89 @@
 //! Retained color extrema filters. The source and both passes share the
 //! target's device pixel grid; no bilinear interpolation enters the extrema.
 
+use super::effect_damage::{PassScissors, Update};
 use super::*;
 use incular_painting::MorphologyOp;
 
 const DILATE: u32 = 10;
 const ERODE: u32 = 11;
+
+/// The previous result is retained, not its scratch. Walk from the
+/// changed source texels out to the affected output and then backwards
+/// through every vertical tap to the horizontal scratch rows it needs.
+#[derive(Clone, Copy)]
+struct MorphologyPatch {
+    update: Update,
+    output: PixelRect,
+    horizontal: Option<PixelRect>,
+}
+
+fn morphology_patch(
+    update: Update,
+    extent: (u32, u32),
+    source_size: [u32; 2],
+    source_origin: [f32; 2],
+    radii: [u32; 2],
+) -> Option<MorphologyPatch> {
+    // The shader loads integer device pixels, not interpolated samples.
+    // Only use the proof for an unambiguous exactly represented origin.
+    // Keep sums of origin, output coordinate and radius comfortably
+    // inside the integer-exact range of the shader's f32 coordinates.
+    if source_origin
+        .iter()
+        .any(|v| !v.is_finite() || v.fract() != 0. || v.abs() > 1_048_576.)
+        || radii.iter().any(|&r| r > 1_048_576)
+    {
+        return None;
+    }
+    let [dx, dy] = source_origin.map(|v| v as i64);
+    let [rx, ry] = radii.map(i64::from);
+    let damage = update.damage;
+    let clip = |start: i64, end: i64, extent: u32| {
+        let start = start.clamp(0, i64::from(extent)) as u32;
+        let end = end.clamp(0, i64::from(extent)) as u32;
+        (end > start).then_some((start, end.saturating_sub(start)))
+    };
+    let (x, width) = clip(
+        i64::from(damage.x) + dx - rx,
+        i64::from(damage.right()) + dx + rx,
+        extent.0,
+    )?;
+    let (y, height) = clip(
+        i64::from(damage.y) + dy - ry,
+        i64::from(damage.bottom()) + dy + ry,
+        extent.1,
+    )?;
+    let output = PixelRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    // Avoid a retained load when almost the entire output needs replacing.
+    if output.area().saturating_mul(4) > u64::from(extent.0) * u64::from(extent.1) * 3 {
+        return None;
+    }
+    let horizontal = if radii[0] != 0 && radii[1] != 0 {
+        let (y, height) = clip(
+            i64::from(output.y) - dy - ry,
+            i64::from(output.bottom()) - dy + ry,
+            source_size[1],
+        )?;
+        Some(PixelRect {
+            y,
+            height,
+            ..output
+        })
+    } else {
+        None
+    };
+    Some(MorphologyPatch {
+        update,
+        output,
+        horizontal,
+    })
+}
 
 impl WgpuRenderer {
     pub(super) fn lower_morphology_group(
@@ -186,20 +264,48 @@ impl WgpuRenderer {
             0,
         ];
         let source_revision = self.offscreen_cache[&layer].revision;
-        if let Some(entry) = self.effect_cache.get_mut(&layer)
+        let compatible = self.effect_cache.get(&layer).is_some_and(|entry| {
+            entry.backdrop_signature.is_none()
+                && entry.width == width
+                && entry.height == height
+                && entry.scale_factor_bits == scale.to_bits()
+                && entry.matrix_bits == matrix_bits
+                && entry.stage_bits == stage_bits
+                && entry.target.format == self.window_gpu.config.format
+                && entry.device_generation == self.device_generation
+        });
+        if compatible
+            && let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == source_revision
-            && entry.width == width
-            && entry.height == height
-            && entry.scale_factor_bits == scale.to_bits()
-            && entry.matrix_bits == matrix_bits
-            && entry.stage_bits == stage_bits
-            && entry.target.format == self.window_gpu.config.format
-            && entry.device_generation == self.device_generation
         {
             entry.last_used_frame = self.counters.frames;
             self.counters.effect_stage_cache_hits += 1;
         } else {
-            if let Some(previous) = self.effect_cache.remove(&layer) {
+            // Projected results require a second reconstruction pass on
+            // another grid. Keep the full recompute when its dependency
+            // footprint isn't the axis-aligned effect grid.
+            let footprint = sampling
+                .is_none()
+                .then(|| self.offscreen_cache[&layer].footprint.clone())
+                .flatten();
+            let origin = relative.map(|v| -(v as f32));
+            let patch = if compatible {
+                self.effect_update(layer, footprint.as_ref())
+                    .and_then(|update| {
+                        morphology_patch(
+                            update,
+                            (filter_width, filter_height),
+                            source_size,
+                            origin,
+                            radii,
+                        )
+                    })
+            } else {
+                None
+            };
+            if patch.is_none()
+                && let Some(previous) = self.effect_cache.remove(&layer)
+            {
                 self.remove_effect_cache_bytes(previous.bytes);
                 self.offscreen_target_pool.recycle(previous.target);
             }
@@ -207,9 +313,10 @@ impl WgpuRenderer {
             let filtered = self.render_morphology_texture(
                 &source_target,
                 (filter_width, filter_height),
-                relative.map(|v| -(v as f32)),
+                origin,
                 radii,
                 op,
+                patch,
             )?;
             let target = if let Some(sampling) = sampling {
                 let target = self.take_effect_temp(width, height);
@@ -246,7 +353,7 @@ impl WgpuRenderer {
                     downsample_factor: 1,
                     revision: next_texture_revision(),
                     backdrop_signature: None,
-                    footprint: None,
+                    footprint,
                 },
             );
             self.add_effect_cache_bytes(bytes);
@@ -273,15 +380,51 @@ impl WgpuRenderer {
         source_origin: [f32; 2],
         filter: incular_painting::Morphology,
         device_from_local: Transform,
+        update: Option<Update>,
     ) -> Result<OffscreenTarget, RendererError> {
         let (stage, projection) = filter.raster_space(device_from_local);
         let reach = filter.mapped_radii(stage);
         let radii = [reach.x.round() as u32, reach.y.round() as u32];
         let Some((projection, inverse)) = projection.and_then(|p| Some((p, p.inverse()?))) else {
-            return self.render_morphology_texture(source, extent, source_origin, radii, filter.op);
+            // A single-stage backdrop chain has a full capture in the
+            // same grid. A shifted/shared crop or projection needs the
+            // original complete rendering.
+            let patch = update
+                .filter(|u| {
+                    source_origin == [0.; 2]
+                        && (source.width, source.height) == extent
+                        && self.effect_cache.get(&u.layer).is_some_and(|entry| {
+                            (entry.width, entry.height) == extent
+                                && entry.target.format == self.window_gpu.config.format
+                        })
+                })
+                .and_then(|u| {
+                    morphology_patch(
+                        u,
+                        extent,
+                        [source.width, source.height],
+                        source_origin,
+                        radii,
+                    )
+                });
+            return self.render_morphology_texture(
+                source,
+                extent,
+                source_origin,
+                radii,
+                filter.op,
+                patch,
+            );
         };
         if radii == [0; 2] {
-            return self.render_morphology_texture(source, extent, source_origin, radii, filter.op);
+            return self.render_morphology_texture(
+                source,
+                extent,
+                source_origin,
+                radii,
+                filter.op,
+                None,
+            );
         }
         // Unlike a subtree, earlier backdrop pixels have already been
         // rendered in target space. Map them to the axis-aligned filter
@@ -315,8 +458,14 @@ impl WgpuRenderer {
             self.recycle_effect_temp(input);
             return Err(error);
         }
-        let filtered =
-            self.render_morphology_texture(&input, (width, height), [0.; 2], radii, filter.op);
+        let filtered = self.render_morphology_texture(
+            &input,
+            (width, height),
+            [0.; 2],
+            radii,
+            filter.op,
+            None,
+        );
         self.recycle_effect_temp(input);
         let filtered = filtered?;
         let output = self.take_effect_temp(extent.0, extent.1);
@@ -332,25 +481,35 @@ impl WgpuRenderer {
 
     /// Filters a positioned premultiplied source into a device-aligned
     /// destination grid. Both backdrop and subtree effects use these passes.
-    pub(super) fn render_morphology_texture(
+    fn render_morphology_texture(
         &mut self,
         source_target: &OffscreenTarget,
         extent: (u32, u32),
         source_origin: [f32; 2],
         radii: [u32; 2],
         op: MorphologyOp,
+        patch: Option<MorphologyPatch>,
     ) -> Result<OffscreenTarget, RendererError> {
         let (filter_width, filter_height) = extent;
         let mode = match op {
             MorphologyOp::Dilate => DILATE,
             MorphologyOp::Erode => ERODE,
         };
-        let filtered = self.take_effect_temp(filter_width, filter_height);
+        let filtered = if let Some(patch) = patch {
+            self.take_update_target(patch.update)
+        } else {
+            self.take_effect_temp(filter_width, filter_height)
+        };
         let mut passes = self.begin_effect_passes();
         let mut intermediate = None;
         let [dx, dy] = source_origin;
         let result = if radii[0] != 0 && radii[1] != 0 {
             let first = self.take_effect_temp(filter_width, source_target.height);
+            passes.scissor = patch.and_then(|p| p.horizontal).map(PassScissors::single);
+            self.counters.morphology_horizontal_texels += passes.scissor.map_or(
+                u64::from(filter_width) * u64::from(source_target.height),
+                PassScissors::area,
+            );
             let result = self
                 .record_effect_pass(
                     &mut passes,
@@ -360,6 +519,11 @@ impl WgpuRenderer {
                     false,
                 )
                 .and_then(|()| {
+                    passes.scissor = patch.map(|p| PassScissors::single(p.output));
+                    self.counters.morphology_vertical_texels += passes.scissor.map_or(
+                        u64::from(filter_width) * u64::from(filter_height),
+                        PassScissors::area,
+                    );
                     self.record_effect_pass(
                         &mut passes,
                         &first.color_view,
@@ -372,6 +536,16 @@ impl WgpuRenderer {
             result
         } else {
             let axis = usize::from(radii[0] == 0);
+            passes.scissor = patch.map(|p| PassScissors::single(p.output));
+            let texels = passes.scissor.map_or(
+                u64::from(filter_width) * u64::from(filter_height),
+                PassScissors::area,
+            );
+            if axis == 0 {
+                self.counters.morphology_horizontal_texels += texels;
+            } else {
+                self.counters.morphology_vertical_texels += texels;
+            }
             self.record_effect_pass(
                 &mut passes,
                 &source_target.color_view,

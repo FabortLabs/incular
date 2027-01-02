@@ -283,3 +283,37 @@ fn rtl_intrinsic_height_does_not_stretch_rows_to_the_outer_box() {
     assert_eq!(cell_bounds(&tree, root, 0), (150., 0., 150., 200.));
     assert_eq!(cell_bounds(&tree, root, 1), (0., 0., 150., 200.));
 }
+
+/// The widths that cells report are kept between layouts. A table that
+/// changes one cell at a time is laid out like one that starts that way.
+#[test]
+fn a_changed_cell_moves_the_columns_like_a_new_table() {
+    use incular_widgets::{Padding, TableColumnWidth, internal::WidgetTree};
+
+    let page = |widths: [f32; 6]| -> Widget {
+        let cells = widths.map(|width| Widget::from(Padding::all(1., cell(width, 10.))));
+        Table::new(2, cells)
+            .default_column_width(TableColumnWidth::Intrinsic)
+            .into()
+    };
+    let layout = |tree: &mut WidgetTree| {
+        let size = incular_core::Size::new(800., 200.);
+        tree.layout(incular_config::Constraints::loose(size))
+            .expect("layout");
+        let table = tree.root().expect("root");
+        [0, 1, 2, 3, 4, 5].map(|index| cell_bounds(tree, table, index))
+    };
+    let mut tree = WidgetTree::new();
+    let mut widths = [10., 20., 30., 40., 30., 5.];
+    let root = tree.mount(page(widths)).expect("mount");
+    layout(&mut tree);
+    // The widest cell of a column grows, shrinks below the next one, which
+    // ties with it at first, and another takes over.
+    for (index, width) in [(2, 50.), (2, 30.), (2, 8.), (4, 9.), (3, 1.), (5, 90.)] {
+        widths[index] = width;
+        tree.update(root, page(widths)).expect("update");
+        let mut fresh = WidgetTree::new();
+        fresh.mount(page(widths)).expect("mount");
+        assert_eq!(layout(&mut tree), layout(&mut fresh), "{widths:?}");
+    }
+}

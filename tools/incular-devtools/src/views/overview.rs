@@ -638,7 +638,7 @@ pub(crate) fn build_overview(
                         Padding::new(EdgeInsets::only(0., 5., 0., 0.), dot(color, 7.)).into(),
                         gap(10., 1.),
                         Expanded::new(column([
-                            line_text(entry.message, 12.5, text_primary()),
+                            line_text(entry.display_message().to_owned(), 12.5, text_primary()),
                             gap(1., 2.),
                             line_text(
                                 format!("{} · {}", entry.target, session_time(entry.time_ms)),

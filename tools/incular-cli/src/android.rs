@@ -4,13 +4,15 @@
 //! with `adb`, launches it and shows its log.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
     links::Links,
     process,
     project::{AndroidPlugins, AndroidService, Profile, Project},
+    shortcuts,
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
     collections::BTreeSet,
     fmt::Write as _,
@@ -163,6 +165,7 @@ pub fn build(
     package: PackageKind,
 ) -> Result<PathBuf> {
     let config = &project.config.android;
+    let files = assets::collect(project)?;
     let signing = config
         .signing
         .as_ref()
@@ -172,11 +175,45 @@ pub fn build(
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
+    let mut symbol_ids = Vec::new();
+    let objcopy = sdk
+        .ndk
+        .join("toolchains/llvm/prebuilt")
+        .join(host_tag())
+        .join("bin")
+        .join(format!("llvm-objcopy{}", std::env::consts::EXE_SUFFIX));
     for &abi in abis {
-        let library = build_library(project, sdk, profile, features, abi)?;
-        process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        let library = build_library(project, sdk, profile, features, abi, false)?;
+        let shipped = crate::symbols::native_artifact(
+            project,
+            profile,
+            &library,
+            crate::symbols::Strip::Symbols,
+            Some(&objcopy),
+        )?;
+        let source = if crate::symbols::enabled(profile) && package == PackageKind::Bundle {
+            // AGP extracts FULL Play symbols from the original linked library
+            // and strips the copy inside base/lib. Feeding a stripped .so
+            // would silently omit those symbols from the AAB.
+            symbol_ids.push((abi.name().to_owned(), crate::symbols::build_id(&library)?));
+            &library
+        } else {
+            &shipped
+        };
+        if crate::symbols::enabled(profile) {
+            // Cache mtime/length alone is insufficient when a new symbol
+            // policy uses the same generated Gradle directory.
+            crate::symbols::copy_native_if_changed(
+                source,
+                &jni_libs.join(abi.name()).join(LIBRARY),
+            )?;
+        } else {
+            process::copy_if_changed(source, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        }
     }
     remove_other_abis(&jni_libs, abis)?;
+    let packaged = gradle_project.join("app").join("assets");
+    assets::package(&files, &packaged, &[AssetManifestFormat::Binary])?;
     let graph = project.build_graph(abis[0].triple(), features)?;
     if graph.version("incular-android").is_none() {
         bail!(
@@ -264,11 +301,15 @@ pub fn build(
              which `finish` under [background] declares"
         );
     }
-    Ok(gradle_project
+    let built = gradle_project
         .join("app")
         .join("build")
         .join("outputs")
-        .join(output))
+        .join(output);
+    if !symbol_ids.is_empty() {
+        crate::symbols::verify_android_bundle(&built, LIBRARY, &symbol_ids)?;
+    }
+    Ok(built)
 }
 
 /// A release key with its environment variables read.
@@ -351,6 +392,29 @@ fn remove_other_abis(jni_libs: &Path, abis: &[Abi]) -> Result<()> {
     Ok(())
 }
 
+/// Leaves debug info out of the package. Debug builds keep the symbol table,
+/// which names the functions of a backtrace.
+const fn strip(profile: Profile) -> &'static str {
+    if is_release(profile) {
+        "strip=symbols"
+    } else {
+        "strip=debuginfo"
+    }
+}
+
+/// Builds the app's library for `abi` with its function names left in, and
+/// returns its path. [`build`] makes the one for the package.
+pub(crate) fn library_with_names(
+    project: &Project,
+    sdk: &Sdk,
+    profile: Profile,
+    features: Option<&[String]>,
+    abi: Abi,
+) -> Result<PathBuf> {
+    let features = features.unwrap_or(&project.config.mobile_features);
+    build_library(project, sdk, profile, features, abi, true)
+}
+
 /// Cross-compiles the app's binary into a shared object. Its C `main` runs
 /// the app's `main` when the activity starts (see `incular-android`).
 fn build_library(
@@ -359,6 +423,7 @@ fn build_library(
     profile: Profile,
     features: &[String],
     abi: Abi,
+    with_names: bool,
 ) -> Result<PathBuf> {
     let min_sdk = project.config.android.min_sdk;
     let bin = sdk
@@ -393,12 +458,14 @@ fn build_library(
     }
     cmake_env(&mut command, &sdk.root, min_sdk);
     // Link the binary as a shared object the activity can load, keep the
-    // JNI entry point, and leave debug info out of the package. Debug builds
-    // keep the symbol table, which names the functions of a backtrace.
-    let strip = if is_release(profile) {
-        "strip=symbols"
+    // JNI entry point, and leave out what the package does not need.
+    let strip = if with_names {
+        "strip=none"
+    } else if crate::symbols::enabled(profile) {
+        crate::symbols::configure(&mut command, profile, false);
+        "strip=none"
     } else {
-        "strip=debuginfo"
+        strip(profile)
     };
     let exports = project.generated_dir("android").join("exports.map");
     process::write_if_changed(&exports, EXPORTS)?;
@@ -536,6 +603,12 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
     let version = process::kotlin_string(version);
     let permissions = uses_permissions(config, project.permissions);
     let link_filters = link_filters(&config.links);
+    let shortcut_resources = shortcuts::android_resources(config);
+    let shortcuts = if shortcut_resources.is_some() {
+        "            <meta-data android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\" />\n"
+    } else {
+        ""
+    };
     let notifies = config.permissions.notifications.is_some();
     let receiver = if notifies { NOTIFICATION_RECEIVER } else { "" };
     let label = process::xml_escape(&config.name);
@@ -652,13 +725,22 @@ android {{
     }}
     sourceSets.getByName("main") {{
         java.srcDirs({sources})
+        assets.srcDirs("assets")
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
+        ndk.debugSymbolLevel = "FULL"
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})
         signingConfig = signingConfigs.getByName("{signing_name}")
+    }}
+    androidResources {{
+        // The app maps its fonts from the package.
+        noCompress += listOf("ttf", "otf", "ttc", "otc")
+        // The default without the rules that drop files other platforms ship:
+        // `_*`, `*.scc`, `CVS` and `*~`.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:.*:!thumbs.db:!picasa.ini"
     }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17
@@ -704,7 +786,7 @@ android {{
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-{link_filters}        </activity>
+{link_filters}{shortcuts}        </activity>
 {receiver}{services}        <!-- Images and files that the app copied, for the app they are pasted into. -->
         <provider
             android:name="dev.incular.ClipboardProvider"
@@ -726,6 +808,13 @@ android {{
     if let Some(xml) = network_security {
         let path = resources.join("xml").join("incular_network_security.xml");
         files.push((path, xml));
+    }
+    if let Some((list, strings)) = shortcut_resources {
+        files.push((resources.join("xml").join("incular_shortcuts.xml"), list));
+        files.push((
+            resources.join("values").join("incular_shortcuts.xml"),
+            strings,
+        ));
     }
     if notifies {
         let path = resources.join("raw").join("incular_keep.xml");
