@@ -1386,17 +1386,49 @@ impl DevToolsState {
                 InputEvent::PointerWithMetadata {
                     pointer,
                     device,
+                    kind,
+                    buttons,
                     phase,
                     button,
                     position,
                     ..
-                } => (Some((*device, *pointer)), *button, *phase, *position),
+                } => {
+                    use incular_core::PointerDeviceKind;
+                    // Some touch/pen adapters expose the held primary bit but
+                    // not which button changed. Canonicalize only a confirmed
+                    // sole primary contact, never an ambiguous mouse or barrel
+                    // press. Keep the canonical button through its release.
+                    let button = button.or_else(|| {
+                        (*phase == PointerPhase::Down
+                            && *buttons == PRIMARY_POINTER_BUTTON
+                            && matches!(
+                                kind,
+                                PointerDeviceKind::Touch
+                                    | PointerDeviceKind::Stylus
+                                    | PointerDeviceKind::InvertedStylus
+                            ))
+                        .then_some(PRIMARY_POINTER_BUTTON)
+                    });
+                    (Some((*device, *pointer)), button, *phase, *position)
+                }
+                // The legacy input variants represent primary-only contacts;
+                // unlike metadata-rich mouse input, no other button exists.
                 InputEvent::PointerWithId {
                     pointer,
                     phase,
                     position,
-                } => (Some((0, *pointer)), None, *phase, *position),
-                InputEvent::Pointer { phase, position } => (Some((0, 0)), None, *phase, *position),
+                } => (
+                    Some((0, *pointer)),
+                    (*phase == PointerPhase::Down).then_some(PRIMARY_POINTER_BUTTON),
+                    *phase,
+                    *position,
+                ),
+                InputEvent::Pointer { phase, position } => (
+                    Some((0, 0)),
+                    (*phase == PointerPhase::Down).then_some(PRIMARY_POINTER_BUTTON),
+                    *phase,
+                    *position,
+                ),
                 InputEvent::Scroll { .. }
                 | InputEvent::ScrollAt { .. }
                 | InputEvent::PointerScroll(_)
