@@ -618,6 +618,7 @@
       "owner": "Linux desktop entry and native services over the shared desktop host.",
       "support": "Desktop adapter; Linux runtime behavior requires Linux validation.",
       "allowed_dependencies": [
+        "incular-config",
         "incular-core",
         "incular-desktop",
         "incular-host",

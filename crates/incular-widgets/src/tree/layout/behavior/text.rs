@@ -1007,7 +1007,9 @@ impl WidgetTree {
             return (revision, None);
         };
         let value = controller.value();
-        if value.text.is_empty() {
+        if value.text.is_empty()
+            || (session.requires_current_text() && results.spell_checked_text != value.text)
+        {
             return (revision, None);
         }
         // `withComposing = !readOnly && _hasFocus`; the composing region
@@ -1140,14 +1142,47 @@ impl WidgetTree {
         element: ElementId,
         cursor_index: usize,
     ) -> Option<incular_platform::SuggestionSpan> {
+        let owner = self.elements.get(element.0)?;
+        let session = owner.editor_state()?.spell_check_session.as_ref()?;
+        let results = session.received()?;
+        if session.requires_current_text()
+            && let WidgetKind::TextField(spec) = owner.widget.kind()
+            && !spec
+                .controller
+                .with_value(|value| value.text == results.spell_checked_text)
+        {
+            return None;
+        }
+        results.suggestion_span_at(cursor_index).cloned()
+    }
+
+    /// Desktop spelling may offer a distinct menu over a current misspelling.
+    #[doc(hidden)]
+    pub fn text_field_native_misspelling_at(&self, element: ElementId, offset: usize) -> bool {
         self.elements
-            .get(element.0)?
-            .editor_state()?
-            .spell_check_session
-            .as_ref()?
-            .received()?
-            .suggestion_span_at(cursor_index)
-            .cloned()
+            .get(element.0)
+            .and_then(Element::editor_state)
+            .and_then(|editor| editor.spell_check_session.as_ref())
+            .is_some_and(|session| session.requires_current_text())
+            && self
+                .text_field_suggestion_span_at_cursor_index(element, offset)
+                .is_some()
+            && self.text_field_spell_check_toolbar(element).is_some()
+    }
+
+    /// Extra dictionary actions for the current native-check result.
+    #[doc(hidden)]
+    pub fn text_field_spell_word_buttons(
+        &self,
+        element: ElementId,
+        controller: &TextEditingController,
+        span: &incular_platform::SuggestionSpan,
+    ) -> Vec<crate::ContextMenuButtonItem> {
+        self.elements
+            .get(element.0)
+            .and_then(Element::editor_state)
+            .and_then(|editor| editor.spell_check_session.as_ref())
+            .map_or_else(Vec::new, |session| session.word_buttons(controller, span))
     }
 
     /// The latest spell check results of the text field, Flutter's

@@ -45,6 +45,7 @@ sys-locale = { workspace = true }
 url = { workspace = true }
 
 [features]
+spell-check = ["incular-desktop/spell-check", "objc2-app-kit/NSSpellChecker"]
 native-gpu = ["incular-desktop/metal"]
 default = []
 devtools = ["incular-desktop/devtools"]

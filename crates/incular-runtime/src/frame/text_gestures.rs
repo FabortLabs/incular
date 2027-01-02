@@ -221,10 +221,34 @@ impl Runtime {
                 !press.menu_was_showing
             }
         };
+        // A desktop native dictionary has no iOS/Android tap-selection
+        // trigger. Only an opted-in misspelling intercepts secondary click;
+        // ordinary context menus and mobile behavior stay unchanged.
+        let spelling = show
+            && !cfg!(target_arch = "wasm32")
+            && matches!(
+                self.text_shortcut_platform,
+                TextShortcutPlatform::Linux
+                    | TextShortcutPlatform::Windows
+                    | TextShortcutPlatform::MacOs
+            )
+            && self
+                .tree
+                .text_field_position_at(field, press.position)
+                .is_some_and(|(offset, _)| {
+                    self.tree.text_field_native_misspelling_at(field, offset)
+                });
+        if spelling {
+            self.tree
+                .text_field_set_caret(field, press.position, false, now);
+        }
         // Like Flutter requestKeyboard, this is internal focus: it must
         // not replace the selection made by the right-click with select-all.
         self.set_focus_with_external_selection(Some(field), false);
         self.report_editor_selection_delta(field, previous, SelectionChangedCause::Tap);
+        if spelling && self.show_spell_check_suggestions_toolbar(field) {
+            return true;
+        }
         if let Some(menu) = self.tree.text_field_context_menu(field) {
             if show {
                 self.present_editable_toolbar(
@@ -1450,6 +1474,10 @@ impl Runtime {
                 apply(String::new()),
             ));
         }
+        buttons.extend(
+            self.tree
+                .text_field_spell_word_buttons(field, &controller, &span),
+        );
         let anchors = self.text_field_spell_menu_anchors(field, snapshot.caret_rect.origin);
         self.hide_text_field_handles(field);
         self.frame_requested = true;

@@ -1,5 +1,8 @@
 //! Linux desktop adapter for Incular's shared desktop shell.
 
+#[cfg(all(feature = "spell-check", target_os = "linux"))]
+mod spell_check;
+
 #[cfg(target_os = "linux")]
 mod application_shell;
 #[cfg(target_os = "linux")]
@@ -63,6 +66,14 @@ impl Default for LinuxDesktopPlatformServices {
 
 #[cfg(target_os = "linux")]
 impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
+    #[cfg(feature = "spell-check")]
+    fn default_spell_check_provider(
+        &self,
+        spawner: incular_runtime::RuntimeSpawner,
+    ) -> Option<incular_widgets::DefaultSpellCheckProvider> {
+        Some(spell_check::provider(spawner))
+    }
+
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }

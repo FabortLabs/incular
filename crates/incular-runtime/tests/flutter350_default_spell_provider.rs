@@ -287,3 +287,70 @@ fn installing_platform_spelling_before_the_first_frame_cancels_the_pending_diagn
         },
     );
 }
+
+#[test]
+fn late_native_answer_cannot_replace_the_newer_document() {
+    let controller = TextEditingController::new();
+    let requests: Requests = Rc::default();
+    let config =
+        SpellCheckConfiguration::new().misspelled_text_style(TextStyle::new().color(MISSPELLING));
+    let mut runtime = Runtime::new(field(&controller, false, config)).unwrap();
+    let captured = requests.clone();
+    runtime.set_default_spell_check_provider(Some(Rc::new(move || {
+        Rc::new(Checker {
+            id: 0,
+            requests: captured.clone(),
+        })
+    })));
+    frame(&mut runtime);
+    let id = runtime.tree().text_field_elements().next().unwrap();
+    controller.insert_text("bad");
+    controller.insert_text("der");
+    let (_, _, later) = requests.borrow_mut().pop().unwrap();
+    let (_, _, earlier) = requests.borrow_mut().pop().unwrap();
+    later(Some(vec![SuggestionSpan::new(0..6, ["better"])]));
+    earlier(Some(vec![SuggestionSpan::new(0..3, ["good"])]));
+    frame(&mut runtime);
+    assert_eq!(
+        runtime
+            .tree()
+            .text_field_spell_check_results(id)
+            .unwrap()
+            .spell_checked_text,
+        "badder"
+    );
+}
+
+#[test]
+fn private_mode_revokes_spelling_before_the_next_edit_and_late_reply() {
+    let controller = TextEditingController::new();
+    let requests: Requests = Rc::default();
+    let private = incular_runtime::Signal::new(false);
+    let config =
+        SpellCheckConfiguration::new().misspelled_text_style(TextStyle::new().color(MISSPELLING));
+    let root = incular_widgets::Builder::new({
+        let controller = controller.clone();
+        let private = private.clone();
+        move |_| field(&controller, private.get(), config.clone())
+    });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let captured = requests.clone();
+    runtime.set_default_spell_check_provider(Some(Rc::new(move || {
+        Rc::new(Checker {
+            id: 0,
+            requests: captured.clone(),
+        })
+    })));
+    frame(&mut runtime);
+    controller.insert_text("old");
+    let (_, _, late) = requests.borrow_mut().pop().unwrap();
+    private.set(true);
+    frame(&mut runtime);
+    controller.insert_text("private");
+    late(Some(vec![SuggestionSpan::new(0..3, ["new"])]));
+    frame(&mut runtime);
+    let id = runtime.tree().text_field_elements().next().unwrap();
+    assert!(!runtime.tree().text_field_spell_check_enabled(id));
+    assert!(runtime.tree().text_field_spell_check_results(id).is_none());
+    assert!(requests.borrow().is_empty());
+}

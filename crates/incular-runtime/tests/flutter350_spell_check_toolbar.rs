@@ -675,3 +675,124 @@ fn visible_suggestion_buttons_apply_platform_caret_policies_and_optional_delete(
         }
     }
 }
+
+#[test]
+fn native_word_actions_recheck_without_editing_and_stale_menu_does_nothing() {
+    use incular_platform::{SpellCheckWordAction, SpellCheckWordCallback};
+    struct Words(Rc<RefCell<Vec<(String, SpellCheckWordAction)>>>);
+    impl SpellCheckService for Words {
+        fn fetch_spell_check_suggestions(&self, _: &Locale, text: &str, done: SpellCheckCallback) {
+            done(Some(
+                if text.starts_with("wrng") && self.0.borrow().is_empty() {
+                    vec![SuggestionSpan::new(0..4, ["wrong"])]
+                } else {
+                    Vec::new()
+                },
+            ));
+        }
+        fn supports_word_actions(&self) -> bool {
+            true
+        }
+        fn word_action(
+            &self,
+            _: &Locale,
+            word: &str,
+            action: SpellCheckWordAction,
+            done: SpellCheckWordCallback,
+        ) {
+            self.0.borrow_mut().push((word.to_owned(), action));
+            done(Ok(()));
+        }
+    }
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let shown = BuiltMenus::default();
+    let field = EditableText::new(controller.clone())
+        .size(Size::new(260., 30.))
+        .text_direction(TextDirection::Ltr)
+        .focus_node(focus.clone())
+        .context_menu_builder(|_, _| SizedBox::shrink().into())
+        .spell_check_configuration(
+            SpellCheckConfiguration::new()
+                .spell_check_service(Words(calls.clone()))
+                .misspelled_text_style(TextStyle::new().decoration(TextDecoration::UNDERLINE))
+                .spell_check_suggestions_toolbar_builder({
+                    let shown = shown.clone();
+                    move |_, menu| {
+                        shown.borrow_mut().push(menu.clone());
+                        SizedBox::shrink().into()
+                    }
+                }),
+        );
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    layout(&mut runtime);
+    focus.request_focus();
+    layout(&mut runtime);
+    let id = runtime.tree().text_field_elements().next().unwrap();
+    controller.insert_text("wrng blah");
+    controller.set_selection(TextSelection::collapsed(2));
+    layout(&mut runtime);
+    for (phase, buttons) in [
+        (
+            incular_core::PointerPhase::Down,
+            incular_core::SECONDARY_POINTER_BUTTON,
+        ),
+        (incular_core::PointerPhase::Up, 0),
+    ] {
+        let _ = runtime.handle_input(incular_core::InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 3,
+            kind: incular_core::PointerDeviceKind::Mouse,
+            buttons,
+            button: Some(incular_core::SECONDARY_POINTER_BUTTON),
+            sample: incular_core::PointerSampleMetadata::default(),
+            phase,
+            position: Offset::new(12., 10.),
+        });
+    }
+    layout(&mut runtime);
+    let menu = last_menu(&shown);
+    let stale = menu
+        .button_items
+        .iter()
+        .find(|item| item.resolved_label() == "Learn spelling")
+        .unwrap()
+        .clone();
+    controller.set_text("different");
+    layout(&mut runtime);
+    stale.press();
+    assert!(calls.borrow().is_empty());
+    controller.set_text("");
+    controller.insert_text("wrng again");
+    controller.set_selection(TextSelection::collapsed(2));
+    layout(&mut runtime);
+    let key = incular_core::KeyboardEvent::key_down(
+        incular_core::KeyboardKey::Named(incular_core::NamedKey::ContextMenu),
+        incular_core::Code::ContextMenu,
+    );
+    let _ = runtime.handle_input(incular_core::InputEvent::Key(key));
+    layout(&mut runtime);
+    let menu = last_menu(&shown);
+    let before = controller.text();
+    menu.button_items
+        .iter()
+        .find(|item| item.resolved_label() == "Ignore spelling")
+        .unwrap()
+        .press();
+    layout(&mut runtime);
+    assert_eq!(
+        *calls.borrow(),
+        [("wrng".to_owned(), SpellCheckWordAction::Ignore)]
+    );
+    assert_eq!(controller.text(), before);
+    assert!(
+        runtime
+            .tree()
+            .text_field_spell_check_results(id)
+            .unwrap()
+            .suggestion_spans
+            .is_empty()
+    );
+}

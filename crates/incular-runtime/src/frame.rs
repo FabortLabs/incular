@@ -6839,6 +6839,44 @@ impl Runtime {
         if !event.state.is_down() {
             return false;
         }
+        // Give a native desktop misspelling the keyboard context-menu
+        // affordance as well as secondary pointer input. Existing shortcuts
+        // and mobile/web text behavior have already had their normal path.
+        if !cfg!(target_arch = "wasm32")
+            && matches!(
+                self.text_shortcut_platform,
+                TextShortcutPlatform::Linux
+                    | TextShortcutPlatform::Windows
+                    | TextShortcutPlatform::MacOs
+            )
+            && [
+                (
+                    incular_core::NamedKey::ContextMenu,
+                    incular_core::Modifiers::empty(),
+                ),
+                (incular_core::NamedKey::F10, incular_core::Modifiers::SHIFT),
+            ]
+            .into_iter()
+            .any(|(key, modifiers)| {
+                incular_widgets::SingleActivator::new(
+                    incular_core::KeyboardKey::Named(key),
+                    modifiers,
+                )
+                .accepts_with_lock_modes(&event, lock_modes)
+            })
+            && let Some(field) = self.focused
+            && self
+                .tree
+                .text_controller(field)
+                .and_then(|controller| controller.selection_if_set())
+                .is_some_and(|selection| {
+                    self.tree
+                        .text_field_native_misspelling_at(field, selection.extent)
+                })
+            && self.show_spell_check_suggestions_toolbar(field)
+        {
+            return true;
+        }
         let browser_owns_editing_chord = self.browser_text_input
             && self.focused.is_some_and(|id| self.tree.is_text_field(id))
             && crate::text_shortcuts::delegates_to_web_editor(

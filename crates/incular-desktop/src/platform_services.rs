@@ -51,6 +51,15 @@ pub type NativeTrackpadSink = Arc<dyn Fn(NativeTrackpadInput) + Send + Sync>;
 /// this trait only for information or native relationship semantics that would
 /// otherwise require leaking HWND/NSWindow/X11 details into `incular-desktop`.
 pub trait DesktopPlatformServices {
+    /// Lazy field-specific native dictionary provider. No work until the editor opts in.
+    #[cfg(all(feature = "spell-check", not(target_arch = "wasm32")))]
+    fn default_spell_check_provider(
+        &self,
+        _spawner: incular_runtime::RuntimeSpawner,
+    ) -> Option<incular_widgets::DefaultSpellCheckProvider> {
+        None
+    }
+
     /// Let the window manager consume a newly presented resize frame.
     /// Never block the event loop past the resize's original deadline.
     fn flush_resize(&self, _deadline: incular_core::time::Instant) {}

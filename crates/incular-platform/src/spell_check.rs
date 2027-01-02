@@ -133,11 +133,65 @@ fn display_list<T: fmt::Display>(f: &mut fmt::Formatter<'_>, items: &[T]) -> fmt
 /// when the check was cancelled or failed. Called on the UI thread.
 pub type SpellCheckCallback = Box<dyn FnOnce(Option<Vec<SuggestionSpan>>)>;
 
+/// A detailed spelling result. Unlike Flutter's optional answer, absence of
+/// a provider, dictionary failure, and a genuinely clean document differ.
+pub type SpellCheckResultCallback =
+    Box<dyn FnOnce(Result<Vec<SuggestionSpan>, crate::PlatformOperationError>)>;
+
+/// Changes to a spelling dictionary. Ignore is scoped to the current checker;
+/// Learn requests a persistent addition to the user's installed dictionary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpellCheckWordAction {
+    Learn,
+    Ignore,
+}
+
+/// Completion of an explicit dictionary operation on the UI thread.
+pub type SpellCheckWordCallback = Box<dyn FnOnce(crate::PlatformOperationResult)>;
+
 /// Flutter's `SpellCheckService`: checks `text` in `locale` and answers
 /// through `done`, now or later on the UI thread.
 pub trait SpellCheckService {
     /// Flutter `fetchSpellCheckSuggestions`.
     fn fetch_spell_check_suggestions(&self, locale: &Locale, text: &str, done: SpellCheckCallback);
+
+    /// Check text with a typed failure. Existing Flutter-compatible providers
+    /// need not implement this method; their missing answer means Unavailable.
+    /// Superseded or disposed editor work may be cancelled without delivery.
+    fn fetch_spell_check_result(
+        &self,
+        locale: &Locale,
+        text: &str,
+        done: SpellCheckResultCallback,
+    ) {
+        self.fetch_spell_check_suggestions(
+            locale,
+            text,
+            Box::new(move |spans| {
+                done(spans.ok_or_else(crate::PlatformOperationError::unavailable));
+            }),
+        );
+    }
+
+    /// Cancel outstanding checks when a mounted editor changes identity or
+    /// becomes private. Older custom services may ignore this notification.
+    fn cancel_pending(&self) {}
+
+    /// Whether this provider supports explicit learn and ignore operations.
+    fn supports_word_actions(&self) -> bool {
+        false
+    }
+
+    /// Apply a word action. Never called automatically when checking text.
+    fn word_action(
+        &self,
+        _locale: &Locale,
+        _word: &str,
+        _action: SpellCheckWordAction,
+        done: SpellCheckWordCallback,
+    ) {
+        done(Err(crate::PlatformOperationError::unsupported()));
+    }
 }
 
 /// Flutter's `DefaultSpellCheckService`: forwards checks to the platform's
@@ -146,7 +200,7 @@ pub trait SpellCheckService {
 /// Flutter talks to the native checker over the `flutter/spellcheck`
 /// channel. A host can supply either that transport with
 /// [`Self::with_flutter_method_channel`] or a checker with [`Self::with_native`];
-/// without one, as on every platform Incular currently runs on, each check
+/// without one, each check
 /// answers `None`, as Flutter does when the channel call fails.
 #[derive(Default)]
 pub struct DefaultSpellCheckService {
@@ -224,24 +278,61 @@ impl fmt::Debug for DefaultSpellCheckService {
 }
 
 impl SpellCheckService for DefaultSpellCheckService {
+    fn cancel_pending(&self) {
+        if let Some(native) = &self.native {
+            native.cancel_pending();
+        }
+    }
+
+    fn supports_word_actions(&self) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|native| native.supports_word_actions())
+    }
+
+    fn word_action(
+        &self,
+        locale: &Locale,
+        word: &str,
+        action: SpellCheckWordAction,
+        done: SpellCheckWordCallback,
+    ) {
+        if let Some(native) = &self.native {
+            self.last_saved_results.borrow_mut().take();
+            native.word_action(locale, word, action, done);
+        } else {
+            done(Err(crate::PlatformOperationError::unsupported()));
+        }
+    }
+
     fn fetch_spell_check_suggestions(&self, locale: &Locale, text: &str, done: SpellCheckCallback) {
+        self.fetch_spell_check_result(locale, text, Box::new(move |result| done(result.ok())));
+    }
+
+    fn fetch_spell_check_result(
+        &self,
+        locale: &Locale,
+        text: &str,
+        done: SpellCheckResultCallback,
+    ) {
         let Some(native) = &self.native else {
-            done(None);
+            done(Err(crate::PlatformOperationError::unsupported()));
             return;
         };
         let last_saved = self.last_saved_results.clone();
         let checked = text.to_owned();
-        native.fetch_spell_check_suggestions(
+        native.fetch_spell_check_result(
             locale,
             text,
-            Box::new(move |spans| {
-                let Some(mut spans) = spans else {
-                    done(None);
-                    return;
+            Box::new(move |result| {
+                let mut spans = match result {
+                    Ok(spans) => spans,
+                    Err(error) => {
+                        done(Err(error));
+                        return;
+                    }
                 };
-                // Flutter merges only when the text is unchanged and the
-                // span lists are equal (its `spansHaveChanged` is
-                // `listEquals`), which keeps the saved spans.
+                // Preserve Flutter's unchanged-text merge behavior.
                 if let Some(saved) = &*last_saved.borrow()
                     && saved.spell_checked_text == checked
                     && saved.suggestion_spans == spans
@@ -249,7 +340,7 @@ impl SpellCheckService for DefaultSpellCheckService {
                     spans = Self::merge_results(&saved.suggestion_spans, &spans);
                 }
                 *last_saved.borrow_mut() = Some(SpellCheckResults::new(checked, spans.clone()));
-                done(Some(spans));
+                done(Ok(spans));
             }),
         );
     }
