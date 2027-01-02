@@ -199,8 +199,8 @@ fn http_transport_debug_dumps_never_become_local_console_text() {
         let subscriber = tracing_subscriber::registry().with(DiagnosticsTracingLayer);
         tracing::subscriber::with_default(subscriber, || {
             tracing::trace!(target: "ureq::run", status = 302, "Location: /private?raw={SECRET}");
-            tracing::trace!(target: "log", log.target = "ureq_proto::client", "raw {SECRET}");
-            tracing::trace!(target: "log", log.target = ?"unverified logger", "body {SECRET}");
+            tracing::trace!(target: "log", {"log.target" = "ureq_proto::client"}, "raw {SECRET}");
+            tracing::trace!(target: "log", {"log.target" = ?"unverified logger"}, "body {SECRET}");
             tracing::info!(target: "tests::application", "ordinary public message");
         });
         for _ in 0..3 {
