@@ -147,6 +147,8 @@ Additional visual feature demos:
 - `cargo run -p incular-routes-example` — an enum of routes with checked paths,
   an `AppRouter` for their pages, a side bar that follows it, and a page for
   broken links. In a browser the route is in the address.
+- `cargo run -p incular-secrets-example` — a login token in the system's own
+  store for secrets, there again after a restart, and a check of that store.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

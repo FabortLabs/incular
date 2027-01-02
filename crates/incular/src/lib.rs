@@ -87,6 +87,11 @@ pub use incular_pdf as pdf;
 #[doc(inline)]
 pub use incular_printing as printing;
 
+/// Keeps small secrets in the system's own store.
+#[cfg(feature = "secrets")]
+#[doc(inline)]
+pub use incular_secrets as secrets;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

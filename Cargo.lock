@@ -2308,6 +2308,7 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-semantics",
  "incular-testing",
  "incular-text",
@@ -3396,6 +3397,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-secrets"
+version = "0.1.6"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-util",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "ndk-context",
+ "security-framework",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows",
+ "zbus",
+]
+
+[[package]]
+name = "incular-secrets-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-segmenter"
 version = "0.1.6"
 dependencies = [
@@ -3529,6 +3557,7 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-segmenter",
  "incular-semantics",
  "incular-testing",
@@ -7128,6 +7157,7 @@ version = "1.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cefc03fd367c0c6d4305de1b312cf00248c4114f4a0418ce6a6af769e3b0bd9"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

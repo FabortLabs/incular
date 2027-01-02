@@ -113,6 +113,7 @@ plans and audits are input, not authority.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
 - `incular-screen-capture`: Captures the screen, as frames or a screenshot.
 - `incular-scroll`: Scroll controllers, physics, metrics, extent indexing and geometry.
+- `incular-secrets`: Small secrets in the store that each system has for them, with fakes for tests.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.
 - `incular-testing`: Headless application tests and picture tests that agree on every system.

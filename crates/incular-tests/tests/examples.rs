@@ -85,6 +85,8 @@ mod screen_capture;
 mod scroll;
 #[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]
 mod scrolling_complete;
+#[path = "../../../examples/secrets/tests/example_tests.rs"]
+mod secrets;
 #[path = "../../../examples/semantics_gallery/tests/example_tests.rs"]
 mod semantics_gallery;
 #[path = "../../../examples/simulation/tests/example_tests.rs"]

@@ -124,6 +124,8 @@ updater = ["dep:incular-updater"]
 pdf = ["dep:incular-pdf", "incular-printing?/pdf"]
 # Prints PDFs through the system's print window (`incular::printing`).
 printing = ["dep:incular-platform", "dep:incular-printing"]
+# Keeps small secrets in the system's own store (`incular::secrets`).
+secrets = ["dep:incular-platform", "dep:incular-secrets"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -150,6 +152,7 @@ incular-biometrics = { workspace = true, optional = true }
 incular-bluetooth = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-updater = { workspace = true, optional = true }
+incular-secrets = { workspace = true, optional = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true, optional = true }

@@ -22,9 +22,10 @@ is a recommendation: impact first, then how well it fits what exists.
    returns or at an interval, saving the cache to disk, and queries in DevTools.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
    a database are four plugins in Flutter. **Built:** `Preferences`, a `Store`
-   that loads before the first frame and saves the fields that change. Still
-   missing: a keychain-backed `Secrets`, a database, and seeing changes from
-   another tab or process while running.
+   that loads before the first frame and saves the fields that change, and
+   `Secrets`, small values in each system's own store, which says that a browser
+   has none. Still missing: a database, and seeing changes from another tab or
+   process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Done: `incular::testing` renders
    offscreen with bundled fonts, a software adapter and a clock the test moves.

@@ -77,6 +77,7 @@ ignored = [
     "incular-runtime",
     "incular-screen-capture",
     "incular-scroll",
+    "incular-secrets",
     "incular-segmenter",
     "incular-semantics",
     "incular-testing",
@@ -163,7 +164,7 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["camera", "codec", "runner", "pdf", "printing", "screen-capture", "testing", "updater"] }
+incular = { workspace = true, features = ["camera", "codec", "pdf", "printing", "runner", "screen-capture", "secrets", "testing", "updater"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
@@ -195,6 +196,7 @@ incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-screen-capture = { workspace = true }
 incular-scroll = { workspace = true }
+incular-secrets = { workspace = true }
 incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 incular-semantics = { workspace = true }
 incular-testing = { workspace = true }

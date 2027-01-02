@@ -87,6 +87,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `updater` | `incular::updates`: an installed desktop app updates itself from a signed feed, and goes back when a version fails. | No |
 | `pdf` | `incular::pdf`: writes widgets to PDF files, with text that stays text. | No |
 | `printing` | `incular::printing`: prints a PDF through the system's print window. | No |
+| `secrets` | `incular::secrets`: keeps tokens and passwords in the system's own store, on the web encrypted in IndexedDB. | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
 | `testing` | Headless `TestApp` and picture tests in `incular::testing`, for `[dev-dependencies]` | No |
