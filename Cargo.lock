@@ -2510,6 +2510,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-charts-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-cli"
 version = "0.1.6"
 dependencies = [

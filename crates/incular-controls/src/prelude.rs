@@ -44,7 +44,7 @@ pub use crate::tree_view::{
     TreeSelection, TreeView,
 };
 pub use crate::{
-    checkbox, collapsible, combobox, composite, dialog, field, fieldset, form, menu, number_field,
-    otp_field, overlay, popover, popup, select, separator, slider, switch, tabs, toggle, toolbar,
-    tooltip,
+    chart, checkbox, collapsible, combobox, composite, dialog, field, fieldset, form, menu,
+    number_field, otp_field, overlay, popover, popup, select, separator, slider, switch, tabs,
+    toggle, toolbar, tooltip,
 };

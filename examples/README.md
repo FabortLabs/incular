@@ -38,7 +38,7 @@ with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
 start your own app from it. `widget_basics`, `flutter_widgets_gallery`,
 `workbench` and `core_defaults` also build without Material and take the same
 look from [`ui/plain.rs`](ui/plain.rs). `studio`, `issue_tracker`, `controls_gallery`,
-`data_grid`, `counter`, `hot_reload` and `snake` bring their own colors. None of this
+`charts`, `counter`, `data_grid`, `hot_reload` and `snake` bring their own colors. None of this
 changes framework defaults.
 
 The examples follow the system's light or dark mode. Set
@@ -58,6 +58,8 @@ The API-focused examples demonstrate both construction styles:
   `Container::builder()` and explicit defaults.
 - `widget_basics` shows a generic `Container` child containing `Text`, a
   feature-gated Controls button, and a feature-gated Material action surface.
+- `charts` shows line, area, bar and scatter charts; two of them share a
+  controller, and one draws a million points.
 - `counter` builds its button from Material, from Incular's own controls, or
   from a plain gesture detector, depending on the enabled features.
 
