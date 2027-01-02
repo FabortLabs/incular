@@ -160,6 +160,7 @@ impl ModalBottomSheet {
                     content: sheet.sheet(context),
                     barrier_color: sheet.barrier_color.unwrap_or(Color::rgba(0, 0, 0, 138)),
                     barrier_dismissible: sheet.is_dismissible,
+                    escape_dismissible: sheet.is_dismissible,
                     close: Rc::new(move || close.close()),
                 }
             });

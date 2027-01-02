@@ -94,6 +94,7 @@ impl Signal<bool> {
                 content: Center::new(build()).into(),
                 barrier_color: DIALOG_BARRIER,
                 barrier_dismissible: true,
+                escape_dismissible: true,
                 close: Rc::new(open.set_to(false)),
             });
             Modal::over(page.clone(), modal)

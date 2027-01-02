@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- An open `alert_dialog::Root` or modal `drawer::Root` keeps a screen reader and
+  the keyboard inside. Before, the page behind could still be read and reached
+  with Tab, and the page behind an alert dialog with a click. Escape, the
+  system's Back and a phone screen reader's dismiss gesture call
+  `on_open_change(false)`, `label` names the dialog, and the focus goes back to
+  where it was. An alert dialog now lies over the whole window, in the middle
+  unless its child places itself.
+
 - Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.
 
 - Capture painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.

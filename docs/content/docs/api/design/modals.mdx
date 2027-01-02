@@ -1,0 +1,79 @@
+---
+title: Alert dialog and drawer
+description: Unstyled modals that keep the keyboard and a screen reader inside.
+icon: PanelRightOpen
+---
+
+`alert_dialog::Root` and `drawer::Root` show their contents above a page while
+`open` is true. The application owns that state: `on_open_change(false)` asks it
+to close.
+
+```rust
+use incular::controls::{Button, alert_dialog, drawer};
+use incular::prelude::*;
+
+fn main() {
+    let menu = Signal::new(false);
+    let asking = Signal::new(false);
+    let app = Application::new(move |_cx| {
+        let set = |signal: &Signal<bool>| {
+            let signal = signal.clone();
+            move |open| {
+                signal.set(open);
+            }
+        };
+        let (open_menu, ask) = (set(&menu), set(&asking));
+        let page = Column::new([
+            Button::new("Menu").on_click(move || open_menu(true)),
+            Button::new("Delete").on_click(move || ask(true)),
+        ]);
+        let page = drawer::Root::new()
+            .open(menu.get())
+            .label("Menu")
+            .on_open_change(set(&menu))
+            .child(page)
+            .panel(Text::new("Settings"));
+        let close = set(&asking);
+        let question = alert_dialog::Root::new()
+            .open(asking.get())
+            .label("Delete the file?")
+            .on_open_change(set(&asking))
+            .child(Button::new("Keep it").on_click(move || close(false)));
+        let stack = Stack::new([Widget::from(page), question.into()]);
+        Directionality::new(TextDirection::Ltr, stack).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+| While it is open | `alert_dialog::Root` | `drawer::Root` |
+| --- | --- | --- |
+| A screen reader | reads the dialog alone, as an alert dialog | reads the panel alone, as a dialog |
+| Tab | stays inside | stays inside |
+| Escape, or Android's Back | `on_open_change(false)` | `on_open_change(false)` |
+| The dismiss gesture of a screen reader | `on_open_change(false)` | `on_open_change(false)` |
+| A click outside | does nothing | `on_open_change(false)` |
+
+Give both a `label`: it is what a screen reader says when they open.
+
+Without `on_open_change`, Escape and Back do nothing, and don't reach the page
+either. TalkBack and VoiceOver on phones have a dismiss gesture. Desktop screen
+readers have none, so give the modal a button that closes it, or tell people
+about Escape. That also holds on the web.
+
+An alert dialog lies over the whole window, wherever you put its `Root`. It is in
+the middle, or where an `Align` or a `Padding` around its child places it. The
+page below gets no clicks, but the dialog paints no scrim. A screen reader skips
+what comes before the `Root`, so put it after the page. A drawer holds its
+page as `child`, dims and covers that, and neither rebuilds nor resizes it. `.modal(false)`
+makes a drawer a plain panel next to a page that stays in use.
+
+## Focus
+
+A modal takes the focus when it opens. A field inside with `autofocus(true)`, or
+whose `FocusNode` you ask for the focus once it is open, gets it instead. When
+the modal closes, the widget that had the focus before has it again.
+
+Related: [`Focus`](/docs/api/input/focus),
+[`Dialog`](/docs/api/design/material-feedback).

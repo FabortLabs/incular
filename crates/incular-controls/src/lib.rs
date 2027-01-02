@@ -30,6 +30,7 @@ pub mod ink;
 pub mod menu;
 pub mod menubar;
 pub mod meter;
+mod modal;
 pub mod navigation_menu;
 pub mod number_field;
 pub mod otp_field;
