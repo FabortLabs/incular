@@ -16,7 +16,7 @@
 //! The element keeps one placeholder character so a Backspace on an
 //! otherwise empty field still produces an `input` event to translate.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use incular_core::{
     Code, ImeEvent, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey,
@@ -81,6 +81,28 @@ struct ReadOnlyClient {
     /// Never place an obscured value in a plain DOM textarea.
     mirror: bool,
     selection: Option<(u32, u32)>,
+    /// The text that the element holds.
+    text: Option<Arc<str>>,
+    /// The last end of a selection in `text`, in bytes and in UTF-16.
+    position: (usize, u32),
+}
+
+impl ReadOnlyClient {
+    /// The UTF-16 offset of a byte of `text`, counted from the last one.
+    fn utf16_offset(&mut self, text: &str, byte: usize) -> Option<u32> {
+        if !text.is_char_boundary(byte) {
+            return None;
+        }
+        let (from, units) = self.position;
+        let count = |range: Range<usize>| u32::try_from(text[range].encode_utf16().count()).ok();
+        let units = if byte < from {
+            units - count(byte..from)?
+        } else {
+            units.checked_add(count(from..byte)?)?
+        };
+        self.position = (byte, units);
+        Some(units)
+    }
 }
 
 pub(crate) fn take_events() -> Vec<(WindowId, PlatformEvent)> {
@@ -159,6 +181,8 @@ pub(crate) fn apply_to_canvas(
                         configuration.traits.autofill_hints.as_deref(),
                     ),
                     selection: None,
+                    text: None,
+                    position: (0, 0),
                 });
                 if configuration.read_only {
                     editor.composing = false;
@@ -407,36 +431,37 @@ fn sync_read_only(
     id: TextInputClientId,
     state: &TextInputState,
 ) {
-    let selection = |byte| {
-        state
-            .text
-            .get(..byte)
-            .and_then(|prefix| u32::try_from(prefix.encode_utf16().count()).ok())
-    };
-    let offsets = selection(state.selection_start).zip(selection(state.selection_end));
-    let selected = EDITOR.with_borrow_mut(|editor| {
+    // Most clients are editable ones, and the element never has their text.
+    let Some((set_text, selection)) = EDITOR.with_borrow_mut(|editor| {
         let client = editor.as_mut()?.read_only.as_mut()?;
         if client.id != id {
             return None;
         }
-        client.selection = if client.mirror { offsets } else { None };
-        Some(client.selection)
-    });
-    match selected {
-        Some(Some((base, extent))) => {
-            if element.value() != *state.text {
-                element.set_value(&state.text);
-            }
-            let direction = if base > extent { "backward" } else { "forward" };
-            let _ = element.set_selection_range_with_direction(
-                base.min(extent),
-                base.max(extent),
-                direction,
-            );
+        if !client.mirror {
+            return Some((false, None));
         }
-        Some(None) => reset_value(element),
-        None => (),
+        let set_text = client.text.as_ref() != Some(&state.text);
+        if set_text {
+            client.position = (0, 0);
+        }
+        let base = client.utf16_offset(&state.text, state.selection_start);
+        let extent = base.and_then(|_| client.utf16_offset(&state.text, state.selection_end));
+        client.selection = base.zip(extent);
+        client.text = client.selection.map(|_| state.text.clone());
+        Some((set_text, client.selection))
+    }) else {
+        return;
+    };
+    let Some((base, extent)) = selection else {
+        reset_value(element);
+        return;
+    };
+    if set_text {
+        element.set_value(&state.text);
     }
+    let direction = if base > extent { "backward" } else { "forward" };
+    let _ =
+        element.set_selection_range_with_direction(base.min(extent), base.max(extent), direction);
 }
 
 fn report_read_only_selection(element: &web_sys::HtmlTextAreaElement) {

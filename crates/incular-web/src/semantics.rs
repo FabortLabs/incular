@@ -89,7 +89,7 @@ struct HostListeners {
 
 struct NodeElement {
     element: web_sys::HtmlElement,
-    /// The children the element was last given, in order.
+    /// The children the element has, in order.
     children: Vec<u64>,
     tag: &'static str,
     /// The bounds the element's style was last written with.
@@ -220,9 +220,12 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         // Scrolling moves many nodes and changes few. A moved node keeps its
         // attributes and children.
         let mut changed = Vec::new();
+        let mut created = HashSet::new();
         for (node, only_moved) in update.nodes_and_moves() {
             if !(only_moved && move_node(semantics, node)) {
-                apply_node(&document, window, semantics, node);
+                if apply_node(&document, window, semantics, node) {
+                    created.insert(node.native_id);
+                }
                 changed.push(node);
             }
         }
@@ -242,43 +245,29 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
             if parent.children == node.children {
                 continue;
             }
-            let listed = node
-                .children
-                .iter()
-                .filter_map(|child| semantics.nodes.get(child))
-                .map(|child| child.element.clone())
-                .collect::<Vec<_>>();
-            let listed_ids = node.children.iter().copied().collect::<HashSet<u64>>();
-            let current = parent.element.children();
-            for index in (0..current.length()).rev() {
-                if let Some(element) = current.item(index)
-                    && !element
-                        .get_attribute(OWNER_ATTRIBUTE)
-                        .and_then(|id| id.parse::<u64>().ok())
-                        .is_some_and(|id| listed_ids.contains(&id))
-                {
-                    element.remove();
-                }
-            }
-            for child in &listed {
-                let _ = parent.element.append_child(child);
-            }
+            let children = arrange(
+                &parent.element,
+                &semantics.nodes,
+                &created,
+                &parent.children,
+                &node.children,
+            );
             if let Some(parent) = semantics.nodes.get_mut(&node.native_id) {
-                parent.children.clone_from(&node.children);
+                parent.children = children;
             }
         }
         // Roots are supplied in framework order, not native ID order.
         // In particular, reordering named siblings must not change their
         // physical parent or leave aria-owns in the old order.
-        let roots_reordered = semantics.roots != update.roots;
-        for &root in &update.roots {
-            if let Some(node) = semantics.nodes.get(&root)
-                && (roots_reordered || node.element.parent_node().is_none())
-            {
-                let _ = host.append_child(&node.element);
-            }
+        if semantics.roots != update.roots || update.roots.iter().any(|id| created.contains(id)) {
+            semantics.roots = arrange(
+                &host,
+                &semantics.nodes,
+                &created,
+                &semantics.roots,
+                &update.roots,
+            );
         }
-        semantics.roots.clone_from(&update.roots);
         refresh_named_traversal(window, semantics);
         if !changed.is_empty() || !update.removed.is_empty() {
             announce_innermost_text_inputs(&host);
@@ -294,6 +283,42 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         return;
     };
     sync_focus(&document, focused, &canvas);
+}
+
+/// Gives `parent` the elements of `next` in that order, moving as few as it
+/// can, and returns those of them that exist. `current` are those it had.
+fn arrange(
+    parent: &web_sys::HtmlElement,
+    nodes: &HashMap<u64, NodeElement>,
+    created: &HashSet<u64>,
+    current: &[u64],
+    next: &[u64],
+) -> Vec<u64> {
+    let next: Vec<u64> = next
+        .iter()
+        .copied()
+        .filter(|id| nodes.contains_key(id))
+        .collect();
+    let listed: HashSet<u64> = next.iter().copied().collect();
+    let mut kept = Vec::with_capacity(current.len());
+    for id in current {
+        // A new element has the ID of one that was removed before.
+        let Some(node) = nodes.get(id).filter(|_| !created.contains(id)) else {
+            continue;
+        };
+        if listed.contains(id) {
+            kept.push(*id);
+        } else if node.element.parent_element().as_ref() == Some(parent) {
+            // It did not go to another parent.
+            node.element.remove();
+        }
+    }
+    for (id, before) in crate::child_order::insertions(&kept, &next) {
+        let before = before.and_then(|id| nodes.get(&id));
+        let before = before.map(|node| node.element.unchecked_ref::<web_sys::Node>());
+        let _ = parent.insert_before(&nodes[&id].element, before);
+    }
+    next
 }
 
 /// Wraps the host in a `transform`, which makes it the containing block of
@@ -503,12 +528,13 @@ fn write_bounds(element: &web_sys::HtmlElement, from: Rect, to: Rect) {
     }
 }
 
+/// Returns whether the node has a new element, without a place yet.
 fn apply_node(
     document: &web_sys::Document,
     window: WindowId,
     semantics: &mut WindowSemantics,
     node: &MobileAccessibilityNode,
-) {
+) -> bool {
     let semantic = &node.semantic;
     let (tag, role) = element_kind(semantic.role, semantic.label.is_some());
     let bounds = semantic.bounds;
@@ -529,7 +555,7 @@ fn apply_node(
         Some(pair) => pair,
         None => {
             let Some(element) = create_node_element(document, window, node.native_id, tag) else {
-                return;
+                return false;
             };
             // A node whose kind changed keeps its place and children.
             if let Some(old) = semantics.nodes.get(&node.native_id) {
@@ -559,10 +585,9 @@ fn apply_node(
         );
     }
     // An element made for a changed kind took over the children of the last.
-    let children = semantics
-        .nodes
-        .remove(&node.native_id)
-        .map_or_else(Vec::new, |old| old.children);
+    let previous = semantics.nodes.remove(&node.native_id);
+    let created = previous.is_none();
+    let children = previous.map_or_else(Vec::new, |old| old.children);
     let state = &semantic.state;
     let role = role.or(state.platform_view_id.is_some().then_some("group"));
     set_or_remove(&element, "role", role);
@@ -755,6 +780,7 @@ fn apply_node(
             children,
         },
     );
+    created
 }
 
 fn create_node_element(
