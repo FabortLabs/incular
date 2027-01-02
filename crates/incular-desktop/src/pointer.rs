@@ -42,6 +42,12 @@ impl PointerDeviceRegistry {
             .or_insert_with(|| next_public_id(&mut self.next))
     }
 
+    /// A native pen session receives a unique process-local identifier,
+    /// without retaining every browser pointer ID ever observed.
+    pub(crate) fn allocate_native_pen_session(&mut self) -> u64 {
+        next_public_id(&mut self.next)
+    }
+
     /// Resolves the fallback Winit device and, when present, the OS adapter's
     /// richer device token in one step. Native sample metadata remains intact;
     /// only its backend-local identity is rewritten to the portable process

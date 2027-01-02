@@ -6,7 +6,8 @@ use incular_platform::{
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::{Application, ApplicationLifecycle, Runtime};
 use incular_widgets::{
-    Column, EditableText, LayoutBuilder, SafeArea, Widget, internal::TextEditingController,
+    Builder, Column, EditableText, LayoutBuilder, MediaQuery, SafeArea, Widget,
+    internal::TextEditingController,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -54,6 +55,75 @@ fn retained_environment_invalidates_only_consumers_of_changed_fields() {
     runtime.run_frame(constraints).expect("motion frame");
     assert_eq!(brightness_builds.get(), 2);
     assert_eq!(reduced_motion_builds.get(), 2);
+}
+
+#[test]
+fn reduced_motion_alone_leaves_animations_on() {
+    // Reads (reduced motion, animations disabled) at the root, in a widget and
+    // through the window's own MediaQuery.
+    type Reads = Rc<Cell<(bool, bool)>>;
+    let (root, nested, media): (Reads, Reads, Reads) = Default::default();
+    let widget: Widget = Builder::new({
+        let (nested, media) = (nested.clone(), media.clone());
+        move |context| {
+            nested.set((context.reduced_motion(), context.disable_animations()));
+            media.set((
+                MediaQuery::reduce_motion_of(context),
+                MediaQuery::disable_animations_of(context),
+            ));
+            Widget::box_(Size::new(1.0, 1.0), Color::WHITE)
+        }
+    })
+    .into();
+    let mut applications = [
+        Application::new({
+            let root = root.clone();
+            move |context| {
+                root.set((context.reduced_motion(), context.disable_animations()));
+                Widget::box_(Size::new(1.0, 1.0), Color::WHITE)
+            }
+        })
+        .expect("application"),
+        Application::new(move |_| widget.clone()).expect("application"),
+    ];
+
+    for (reduced_motion, disable_animations, disabled) in [
+        // iOS with Reduce Motion.
+        (true, Some(false), false),
+        // A system with one setting for both: Windows, macOS, Linux, the web.
+        (true, None, true),
+        (false, Some(true), true),
+        (false, None, false),
+    ] {
+        for application in &mut applications {
+            let id = application.primary_window();
+            application.set_window_environment(
+                id,
+                RuntimeEnvironment {
+                    viewport: Size::new(100.0, 100.0),
+                    reduced_motion,
+                    disable_animations,
+                    ..RuntimeEnvironment::default()
+                },
+            );
+            application
+                .run_window_frame_at(
+                    id,
+                    Constraints::tight(Size::new(100.0, 100.0)),
+                    Instant::now(),
+                )
+                .expect("frame");
+        }
+        let expected = (reduced_motion, disabled);
+        assert_eq!(root.get(), expected);
+        assert_eq!(nested.get(), expected);
+        assert_eq!(media.get(), expected);
+        assert_eq!(
+            incular_widgets::disable_animations(),
+            disabled,
+            "what animation controllers read"
+        );
+    }
 }
 
 #[test]

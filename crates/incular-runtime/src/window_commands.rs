@@ -394,6 +394,17 @@ impl WindowHandle {
             .request(self.id, WindowOperation::SetCursorPosition(position))
     }
 
+    /// Changes the window's scheduled animation cadence. Completion means
+    /// the host accepted the preference, not that the display runs at that
+    /// rate. Unsupported exact-rate requests leave the previous setting intact.
+    pub fn set_frame_rate(
+        &self,
+        preference: incular_platform::FrameRatePreference,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge
+            .request(self.id, WindowOperation::SetFrameRate(preference))
+    }
+
     /// Requests the window's normalized content-capture policy. The command
     /// is applied by the native adapter on its event-loop thread. Unsupported
     /// adapters resolve the returned request with a typed platform error.
