@@ -7,3 +7,5 @@
 mod compare;
 #[path = "test_app.rs"]
 mod test_app;
+#[path = "headless_interaction.rs"]
+mod headless_interaction;

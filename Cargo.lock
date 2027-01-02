@@ -3748,6 +3748,7 @@ dependencies = [
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
+ "incular-semantics",
  "incular-text",
  "incular-wgpu",
  "incular-widgets",
