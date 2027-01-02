@@ -1111,12 +1111,26 @@ impl WidgetTree {
 
     pub(super) fn measure_table_cell_widths(&self, child: RenderObjectId) -> Option<[f32; 2]> {
         self.note_measured(child);
-        with_recursive_tree_stack(|| {
+        let retained = !self.has_pending_application_fonts();
+        if retained
+            && let Some(widths) = self
+                .render_measurements
+                .borrow()
+                .get(&child)
+                .and_then(|memo| memo.cell_widths)
+        {
+            return Some(widths);
+        }
+        let widths = with_recursive_tree_stack(|| {
             Some([
                 self.min_intrinsic_width(child, f32::INFINITY)?,
                 self.max_intrinsic_width(child, f32::INFINITY)?,
             ])
-        })
+        })?;
+        if retained && let Some(memo) = self.render_measurements.borrow_mut().get_mut(&child) {
+            memo.cell_widths = Some(widths);
+        }
+        Some(widths)
     }
 
     fn dry_table_intrinsic_extent(

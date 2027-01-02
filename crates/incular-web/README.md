@@ -68,6 +68,36 @@ requires the web and displays an error in that widget's slot. Browser
 factory registration and raw DOM element callbacks are available only
 on the browser target.
 
+## Trackpad scrolling and pinching
+
+Under `InteractiveViewer`, two-finger trackpad scrolling pans by default;
+a mouse wheel zooms, and a true browser pinch zooms at the pointer. A real
+held Control key is distinguished from the synthetic Control flag on pinch
+wheel events. Scroll events stay discrete, including browser-delivered
+momentum: Incular does not generate a second gesture or fling.
+
+The browser adapter uses [Flutter 3.50's wheel-delta handling](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/lib/web_ui/lib/src/engine/pointer_binding.dart#L680-L833), including
+legacy wheelDelta where supplied, line/page-unit conversion and device-pixel
+ratio. Firefox does not expose sufficient legacy wheel metadata, so its
+ordinary wheels retain mouse behavior; a reported pinch still scales.
+Only the application's canvas is intercepted; existing canvas
+prevent-default and native host behavior are unchanged. Native adapters can
+supply `PointerScrollEvent` when their platform exposes the source.
+
+For example, an unthemed interactive canvas can opt out of scroll-to-zoom
+for trackpads (the default), while still allowing wheel zoom and pinch:
+
+```rust
+use incular::prelude::*;
+
+fn image_canvas() -> Widget {
+    InteractiveViewer::new(Widget::box_(Size::new(240., 240.), Color::rgba(36, 150, 90, 255)))
+        .boundary_margin(EdgeInsets::all(200.))
+        .trackpad_scroll_causes_scale(false)
+        .into()
+}
+```
+
 ## Page integration
 
 - `run_application` (and `incular::run`) draws the first window into a canvas
@@ -130,7 +160,11 @@ on the browser target.
   and the back and forward buttons deliver the entry they reach. Routes live in
   the URL fragment (`UrlStrategy::Hash`, any static host) or the path
   (`UrlStrategy::Path`, which needs the server to answer every route with the
-  page). Off the browser the provider is an in-memory one starting at `/`.
+  page). Paths start at the site root. If the application is served from a
+  directory, name it in the page's head with `<base href="/app/">`, ending in a
+  slash: the route `/settings` is then `/app/settings`. The same tag keeps
+  relative addresses, such as `./counter.js`, working on every route. Off the
+  browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
   `incular::clipboard` reads and writes the browser's directly, and reports
@@ -147,13 +181,16 @@ on the browser target.
   `FontFallback::Disabled` turns fetching off. Fonts registered with
   `incular::text::register_application_font(bytes)` fill the generic families
   (`sans-serif`, `monospace`, ...) and act as fallback for each other. Disable
-  `default-font` to ship only your own fonts.
+  `default-font` to ship only your own fonts; with the `incular` crate that is
+  the feature `web-minimal` in place of `web`.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
 - `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
-  `localStorage` (`BrowserRestorationStore`).
+  `localStorage` (`BrowserRestorationStore`), where a new tab finds the latest
+  one, and each tab's own in its `sessionStorage`, which it restores when it
+  reloads.
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
   `forced-colors` feed the runtime environment and are observed for changes.
   Winit reports the color scheme per window. A hidden page is `Suspended`
@@ -171,8 +208,13 @@ on the browser target.
   Safari before version 26 writes there only from a worker, which the crate then
   starts from a `blob:` address; a page with a content security policy has to
   allow it (`worker-src blob:`).
+- `incular::share` opens `navigator.share`. What is in memory goes along within the
+  click; other files are read first, for which browsers wait a few seconds.
+- `incular::network` goes by `navigator.onLine`, and by `navigator.connection`
+  for the kind where the browser has it.
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
+- `incular::badge` needs the page to be installed as an app.
 - `incular::notifications` shows them through a service worker, `notifications.js`,
   which `wasm-bindgen` writes to `snippets/`. Only a worker can do so in Chrome for
   Android, add buttons, and open a page that was closed. It keeps a response in the

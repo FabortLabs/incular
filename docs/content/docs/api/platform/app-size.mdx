@@ -1,0 +1,76 @@
+---
+title: App size
+description: See what makes a built app big, and what takes it out.
+icon: Scale
+---
+
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+builds the app and says what is in it:
+
+```sh
+cargo incular size --dist
+cargo incular size android --dist
+cargo incular size web --dist
+```
+
+Without `--dist` it is a release build. The report lists the 20 largest of
+each:
+
+- **Sections** of the program, raw and compressed.
+- **Crates**, with their code, their statics and the files that they embed.
+  A generic function counts for the crate that wrote it, so much of `std` is
+  code for the app's own types.
+- **Functions**, all copies of one together.
+- **Embedded files**: fonts, dictionaries and whatever else comes in through
+  `include_bytes!`.
+- **Files** of an `.apk`, an `.app` or a web app's site, raw and compressed.
+
+Names of functions and debug info are not counted, because the `dist` profile
+leaves them out.
+
+## Take parts out
+
+The last table names the features of `incular` that bring in a large part, as
+in this one of the counter example on Linux:
+
+```text
+      Size  Feature of incular that brings it in
+   1.46 MB  chinese-japanese-dictionary: Chinese and Japanese word dictionary
+  461.3 kB  linux-adwaita-decorations: Window frames for GNOME
+  208.2 kB  linux-tray: Linux tray icons
+  202.4 kB  webp: WebP pictures
+   96.5 kB  jpeg: JPEG pictures
+   16.8 kB  gif: GIF pictures
+```
+
+Depend on `incular` without its default features, and name those that the app
+uses. [`desktop-minimal`](/docs/introduction/installation#feature-flags) is
+`desktop` without any of these, and took the counter from 22.0 MB to 19.1 MB:
+
+```toml
+[dependencies]
+incular = { version = "0.1", default-features = false, features = ["desktop-minimal", "material", "jpeg"] }
+```
+
+## Compare two builds
+
+Keep a report, and compare a later build with it:
+
+```sh
+cargo incular size --dist --json size.json
+# after a change
+cargo incular size --dist --compare size.json
+```
+
+The JSON has every row and not only the first 20, so a CI job can read it.
+
+## Look into a finished app
+
+`--file` builds nothing. It takes a program, an `.apk`, `.aab` or `.ipa`, or
+the folder of a [web app](/docs/api/platform/web):
+
+```sh
+cargo incular size --file dist
+```
+
+Crates and functions show only when the program still has its names.

@@ -23,6 +23,15 @@ require a live viewport. They return
 detachment. A controller with headless metrics still has no viewport.
 The position-level methods remain available for headless use.
 
+## Scrolling to items
+
+`ItemScrollController` addresses a lazy list by item index instead of by
+pixel. It holds the request; the viewport that lays out the list resolves it
+against the rows it has just measured, through the `ScrollItemSource` of the
+mounted sliver. `animate_to` covers a share of the distance that remains on
+each tick, so a destination that moves while rows are measured bends the
+motion and does not break it.
+
 ## Opt-in restoration
 
 `ScrollController::restored(scope, key)` and

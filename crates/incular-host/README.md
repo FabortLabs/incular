@@ -118,3 +118,10 @@ DX12 set `$env:WGPU_BACKEND = "dx12"` in PowerShell and run
 `cargo test -j1 -p incular-tests --test suite native_animation_host_delegates_and_restores_primary -- --ignored --test-threads=1`.
 The test requires actual native activation, a capture at the original
 translation, demotion and resize. It does not capture the desktop.
+
+`FramePacer` admits scheduled animation frames using a window-local monotonic
+phase, never queues catch-up frames, and contributes a deadline only while
+work exists. Native desktop waits on the existing event-loop deadline;
+web and mobile skip display callbacks before running frame work. Capped
+desktop windows opt out of autonomous timed-scene replay so that it cannot
+compete with the capped UI cadence. Automatic windows keep it unchanged.

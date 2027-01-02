@@ -467,11 +467,13 @@ impl BuildContext {
         self.record_environment(EnvironmentFields::ACCESSIBILITY);
         self.environment.borrow().paragraph_spacing_override
     }
-    /// Flutter's `MediaQueryData.disableAnimations`, which Incular reads
-    /// from the reduced-motion preference.
+    /// Flutter's `MediaQueryData.disableAnimations`: whether animations should
+    /// be left out. It follows the reduced-motion preference on a platform
+    /// with one setting for both; iOS reports only reduced motion.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.reduced_motion()
+        self.record_environment(EnvironmentFields::REDUCED_MOTION);
+        self.environment.borrow().animations_disabled()
     }
     fn record_environment(&self, field: EnvironmentFields) {
         self.environment_dependencies

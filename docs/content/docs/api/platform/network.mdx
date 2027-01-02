@@ -1,0 +1,93 @@
+---
+title: Network
+description: Whether the device is connected, how, and when that changes.
+icon: Wifi
+---
+
+`incular::network` tells whether the device is connected to a network.
+
+| Call | Answer |
+| --- | --- |
+| `status()` | How the device is connected now |
+| `changes()` | The same as a stream: now, and after each change |
+| `capabilities()` | What this system can tell |
+
+Connected does not mean that the internet works. The router may have lost its line, a
+hotel may want a sign-in first, and a server may be down. So never ask before a
+request whether it could work: send it, and use the status to say why it failed or to
+try again.
+
+```rust
+use incular::device::{self, DeviceError};
+use incular::network;
+use incular::prelude::*;
+
+async fn follow() -> Result<(), DeviceError> {
+    let mut changes = network::changes();
+    while let Some(status) = changes.try_next().await? {
+        println!("{}", if status.online { "Connected" } else { "Offline" });
+    }
+    Ok(())
+}
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(TextDirection::Ltr, Text::new("Hello")).into()
+    })
+    .expect("valid application");
+    drop(device::spawn(follow()));
+    incular::run(app).expect("run application");
+}
+```
+
+[Queries](/docs/api/state/query) need none of this. Those on screen load again by
+themselves when the device is connected again, if they are stale or failed.
+
+## The status
+
+| Field | Meaning |
+| --- | --- |
+| `online` | There is a network that leads further |
+| `kind` | `Wifi`, `Mobile` or `Wired`, or `None` for others and where the system does not tell |
+| `metered` | The user may pay by the amount, so let large downloads wait |
+
+A change is reported once it has lasted half a second. A phone that leaves the house
+turns from Wi-Fi to the mobile network without being offline in between.
+
+## What each system does
+
+| System | Source | Kind | Metered |
+| --- | --- | --- | --- |
+| Android | The app's default network | yes | yes |
+| iOS, macOS | `NWPathMonitor` | yes | yes |
+| Windows | The connection for the internet | yes | yes |
+| Linux | NetworkManager, else the desktop portal | with NetworkManager | yes |
+| Web | `navigator.onLine` | in Chromium on phones and tablets | no |
+
+- **Linux** without either answers `Unavailable`.
+- **Browsers** may say that they are online while only a virtual network is left.
+- **Android** needs no more than what `cargo incular` declares. An app with a manifest
+  of its own adds `android.permission.ACCESS_NETWORK_STATE`.
+- The system is asked from the first call on, until the app ends. That costs nothing
+  while nothing changes.
+
+## Testing
+
+`fake_status` stands in for the system. Make it before the app asks.
+
+```rust
+use incular::device::DeviceFuture;
+use incular::network::{self, Kind, Status};
+
+pub fn ask() -> DeviceFuture<Status> {
+    network::status()
+}
+
+#[test]
+fn a_lost_network_is_noticed() {
+    let network = network::fake_status(Status::online(Some(Kind::Wifi), Some(false)));
+    drop(ask());
+    network.set(Status::offline());
+    drop(ask());
+}
+```
