@@ -410,6 +410,16 @@ impl BuildContext {
         self.record_environment(EnvironmentFields::ACCESSIBILITY);
         self.environment.borrow().always_use_24_hour_format
     }
+    /// Numbers, dates and times as the user writes them, in the first language
+    /// of the system and with its clock. In a `Builder`, the context has the
+    /// same method, which follows the language of the application as well.
+    #[must_use]
+    pub fn formats(&self) -> Rc<incular_config::Formats> {
+        let always_use_24_hour_format = self.always_use_24_hour_format();
+        self.record_environment(EnvironmentFields::LOCALE);
+        let environment = self.environment.borrow();
+        incular_config::Formats::for_user(None, &environment.locales, always_use_24_hour_format)
+    }
     #[must_use]
     pub fn accessible_navigation(&self) -> bool {
         self.record_environment(EnvironmentFields::ACCESSIBILITY);

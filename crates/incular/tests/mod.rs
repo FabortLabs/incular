@@ -170,6 +170,8 @@ mod flutter350_widget_preview_factory;
 mod flutter350_zero_area_paragraph_clip;
 #[path = "flutter_directionality.rs"]
 mod flutter_directionality;
+#[path = "formats.rs"]
+mod formats;
 #[path = "forms_focus_surface.rs"]
 mod forms_focus_surface;
 #[path = "foundation_error_facade.rs"]
