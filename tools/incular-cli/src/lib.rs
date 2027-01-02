@@ -57,6 +57,7 @@ pub mod shortcuts;
 pub mod size;
 pub mod symbols;
 pub mod test;
+mod tool_commands;
 pub mod updates;
 pub mod web;
 
@@ -100,6 +101,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
         Command::Mcp(args) => mcp::serve(&args),
+        Command::Devtools(args) => tool_commands::devtools(&args),
+        Command::Preview(args) => tool_commands::preview(&args),
         Command::HotRun(args) => hot_run(&args),
         Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),

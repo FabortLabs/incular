@@ -59,6 +59,10 @@ pub enum Command {
     Run(RunArgs),
     /// Serve app-local desktop automation over MCP stdio.
     Mcp(McpArgs),
+    /// Launch the desktop DevTools inspector matching this app's SDK.
+    Devtools(DevtoolsArgs),
+    /// Preview widget factories in a browser using this project's SDK.
+    Preview(PreviewArgs),
     /// Build and start the app and show code edits while it runs: on this
     /// computer they are patched in, under `dx serve --hot-patch`; in the
     /// browser the page reloads.
@@ -350,6 +354,87 @@ pub struct RunArgs {
     /// Desktop: arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
+}
+
+/// A package, not an app binary or flavor. Both tools use its resolved SDK
+/// and do not receive app build-only environment variables.
+#[derive(Debug, Args)]
+pub struct ToolSelection {
+    /// Project directory (a library package is valid too).
+    #[arg(long, value_name = "DIR", conflicts_with = "package")]
+    pub app: Option<PathBuf>,
+    /// Package in the current workspace.
+    #[arg(short, long, value_name = "NAME")]
+    pub package: Option<String>,
+    #[command(flatten)]
+    pub cargo: CargoArgs,
+}
+
+impl ToolSelection {
+    pub(crate) fn selection(&self) -> Selection {
+        let mut cargo_flags = self.cargo.flags();
+        // Match the app's existing lockfile without reconciling it as a side
+        // effect of opening a developer tool.
+        if !self.cargo.locked && !self.cargo.frozen {
+            cargo_flags.push("--locked");
+        }
+        Selection {
+            app: self.app.clone(),
+            package: self.package.clone(),
+            cargo_flags,
+            ..Selection::default()
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct DevtoolsArgs {
+    #[command(flatten)]
+    pub which: ToolSelection,
+    /// Install (or explicitly refresh) the matching tool in this project's
+    /// target directory; do not start it. No automatic installation.
+    #[arg(long, conflicts_with = "target_pid")]
+    pub install: bool,
+    /// Select a running authenticated target instead of the usual chooser.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub target_pid: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+pub struct PreviewArgs {
+    #[command(flatten)]
+    pub which: ToolSelection,
+    /// Install (or explicitly refresh) the matching previewer; do not start.
+    #[arg(long, conflicts_with_all = ["web_server", "headless", "machine", "watch", "no_watch", "restart_on_stdin", "preference_file", "target_dir", "online"])]
+    pub install: bool,
+    /// Serve on loopback without opening the browser.
+    #[arg(long, conflicts_with = "headless")]
+    pub web_server: bool,
+    /// Open the browser without a visible window.
+    #[arg(long)]
+    pub headless: bool,
+    /// Emit one correlated JSON event per line on stdout.
+    #[arg(long)]
+    pub machine: bool,
+    /// Rebuild on Rust source saves.
+    #[arg(long, conflicts_with = "no_watch")]
+    pub watch: bool,
+    /// Only build once (unless using restart-on-stdin).
+    #[arg(long)]
+    pub no_watch: bool,
+    /// Accept restart requests over stdin.
+    #[arg(long)]
+    pub restart_on_stdin: bool,
+    /// Machine-mode preview preferences path.
+    #[arg(long, requires = "machine", value_name = "FILE")]
+    pub preference_file: Option<PathBuf>,
+    /// Reuse a specified preview build cache.
+    #[arg(long, value_name = "DIR")]
+    pub target_dir: Option<PathBuf>,
+    /// Allow preview compilation to fetch missing dependencies, instead of
+    /// its default offline policy.
+    #[arg(long, conflicts_with_all = ["offline", "frozen"])]
+    pub online: bool,
 }
 
 #[derive(Debug, Args)]

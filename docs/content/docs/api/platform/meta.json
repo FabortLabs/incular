@@ -45,6 +45,7 @@
     "diagnostics",
     "devtools",
     "devtools-http",
+    "preview",
     "hot-reload"
   ]
 }

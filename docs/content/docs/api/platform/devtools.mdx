@@ -10,13 +10,42 @@ incular = { version = "0.1", features = ["devtools"] }
 ```
 
 Enables `incular-devtools` (bridge) + `incular-devtools-protocol` (versioned
-messages). The standalone DevTools application under `tools/` is unpublished.
+messages). The standalone desktop inspector is a separate optional companion, not an app dependency.
 
 | Piece | Role |
 | --- | --- |
 | `incular-devtools` | Diagnostics transport bridge (feature-gated) |
 | `incular-devtools-protocol` | Versioned messages shared with tooling |
-| `tools/` app | Standalone desktop inspector (unpublished) |
+| `incular-devtools-ui` | Separate installable desktop inspector |
+
+## Install and open
+
+From the app's package directory (or select it with `--app DIR` or
+`-p PACKAGE`), resolve the app's dependencies first so `Cargo.lock` exists:
+
+```sh
+cargo incular devtools --install
+cargo incular devtools
+```
+
+The first command explicitly installs the exact SDK-compatible companion into
+the project's Cargo target directory. It uses the matching published
+`incular-devtools-ui` release, or the selected local Incular checkout's own
+tool source. The second launches only that installed version; no background
+or global install, and no fallback to a different version. Use `--offline`
+for cached dependencies only. The package must be released before a registry
+installation is available.
+
+Start a DevTools-feature app in a separate terminal (for example,
+`INCULAR_DEVTOOLS=1 cargo incular run` on shells that support this syntax),
+then use the target chooser or `cargo incular devtools --target-pid PID`.
+The inspector runs on the developer's desktop, even for supported mobile
+and browser targets. Run `cargo incular run web --devtools`,
+`cargo incular run android --devtools` or `cargo incular run ios --devtools`
+(iOS simulator, debug only) for their authenticated local relay. Don't
+expose a diagnostic session to the public
+internet. App flavors do not change the SDK companion or provide tool
+environment variables.
 
 ## Devtools-only signal helpers
 

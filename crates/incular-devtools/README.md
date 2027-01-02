@@ -29,6 +29,16 @@ integration examples.
 
 ## Widget previews in a browser
 
+For app authors, `cargo incular preview --install` installs the companion
+matching the selected library's resolved Incular SDK version in the
+project's target directory. Then `cargo incular preview` starts it;
+`--web-server` serves on loopback without a visible browser. The installer
+enables discovery and watching, and local checkouts use their own SDK
+source. A separate registry release must be available for a registry SDK.
+The direct binary's `--version` reports its package version without
+discovering, compiling or opening a gallery.
+
+
 Build the preview command with the `preview-discovery` feature. From a Cargo
 project, `incular-preview start` builds the project's WebGPU gallery and opens
 Chrome, Chromium, or Edge with an isolated temporary profile. Use

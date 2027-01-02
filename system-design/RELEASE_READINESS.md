@@ -68,8 +68,10 @@ experimental release.
   do not mean their dependency packages can remain unpublished.
 - [ ] Decide whether standalone Android/iOS semantic adapters are part of this
   release. If included, describe host-wiring requirements; if deferred, exclude
-  them consistently from the release set. Keep the DevTools UI unpublished unless
-  a separate installation/distribution plan is deliberately added.
+  them consistently from the release set. The DevTools UI now has a deliberate
+  separate distribution plan: publish the version-matched companion after its
+  SDK dependencies, and verify its install and launch separately from the app
+  facade. No release upload is part of the CLI implementation.
 - [ ] Add package documentation links, focused keywords/categories, and explicit
   archive-content rules where needed. Ensure license/notice files, shaders,
   generated sources, and compile-time assets are present; omit local diagnostics

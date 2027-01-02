@@ -16,14 +16,20 @@ pub use transport::ProtocolSession;
 pub mod views;
 
 /// Runs the standalone DevTools application against the selected target.
-pub fn run() {
+pub fn run() -> std::process::ExitCode {
+    use std::process::ExitCode;
     match create_application(session::requested_target_pid(std::env::args_os())) {
-        Ok(application) => {
-            if let Err(error) = incular::run(application) {
+        Ok(application) => match incular::run(application) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
                 eprintln!("DevTools runtime: {error:?}");
+                ExitCode::FAILURE
             }
+        },
+        Err(error) => {
+            eprintln!("unable to start DevTools: {error:?}");
+            ExitCode::FAILURE
         }
-        Err(error) => eprintln!("unable to start DevTools: {error:?}"),
     }
 }
 

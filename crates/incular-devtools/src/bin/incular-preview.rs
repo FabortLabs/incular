@@ -346,7 +346,17 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    match parse(env::args_os().skip(1)) {
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--version") {
+        let _ = args.next();
+        if args.next().is_none() {
+            println!(concat!("incular-preview ", env!("CARGO_PKG_VERSION")));
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("--version takes no other arguments");
+        return ExitCode::from(2);
+    }
+    match parse(args) {
         Ok(Some(args)) => match run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

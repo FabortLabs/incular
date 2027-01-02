@@ -5,7 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 description = "Standalone Incular DevTools application (built with Incular)"
-publish = false
+publish = true
+readme = "README.md"
+documentation = "https://docs.rs/incular-devtools-ui"
+include = ["src/**", "tests/support/**", "README.md", "LICENSE"]
 license.workspace = true
 repository.workspace = true
 [lints]
@@ -46,3 +49,8 @@ doc = false
 name = "devtools_profile_probe"
 path = "tests/support/profile_probe.rs"
 doc = false
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = []

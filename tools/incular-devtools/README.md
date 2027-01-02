@@ -11,6 +11,22 @@
 The tool opts into the exact facade features it needs (desktop, controls,
 material, and devtools) instead of inheriting the facade default set.
 
+## Install from an app project
+
+```sh
+cargo incular devtools --install
+cargo incular devtools
+```
+
+The CLI installs the exact SDK version of this companion into the selected
+app's Cargo target directory. A local SDK checkout installs its own source;
+a registry SDK requires the corresponding published `incular-devtools-ui`
+version. Run the CLI with `--offline` to use cached dependencies only.
+Nothing installs automatically; the desktop tool's `--version` reports its
+package version before opening a window. For a specific connected target,
+use `cargo incular devtools --target-pid PID`. Building in the workspace
+with `cargo run -p incular-devtools-ui` remains supported.
+
 ## Workspace
 
 The native workbench has a grouped sidebar (Inspect, Profile, Trees, Runtime)
