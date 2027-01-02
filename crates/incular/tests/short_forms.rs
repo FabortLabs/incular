@@ -217,6 +217,32 @@ fn a_dialog_opens_over_its_page_and_closes() {
 }
 
 #[test]
+fn the_prelude_names_what_components_use() {
+    // A helper takes the context that `Builder` and `local` give.
+    fn title(cx: &BuildContext) -> Widget {
+        Text::new("Title")
+            .color(ThemeData::of(cx).color_scheme().primary)
+            .into()
+    }
+    fn page(cx: &mut AppContext) -> Widget {
+        let _ = cx.task_scope();
+        MaterialApp::new(widgets_page()).into()
+    }
+    fn widgets_page() -> Widget {
+        Column::new(widgets![
+            Builder::new(title),
+            local(|| (), |(), cx| title(cx))
+        ])
+        .into()
+    }
+    let mut app = Application::new(page).unwrap();
+    frame(&mut app);
+
+    let load = Action::<u32, u32, String>::new(|value| async move { Ok(value) });
+    assert!(matches!(load.state(), ActionState::Idle));
+}
+
+#[test]
 fn local_state_stays_when_another_builder_comes_before_it() {
     let offline = Signal::new(false);
     let made = Rc::new(Cell::new((0, 0)));

@@ -346,14 +346,18 @@ pub mod prelude {
     /// `localStorage` persistence, the browser default for restoration.
     #[cfg(target_arch = "wasm32")]
     pub use incular_runtime::BrowserRestorationStore;
+    /// The context of an application's root builder, which can also start
+    /// tasks and open windows. Everything below the root builds with a
+    /// [`BuildContext`].
+    pub use incular_runtime::BuildContext as AppContext;
     /// Browser targets have no Tokio runtime.
     #[cfg(not(target_arch = "wasm32"))]
     pub use incular_runtime::TokioHandle;
     pub use incular_runtime::{
         AccessibilityDiagnostics, Application, ApplicationDiagnostics, ApplicationLifecycle,
-        AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
-        EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
-        FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
+        AsyncState, AsyncValue, BudgetStatistics, ClaimedRestorationScope, EditingDiagnostics,
+        FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord, FrameStatistics,
+        GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
         NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
         OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot, Preferences,
@@ -368,6 +372,7 @@ pub mod prelude {
         WindowDiagnostics, WindowError, WindowFocusSubscription, WindowHandle, WindowOpener,
         WindowPlacementError, WindowRestorationId,
     };
+    pub use incular_runtime::{Action, ActionDispatchError, ActionError, ActionState};
     #[cfg(any(
         feature = "desktop-host",
         feature = "web-host",
@@ -401,6 +406,7 @@ pub mod prelude {
         TextScaler, TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis,
         WidgetSpan, lerp_font_variations,
     };
+    pub use incular_widgets::BuildContext;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
     pub use incular_widgets::Property;
     pub use incular_widgets::TextureFrameNotifier;
@@ -454,7 +460,7 @@ pub mod prelude {
     // Explicit animation builders, the transition controllers and Flutter's
     // `RelativeRect`.
     pub use incular_widgets::{
-        AbsorbPointer, Action, ActionContext, ActionDispatchInvocation, ActionDispatcher,
+        AbsorbPointer, ActionContext, ActionDispatchInvocation, ActionDispatcher,
         ActionInvocationPhase, ActionListener, ActionLookupError, ActionOutput,
         ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, ActionScope, Actions,
         ActivateIntent, Align, AlignTransition, AnimatedAlign, AnimatedContainer,

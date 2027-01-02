@@ -59,7 +59,7 @@ fn add_button_counts() {
 }
 ```
 
-- Derived values: `incular::reactive::Memo`. Async work: `incular::reactive::Action`,
+- Derived values: `incular::reactive::Memo`. Async work: `Action`,
   or `cx.spawn_into`. Never block the UI thread.
 - Long lists: `ListView::builder(count, |index| ...)`.
 - `widgets![a, "text", ..rows, ..option]` holds children of any type.
@@ -75,7 +75,6 @@ fn add_button_counts() {
 - `Builder` closures return a `Widget`: end them with `.into()`. Leave it out in
   `widgets!`, `local` and `watch`; for branches of two types write
   `Widget::from(..)`.
-- A function that takes `cx` needs `use incular::widgets::BuildContext;`.
 - Import `material_prelude` or `controls_prelude`, not both. Each includes
   `prelude`.
 

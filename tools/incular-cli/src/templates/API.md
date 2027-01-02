@@ -8,7 +8,6 @@ The signatures most screens need. All of it is in
 - `S`: `impl Into<String>`. `F(..)`: `impl Fn(..) + 'static`.
 - Sizes are `f32`: write `8.0`, not `8`. Durations: `ms(300)`.
 - Leave out `.into()` where `W` or `Ws` is expected; for branches of different types write `Widget::from(..)`.
-- `cx` in a function of your own is `&incular::widgets::BuildContext`.
 
 ## App
 
@@ -33,8 +32,9 @@ Signal<T>, all by reference:
 - callbacks: .set_to(value) for F(), .update_with(|&mut T| ..) for F(), .setter() for F(T)
 - in a callback: .set(T) -> bool, .update(|&mut T| ..); end the closure with `;`
 - Signal<bool>: .dialog(page W, || AlertDialog) -> Widget: a modal dialog while true
+fn part(cx: &BuildContext) -> Widget: a helper that takes the context of `local` or `Builder`. The `cx` of `Application::new` is an `AppContext`; only it has .spawn_into(future, |result, _| ..)
 Builder::new(|cx| -> Widget): rebuilds when a signal it read changes; its closure needs `.into()`
-Async: `use incular::reactive::{Action, ActionError, ActionState};` Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(ActionError::Operation(Err) or another)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
+Async: Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(ActionError::Operation(Err) or another)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
 
 ## Layout
 
