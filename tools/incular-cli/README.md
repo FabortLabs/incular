@@ -93,9 +93,13 @@ cargo run -p incular-cli -- run web -p incular-counter-example --release
 
 ## Readable release crashes
 
-Release and distribution builds made by `cargo incular build` or
-`cargo incular package` keep symbols for the **same linked image**, not a
-second build guessed to have the same addresses. The tool prints the build
+Distribution builds (`--dist`), desktop installers (`cargo incular package`)
+and release Android App Bundles keep symbols for the **same linked image**,
+not a second build guessed to have the same addresses. Plain `build --release`
+and `run --release` retain the normal Cargo profile, with no extra debug
+information or symbol archive. Capture uses `line-tables-only` for native
+functions, inlined frames, files and lines, rather than full variable/type
+debug information. The tool prints the build
 ID and the local archive directory. Native symbols go under
 `target/incular/.symbols/<app-id>/<target>-<hash>/<version>/<build-id>/`.
 The Cargo artifact stays unstripped in its build cache; the native distributable
@@ -107,24 +111,30 @@ Debug builds and ordinary `cargo run`/hot reload are unchanged.
   `llvm-objcopy` (Android uses the selected NDK). A release app bundle uses
   Gradle's `ndk.debugSymbolLevel = "FULL"` with the unstripped native library,
   and the tool checks that the finished AAB contains a stripped native
-  library and matching full-debug Play metadata for each ABI. APKs use the
+  library and matching line-information Play metadata for each ABI. APKs use the
   stripped copy. [Android native symbols](https://developer.android.com/build/include-native-symbols)
 - macOS and iOS: Mach-O UUID and `dsymutil`'s matching dSYM, with stripped
   binaries signed as before.
-- Windows (MSVC): matching CodeView PDB GUID and age, and a local PE/PDB
-  pair; the installed executable keeps its CodeView identity. GNU Windows
-  images without a PDB are reported unsupported.
+- Windows (MSVC): matching CodeView PDB GUID and age read directly from the
+  PDB, and a local PE/PDB pair; the installed executable keeps its CodeView
+  identity. No external PDB inspection tool is needed. GNU Windows images
+  without a PDB cannot be archived.
 - Web: preserve function names in the actual post-bindgen published Wasm
   module; the local archive hashes that exact module, not raw Cargo Wasm
   with different function indices. `incular-build.json` in the generated
   site gives its version and full build ID. Keep this file with the relevant
   deployment's crash report.
 
-Install LLVM tools for the native symbolizer (`llvm-symbolizer`,
-`llvm-pdbutil` for PDBs, `dsymutil` on Apple; `rustup component add llvm-tools-preview`
-provides objcopy/strip). The executable may be set explicitly with, for
-example, `INCULAR_LLVM_SYMBOLIZER` or `INCULAR_LLVM_OBJCOPY`. Missing tools
-or missing/mismatched symbols are errors, not success with guessed names.
+The optional native archive tools are LLVM objcopy/strip
+(`rustup component add llvm-tools-preview`) and Apple `dsymutil`
+(Xcode command-line tools). If one is unavailable, the build warns once
+and keeps its normal Cargo profile and stripping. An executable without a
+usable build identity cannot be archived either; the normal stripped build
+is retained. A mismatched identity or a broken AAB still fails the build.
+For local decoding install `llvm-symbolizer`; its executable may be set with
+`INCULAR_LLVM_SYMBOLIZER`, or objcopy with `INCULAR_LLVM_OBJCOPY`.
+`symbolize` remains strict: missing tools, missing or mismatched symbols are
+errors, never success with guessed names.
 Set `INCULAR_SYMBOLS=0` on a build to retain the prior build/strip workflow
 without archiving. Back up archives before `cargo clean` or
 `cargo incular clean --all` (ordinary per-app clean does not remove archives).
@@ -135,7 +145,7 @@ exception.
 Run from the original app directory (or select it with `--app`):
 
 ```sh
-cargo incular build --release
+cargo incular build --dist
 cargo incular symbolize crash.txt
 ```
 

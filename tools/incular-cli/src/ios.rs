@@ -52,29 +52,35 @@ pub fn build(
     let mut features = features.unwrap_or(&config.mobile_features).to_vec();
     features.extend(project.permission_features());
     let triple = destination.triple();
-    let mut command = project.cargo("build");
-    command
-        .args(["--target", triple, "--no-default-features"])
-        .args(profile.cargo_args())
-        .env("IPHONEOS_DEPLOYMENT_TARGET", &config.ios.deployment_target);
-    if !features.is_empty() {
-        command.arg("--features").arg(features.join(","));
-    }
-    crate::symbols::configure(&mut command, profile, false);
-    process::run(&mut command)?;
     let name = project.target.name();
     let executable = project
         .target_dir
         .join(triple)
         .join(profile.dir())
         .join(project.target.output_path(""));
-    let executable = crate::symbols::native_artifact(
+    let built = crate::symbols::NativeCapture::new(profile, false, true, None).build(
         project,
         profile,
-        &executable,
-        crate::symbols::strip(project, profile),
         None,
+        None,
+        |capture| {
+            let mut command = project.cargo("build");
+            command
+                .args(["--target", triple, "--no-default-features"])
+                .args(profile.cargo_args())
+                .env("IPHONEOS_DEPLOYMENT_TARGET", &config.ios.deployment_target);
+            if !features.is_empty() {
+                command.arg("--features").arg(features.join(","));
+            }
+            if capture {
+                crate::symbols::configure(&mut command, profile, false);
+            }
+            process::run(&mut command)?;
+            Ok(executable.clone())
+        },
+        PathBuf::as_path,
     )?;
+    let executable = built.shipped;
     let app = project.generated_dir("ios").join(format!("{name}.app"));
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {

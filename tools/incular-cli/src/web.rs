@@ -92,7 +92,9 @@ pub fn build(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
-    crate::symbols::configure(&mut command, profile, true);
+    if crate::symbols::enabled(profile, false) {
+        crate::symbols::configure(&mut command, profile, true);
+    }
     process::run(&mut command)?;
     package(project, profile, &bindgen, purpose.directory())
 }
@@ -174,7 +176,7 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
         .arg(staging);
     if profile != Profile::Debug {
         command.arg("--remove-producers-section");
-        if !crate::symbols::enabled(profile) {
+        if !crate::symbols::enabled(profile, false) {
             command.arg("--remove-name-section");
         }
     }

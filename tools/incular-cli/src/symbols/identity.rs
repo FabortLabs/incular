@@ -2,9 +2,20 @@
 use anyhow::{Context, Result, bail};
 use object::{BinaryFormat, Object, ObjectSegment};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, fs::File, io::Read, path::Path};
+use std::{
+    fmt::Write as _,
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 const MAX_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Absence of identity is different from a corrupt or mismatched identity.
+/// It disables optional capture, never strict symbolization.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct MissingIdentity(pub &'static str);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Format {
@@ -65,6 +76,122 @@ pub fn pdb_guid(mut bytes: [u8; 16]) -> String {
     hex(&bytes)
 }
 
+/// Read MSF 7.0's directory and PDB information stream without an LLVM
+/// subprocess or an allocation proportional to the declared PDB size.
+/// The stream directory carries one block list per non-nil stream.
+pub fn pdb_id(path: &Path) -> Result<String> {
+    const MAGIC: &[u8; 32] = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0";
+    const MAX_DIRECTORY: usize = 16 * 1024 * 1024;
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    if !file.metadata()?.is_file() || length > MAX_IMAGE_BYTES {
+        bail!("PDB must be a regular file of at most 512 MiB");
+    }
+    let mut header = [0; 56];
+    file.read_exact(&mut header)?;
+    if &header[..32] != MAGIC {
+        bail!("unsupported PDB MSF header");
+    }
+    let word = |bytes: &[u8], offset: usize| -> Result<u32> {
+        Ok(u32::from_le_bytes(
+            bytes
+                .get(offset..offset + 4)
+                .context("truncated PDB stream directory")?
+                .try_into()?,
+        ))
+    };
+    let block_size = word(&header, 32)? as usize;
+    let blocks = word(&header, 40)? as usize;
+    let directory_size = word(&header, 44)? as usize;
+    let block_map = word(&header, 52)? as usize;
+    if !(512..=65536).contains(&block_size)
+        || !block_size.is_power_of_two()
+        || blocks < 2
+        || (blocks as u64).checked_mul(block_size as u64) != Some(length)
+        || !(4..=MAX_DIRECTORY).contains(&directory_size)
+        || block_map == 0
+        || block_map >= blocks
+    {
+        bail!("invalid PDB MSF block layout");
+    }
+    let directory_blocks = directory_size.div_ceil(block_size);
+    if directory_blocks > block_size / 4 {
+        bail!("PDB directory block map exceeds one block");
+    }
+    let mut read_block = |index: usize, output: &mut [u8]| -> Result<()> {
+        if index == 0 || index >= blocks || output.len() > block_size {
+            bail!("PDB block index out of bounds");
+        }
+        file.seek(SeekFrom::Start(index as u64 * block_size as u64))?;
+        file.read_exact(output)?;
+        Ok(())
+    };
+    let mut indices = vec![0; directory_blocks * 4];
+    read_block(block_map, &mut indices)?;
+    let mut directory = vec![0; directory_size];
+    // The total block count is bounded by the actual file length above.
+    // A bit vector avoids allocating a tree node for every stream block.
+    let mut occupied = vec![false; blocks];
+    occupied[block_map] = true;
+    let mut claim = |index: usize| -> Result<()> {
+        if index == 0 || index >= blocks || std::mem::replace(&mut occupied[index], true) {
+            bail!("invalid or duplicate PDB block");
+        }
+        Ok(())
+    };
+    for (i, chunk) in directory.chunks_mut(block_size).enumerate() {
+        let block = word(&indices, i * 4)? as usize;
+        claim(block)?;
+        read_block(block, chunk)?;
+    }
+    let streams = word(&directory, 0)? as usize;
+    if streams < 4 || streams > (directory.len() - 4) / 4 {
+        bail!("invalid PDB stream count");
+    }
+    let mut cursor = 4 + streams * 4;
+    let mut info_block = None;
+    let mut debug_info = false;
+    for index in 0..streams {
+        let size = word(&directory, 4 + index * 4)?;
+        if size == u32::MAX {
+            continue;
+        }
+        let count = (size as usize).div_ceil(block_size);
+        if count > (directory.len() - cursor) / 4 || count > blocks {
+            bail!("PDB stream block list exceeds directory");
+        }
+        for page in 0..count {
+            let block = word(&directory, cursor + page * 4)? as usize;
+            claim(block)?;
+            if index == 1 && page == 0 && size >= 28 {
+                info_block = Some(block);
+            }
+        }
+        cursor += count * 4;
+        if index == 3 && size >= 64 {
+            debug_info = true;
+        }
+    }
+    if cursor != directory.len() || !debug_info {
+        bail!("PDB has no valid debug information stream");
+    }
+    let mut info = [0; 28];
+    read_block(
+        info_block.context("PDB has no information stream")?,
+        &mut info,
+    )?;
+    // VC70 (20000404) and later info streams carry a full GUID. Older
+    // PDB versions do not have the identity used by CodeView RSDS.
+    if word(&info, 0)? < 20000404 {
+        bail!("PDB predates GUID information");
+    }
+    let age = word(&info, 8)?;
+    let guid = pdb_guid(info[12..28].try_into()?);
+    let id = format!("pdb-{guid}-{age}");
+    validate_id(&id)?;
+    Ok(id)
+}
+
 pub fn parse(bytes: &[u8]) -> Result<Identity> {
     if bytes.starts_with(b"\0asm") {
         return Ok(Identity {
@@ -76,17 +203,21 @@ pub fn parse(bytes: &[u8]) -> Result<Identity> {
     let file = object::File::parse(bytes).context("unsupported executable image")?;
     let (format, id) = match file.format() {
         BinaryFormat::Elf => {
-            let id = file.build_id()?.context("ELF has no GNU build ID")?;
+            let id = file.build_id()?.ok_or(MissingIdentity(
+                "ELF has no GNU build ID; link with --build-id",
+            ))?;
             (Format::Elf, format!("elf-{}", hex(id)))
         }
         BinaryFormat::MachO => {
-            let uuid = file.mach_uuid()?.context("Mach-O has no UUID")?;
+            let uuid = file
+                .mach_uuid()?
+                .ok_or(MissingIdentity("Mach-O has no UUID"))?;
             (Format::MachO, format!("macho-{}", hex(&uuid)))
         }
         BinaryFormat::Pe => {
-            let info = file
-                .pdb_info()?
-                .context("PE has no CodeView PDB GUID/age")?;
+            let info = file.pdb_info()?.ok_or(MissingIdentity(
+                "PE has no CodeView PDB GUID/age; use an MSVC PDB-producing target",
+            ))?;
             (
                 Format::Pdb,
                 format!("pdb-{}-{}", pdb_guid(info.guid()), info.age()),
