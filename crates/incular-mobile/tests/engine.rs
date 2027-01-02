@@ -292,3 +292,85 @@ fn android_pen_request_reaches_the_mobile_host_once_after_configuring_the_editor
     assert!(!mobile.take_android_stylus_handwriting_start());
     assert_eq!(probes.get(), 1);
 }
+
+#[test]
+fn frame_rate_requests_have_typed_results_and_no_detached_vote() {
+    use incular_platform::{FrameRate, FrameRatePreference as Rate, PlatformOperationErrorKind};
+    let exact = Rate::Exactly(FrameRate::new(30).unwrap());
+    let cap = Rate::AtMost(FrameRate::new(30).unwrap());
+    for supported in [false, true] {
+        let mut engine = MobileEngine::new_with_frame_rate_support(
+            application(),
+            Arc::new(CountingWake::default()),
+            supported,
+        );
+        let id = engine.window_id().unwrap();
+        let handle = engine.application_mut().window_handle(id).unwrap();
+        assert_eq!(
+            handle.capabilities().window.exact_frame_rate.is_supported(),
+            supported
+        );
+        let mut request = handle.set_frame_rate(cap).unwrap();
+        engine.process_runtime_work();
+        assert_eq!(request.try_result(), Some(Ok(())));
+        let mut request = handle.set_frame_rate(exact).unwrap();
+        engine.process_runtime_work();
+        let result = request.try_result().unwrap();
+        if supported {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                PlatformOperationErrorKind::Unsupported
+            );
+        }
+        assert_eq!(engine.native_frame_rate(), Rate::Automatic);
+        assert!(!engine.wants_frame());
+        assert_eq!(engine.frame_deadline(), None);
+        engine.app_lifecycle(incular_platform::AppLifecycleState::Paused);
+        assert_eq!(engine.native_frame_rate(), Rate::Automatic);
+        engine.surface_destroyed();
+        assert_eq!(engine.native_frame_rate(), Rate::Automatic);
+    }
+}
+
+#[test]
+fn exact_startup_preference_is_reported_as_unsupported_on_old_hosts() {
+    use incular_platform::{FrameRate, FrameRatePreference as Rate, PlatformOperationErrorKind};
+    let mut options = WindowOptions::new("exact cadence");
+    options.frame_rate = Rate::Exactly(FrameRate::new(60).unwrap());
+    let app =
+        Application::new_with_options(options, |_| Widget::box_(Size::new(40., 40.), Color::WHITE))
+            .unwrap();
+    let mut engine = MobileEngine::new(app, Arc::new(CountingWake::default()));
+    let id = engine.window_id().unwrap();
+    assert_eq!(
+        engine
+            .application_mut()
+            .window_diagnostics(id)
+            .unwrap()
+            .last_platform_error
+            .unwrap()
+            .kind(),
+        PlatformOperationErrorKind::Unsupported,
+    );
+    assert_eq!(engine.native_frame_rate(), Rate::Automatic);
+    // Publishing screen protection later does not accidentally remove the
+    // native-rate capability from a supported host.
+    let mut supported = MobileEngine::new_with_frame_rate_support(
+        application(),
+        Arc::new(CountingWake::default()),
+        true,
+    );
+    let id = supported.window_id().unwrap();
+    supported.set_content_sensitivity(incular_config::ContentSensitivity::Sensitive);
+    assert!(
+        supported
+            .application_mut()
+            .window_capabilities(id)
+            .unwrap()
+            .window
+            .exact_frame_rate
+            .is_supported()
+    );
+}

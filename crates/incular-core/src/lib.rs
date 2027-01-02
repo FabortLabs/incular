@@ -19,6 +19,8 @@ mod debug_transform;
 pub mod diagnostic_property;
 pub mod diagnostic_tree;
 mod documentation_annotations;
+#[cfg(feature = "error-diagnostics")]
+pub mod error_diagnostics;
 pub mod fast_hash;
 mod float_color;
 mod flutter_version;
@@ -83,6 +85,7 @@ pub use diagnostic_tree::{
 pub use documentation_annotations::{Category, DocumentationIcon, Summary};
 pub use float_color::{ColorSpace, FloatColor};
 pub use flutter_version::FlutterVersion;
+pub use framework_errors::ApplicationErrorHook;
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
     FlutterErrorHandler, FlutterStructuredErrorReporter, MalformedFlutterError,
@@ -102,10 +105,10 @@ pub use input::{
     ImeEvent, InputEvent, Key as KeyboardKey, KeyState, KeyboardEvent, Location,
     LogicalKeyboardKey, Modifiers, NamedKey, NormalizedPressure, PRIMARY_POINTER_BUTTON,
     PhysicalKeyboardKey, PointerContactMetadata, PointerDeviceKind, PointerPanZoomEvent,
-    PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
-    StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture,
-    TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
-    additional_pointer_button_mask,
+    PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, PointerScrollEvent,
+    SECONDARY_POINTER_BUTTON, StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON,
+    TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
+    additional_pointer_button_mask, shortcut_letter,
 };
 pub use key::{
     Key, KeyHandle, KeyId, KeyObject, LocalKey, ObjectKey, StringKey, UniqueKey, ValueKey,

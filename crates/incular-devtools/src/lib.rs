@@ -8,6 +8,9 @@
 #![warn(missing_docs)]
 
 pub mod app_diagnostics;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_memory;
+mod automation_errors;
 pub mod commands;
 pub mod discovery;
 #[cfg(feature = "preview-discovery")]
@@ -105,6 +108,7 @@ pub struct TelemetryQueue {
     inner: tokio::sync::mpsc::Sender<BudgetedTelemetry>,
     dropped: Arc<AtomicU64>,
     payload_bytes: Arc<AtomicUsize>,
+    automation_errors: Arc<automation_errors::ErrorRing>,
 }
 impl TelemetryQueue {
     /// Moves up to `budget` queued application log records (see
@@ -130,10 +134,31 @@ impl TelemetryQueue {
         forwarded
     }
 
+    /// Drains the bounded redacted error history since its last read.
+    #[must_use]
+    pub fn take_automation_errors(
+        &self,
+    ) -> incular_devtools_protocol::automation::AutomationErrors {
+        self.automation_errors.drain()
+    }
+
+    pub(crate) fn record_automation_error(&self, summary: &str) {
+        self.automation_errors.record(summary);
+    }
+
     /// Non-blocking push used by the UI thread. A full bounded queue counts
     /// a drop; DevTools receives periodic `DroppedTelemetry` accounting.
     #[must_use]
     pub fn try_push(&self, event: TargetEvent) -> bool {
+        if matches!(&event, TargetEvent::Log { level, .. } if level.eq_ignore_ascii_case("error")) {
+            self.record_automation_error("Application logged an error (raw message withheld).");
+        }
+        self.try_push_unobserved(event)
+    }
+
+    // Tracing records its safe callsite/metadata explicitly before transport
+    // admission, so do not also count it as an opaque Log error.
+    fn try_push_unobserved(&self, event: TargetEvent) -> bool {
         let mut counter = ByteCounter(0);
         let Some(bytes) = serde_json::to_writer(&mut counter, &event)
             .ok()
@@ -236,6 +261,7 @@ pub struct AgentHandle {
     stopped_notify: Arc<tokio::sync::Notify>,
     diagnostics: Arc<app_diagnostics::CaptureControl>,
     _registration: discovery::DiscoveryRegistration,
+    _framework_error_observer: incular_runtime::error_diagnostics::FrameworkErrorObserver,
 }
 impl AgentHandle {
     /// Enable or disable app HTTP and tracing capture without restarting the
@@ -363,8 +389,19 @@ pub fn spawn(
         inner: telemetry_sender,
         dropped: dropped_for_handle,
         payload_bytes: telemetry_payload_bytes_for_handle,
+        automation_errors: Arc::default(),
     };
     let diagnostics = Arc::new(app_diagnostics::CaptureControl::new(&telemetry));
+    let framework_error_observer =
+        incular_runtime::error_diagnostics::FrameworkErrorObserver::install({
+            let telemetry = telemetry.clone();
+            move |site| {
+                telemetry.record_automation_error(&format!(
+                    "Framework error at {}:{} (details withheld)",
+                    site.file, site.line
+                ))
+            }
+        });
     runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
         session::ServeArgs {
             token: token_for_thread,
@@ -393,6 +430,7 @@ pub fn spawn(
         stopped,
         stopped_notify,
         _registration: registration,
+        _framework_error_observer: framework_error_observer,
     })
 }
 
@@ -453,12 +491,12 @@ pub fn process_rss_mb() -> usize {
 /// Private, resident and peak resident bytes of this process, read from the
 /// operating system without sampling other processes. Heap and GPU fields
 /// stay unset: the caller fills them from its allocator and renderer.
-/// Platforms without an implementation here (macOS, the BSDs) report zeros.
+/// Platforms without an implementation here (the BSDs) report zeros.
 #[must_use]
 pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
     #[allow(unused_mut)]
     let mut memory = incular_devtools_protocol::ProcessMemory::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let field = |name: &str| {
             status
@@ -471,6 +509,10 @@ pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
         memory.resident_bytes = field("VmRSS:");
         memory.peak_resident_bytes = field("VmHWM:");
         memory.private_bytes = field("RssAnon:") + field("VmSwap:");
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(measured) = apple_memory::process_memory() {
+        memory = measured;
     }
     #[cfg(windows)]
     {

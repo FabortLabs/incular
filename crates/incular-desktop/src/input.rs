@@ -30,6 +30,7 @@ pub(crate) struct WindowInputState {
     pub(crate) cursor: PhysicalPosition<f64>,
     pub(crate) modifiers: ModifiersState,
     buttons: MouseButtonState,
+    pub(crate) pens: super::pen_input::PenInputState,
 }
 impl WindowInputState {
     pub(crate) fn translate(

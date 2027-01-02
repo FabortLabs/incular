@@ -40,3 +40,6 @@ fn first_page_uses_small_texture_then_preserves_pinned_content_on_spill() {
         Some(1024)
     );
 }
+
+#[path = "glyph_atlas_cost.rs"]
+mod atlas_cost_tests;

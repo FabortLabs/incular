@@ -2,17 +2,21 @@ use incular_config::TransientRole;
 use incular_host::PresentGate;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
-    NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
-    PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
-    SystemEnvironmentPreferences, WindowKind,
+    ContentSensitivityBackend, NativePointerSample, NativeWindowSystem,
+    NoopContentSensitivityBackend, PhysicalScreenRect, PlatformCapabilities, PlatformLifecycle,
+    PlatformOperationError, PlatformOperationResult, SemanticsAnnouncement,
+    SystemEnvironmentPreferences, WindowKind, badge,
     device::{DeviceError, DeviceReply},
+    haptics, icon_shortcuts,
     links::{self, Capabilities, DeclaredLinks},
+    network,
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
+    screen, share, store_review,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
-use incular_runtime::{NativeApplicationShellRequest, UiDispatcher};
+use incular_runtime::{Application, NativeApplicationShellRequest, UiDispatcher};
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
 use winit::{
@@ -132,6 +136,56 @@ pub trait DesktopPlatformServices {
         links::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
+        incular_platform::web_auth::install_host(|session| {
+            session.finish(Err(DeviceError::Unsupported));
+        });
+    }
+
+    /// Installs what answers `incular_platform::screen`, before the first
+    /// window opens.
+    fn install_screen(&self) {
+        let capabilities = screen::Capabilities::new(CapabilitySupport::Unsupported);
+        screen::install_host(
+            capabilities,
+            |reply| reply.send(Err(DeviceError::Unsupported)),
+            || {},
+        );
+    }
+
+    /// Installs what answers `incular_platform::haptics`, before the first
+    /// window opens. Windows and Linux have no such feedback for apps.
+    fn install_haptics(&self) {
+        let capabilities = haptics::Capabilities::new(CapabilitySupport::Unsupported);
+        haptics::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
+        });
+    }
+
+    /// Installs what answers `incular_platform::share`, before the first window
+    /// opens.
+    fn install_share(&self) {
+        let unsupported = CapabilitySupport::Unsupported;
+        share::install_host(
+            share::Capabilities::new(unsupported, unsupported),
+            |_, reply| reply.send(Err(DeviceError::Unsupported)),
+        );
+    }
+
+    /// Installs what answers `incular_platform::network`, before the first
+    /// window opens.
+    fn install_network(&self) {
+        network::install_host(
+            network::Capabilities::new(CapabilitySupport::Unsupported),
+            || Err(DeviceError::Unsupported),
+        );
+    }
+
+    /// Installs what answers `incular_platform`'s `icon_shortcuts`, `badge` and
+    /// `store_review`, before the first window opens.
+    fn install_icon_services(&self, _application: &Application) {
+        icon_shortcuts::install_unsupported();
+        badge::install_unsupported();
+        store_review::install_unsupported();
     }
 
     /// Adjusts attributes for an application window before it is created,
@@ -209,6 +263,45 @@ pub trait DesktopPlatformServices {
         None
     }
 
+    /// Installs a native pen callback for backends whose Winit version
+    /// cannot express pen identity, hover and cancellation. The callback
+    /// queues plain data on the host event loop. Other backends continue to
+    /// use the per-contact take_native_pointer_sample enrichment hook.
+    fn start_native_pen_input(&self, _deliver: crate::NativePenSink) {}
+
+    /// Registers one owned surface. A facade can report an unavailable
+    /// native capture here; None preserves its existing capability.
+    fn register_native_pen_window(&self, _window: &Window) -> Option<CapabilitySupport> {
+        None
+    }
+
+    fn unregister_native_pen_window(&self, _window: &Window) {}
+
+    /// Clears backend capture on focus loss/disable before the shared state
+    /// sends cancellation and exit for its active pen sessions.
+    fn reset_native_pen_window(&self, _window: &Window) {}
+
+    /// Start an owned, verifiable mouse lock. None retains Winit's native
+    /// cursor-grab command. Browser/AppKit facades supply scoped motion
+    /// callbacks rather than consuming global device motion.
+    fn begin_mouse_look(
+        &self,
+        _window: &Window,
+        _sink: crate::NativeMouseLookSink,
+    ) -> Option<Result<crate::NativeMouseLookStart, PlatformOperationError>> {
+        None
+    }
+
+    /// Release only a lock owned by this window. None uses Winit.
+    fn end_mouse_look(&self, _window: &Window) -> Option<crate::NativeMouseLookEnd> {
+        None
+    }
+
+    /// True only while the facade can verify the native lock for this window.
+    fn mouse_look_active(&self, _window: &Window) -> bool {
+        false
+    }
+
     /// Drains native metadata captured for one Winit pointer contact. This is
     /// intentionally a pull on the event-loop thread: native message hooks only
     /// record POD data and never mutate runtime/widget state across FFI.
@@ -252,6 +345,15 @@ pub trait DesktopPlatformServices {
     }
 
     fn unregister_platform_menu_window(&self, _system: NativeWindowSystem, _window: &Window) {}
+
+    /// What keeps this native window out of screenshots and recordings. Unless
+    /// overridden, nothing does.
+    fn content_sensitivity_backend(
+        &self,
+        _window: &Arc<Window>,
+    ) -> Box<dyn ContentSensitivityBackend> {
+        Box::new(NoopContentSensitivityBackend)
+    }
 
     /// Returns the operating system's alert for this native window, if supported.
     /// This callback runs on the UI thread. Click and Tick are not desktop sounds.
@@ -331,7 +433,7 @@ pub trait DesktopPlatformServices {
     /// channel) for `window`: creates, places, forwards pointers to or
     /// disposes a native view. A WGPU surface cannot composite native views
     /// into its own output, so a host that supports them places them above
-    /// it. The default drops every command and the view's area stays empty.
+    /// it. The default drops every command.
     fn apply_platform_view_command(
         &self,
         _window: &Window,
@@ -341,13 +443,26 @@ pub trait DesktopPlatformServices {
 
     /// Applies a platform view command, optionally returning a synchronous
     /// host acknowledgement. Existing adapters can keep the one-way hook.
+    ///
+    /// The default of a host whose [`Self::platform_view_compositing`] is
+    /// [`incular_platform::PlatformViewCompositing::Unsupported`] refuses
+    /// every creation, so the app learns why the view's area stays empty.
     fn apply_platform_view_command_with_reply(
         &self,
         window: &Window,
         command: &incular_platform::PlatformViewCommand,
     ) -> Option<incular_platform::PlatformViewHostEvent> {
         self.apply_platform_view_command(window, command);
-        None
+        match self.platform_view_compositing() {
+            incular_platform::PlatformViewCompositing::Unsupported => {
+                command.unsupported_on(match std::env::consts::OS {
+                    "windows" => "Windows",
+                    "linux" => "Linux",
+                    other => other,
+                })
+            }
+            incular_platform::PlatformViewCompositing::AboveSurface => None,
+        }
     }
 
     /// Text input that arrived outside Winit, in order, for the windows it
@@ -361,6 +476,16 @@ pub trait DesktopPlatformServices {
     fn take_routed_text_input_events(
         &self,
     ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
+        Vec::new()
+    }
+
+    /// Discrete scroll/scale signals captured outside Winit. The facade
+    /// prevents duplicate Winit delivery and wakes the host when it enqueues
+    /// samples. Native adapters without such metadata retain their usual
+    /// Winit wheel events.
+    fn take_pointer_scroll_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_core::PointerScrollEvent)> {
         Vec::new()
     }
 

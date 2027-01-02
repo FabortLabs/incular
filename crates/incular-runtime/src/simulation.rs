@@ -171,10 +171,32 @@ pub(crate) enum SimulationRequest {
         window_id: WindowId,
         reply: Reply<Screenshot>,
     },
+    #[cfg(feature = "devtools")]
+    AutomationCapture {
+        window_id: WindowId,
+        reply: Reply<Screenshot>,
+    },
+    #[cfg(feature = "devtools")]
+    AutomationWaitForFrame {
+        window_id: WindowId,
+        reply: Reply<()>,
+    },
+    #[cfg(feature = "devtools")]
+    AutomationDeadline {
+        deadline: incular_core::time::Instant,
+        request: Box<SimulationRequest>,
+    },
     GpuResources {
         window_id: WindowId,
         reply: Reply<GpuResourceSummary>,
     },
+}
+
+#[derive(Default)]
+struct RecordedPanic {
+    first: Option<String>,
+    #[cfg(feature = "devtools")]
+    generation: u64,
 }
 
 pub(crate) struct SimulationBridge {
@@ -182,13 +204,13 @@ pub(crate) struct SimulationBridge {
     wake: Mutex<Option<Arc<dyn super::RuntimeWake>>>,
     accepting: AtomicBool,
     /// The message of a panic on the application's UI thread.
-    panic: Arc<Mutex<Option<String>>>,
+    panic: Arc<Mutex<RecordedPanic>>,
 }
 
 thread_local! {
     /// Panic slots of the simulation bridges created on this thread (the
     /// UI thread of their applications).
-    static PANIC_SLOTS: std::cell::RefCell<Vec<std::sync::Weak<Mutex<Option<String>>>>> =
+    static PANIC_SLOTS: std::cell::RefCell<Vec<std::sync::Weak<Mutex<RecordedPanic>>>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -215,7 +237,11 @@ fn install_panic_recorder() {
                         return false;
                     };
                     if let Ok(mut recorded) = slot.lock() {
-                        recorded.get_or_insert_with(|| message.clone());
+                        recorded.first.get_or_insert_with(|| message.clone());
+                        #[cfg(feature = "devtools")]
+                        {
+                            recorded.generation = recorded.generation.wrapping_add(1);
+                        }
                     }
                     true
                 });
@@ -228,7 +254,7 @@ fn install_panic_recorder() {
 impl SimulationBridge {
     pub(crate) fn new(sender: mpsc::Sender<SimulationRequest>) -> Self {
         install_panic_recorder();
-        let panic = Arc::new(Mutex::new(None));
+        let panic = Arc::new(Mutex::new(RecordedPanic::default()));
         let _ = PANIC_SLOTS.try_with(|slots| slots.borrow_mut().push(Arc::downgrade(&panic)));
         Self {
             sender,
@@ -243,12 +269,25 @@ impl SimulationBridge {
         self.panic
             .lock()
             .ok()
-            .and_then(|recorded| recorded.clone())
+            .and_then(|recorded| recorded.first.clone())
             .map(SimulationError::AppPanicked)
     }
 
+    #[cfg(feature = "devtools")]
+    fn panic_generation(&self) -> u64 {
+        self.panic.lock().map_or(0, |recorded| recorded.generation)
+    }
+
     fn enqueue(&self, request: SimulationRequest) -> Result<(), SimulationError> {
-        if let Some(error) = self.panicked() {
+        // Local test Simulation deliberately fails fast on any UI panic.
+        // Authenticated automation is different: the still-live UI can have
+        // recovered a callback panic through Application::on_error. It must
+        // remain inspectable and interactive after reporting that error.
+        #[cfg(feature = "devtools")]
+        let remote = matches!(&request, SimulationRequest::AutomationDeadline { .. });
+        #[cfg(not(feature = "devtools"))]
+        let remote = false;
+        if !remote && let Some(error) = self.panicked() {
             return Err(error);
         }
         if !self.accepting.load(Ordering::Acquire) {
@@ -290,6 +329,12 @@ pub(crate) struct SimulationWaiters {
     frame: HashMap<WindowId, Vec<mpsc::SyncSender<Result<(), SimulationError>>>>,
     capture: HashMap<WindowId, Vec<mpsc::SyncSender<Result<Screenshot, SimulationError>>>>,
     gpu: HashMap<WindowId, Vec<mpsc::SyncSender<Result<GpuResourceSummary, SimulationError>>>>,
+    #[cfg(feature = "devtools")]
+    automation_capture: HashMap<WindowId, (u64, Reply<Screenshot>)>,
+    #[cfg(feature = "devtools")]
+    next_automation_capture: u64,
+    #[cfg(feature = "devtools")]
+    automation_frame: HashMap<WindowId, Vec<Reply<()>>>,
 }
 
 impl SimulationWaiters {
@@ -313,6 +358,10 @@ impl SimulationWaiters {
     /// Reports whether a simulator is waiting for the next presented frame.
     #[must_use]
     pub(crate) fn frame_pending(&self, window_id: WindowId) -> bool {
+        #[cfg(feature = "devtools")]
+        if self.automation_frame.contains_key(&window_id) {
+            return true;
+        }
         self.frame
             .get(&window_id)
             .is_some_and(|waiters| !waiters.is_empty())
@@ -321,9 +370,11 @@ impl SimulationWaiters {
     /// Reports whether a simulator is waiting for a capture.
     #[must_use]
     pub(crate) fn capture_pending(&self, window_id: WindowId) -> bool {
-        self.capture
-            .get(&window_id)
-            .is_some_and(|waiters| !waiters.is_empty())
+        #[cfg(feature = "devtools")]
+        if self.automation_capture.contains_key(&window_id) {
+            return true;
+        }
+        self.capture.contains_key(&window_id)
     }
 
     /// Registers a frame waiter enlisted by simulation request handling.
@@ -366,6 +417,8 @@ impl SimulationWaiters {
             return;
         }
         Self::settle(&mut self.frame, window_id, Ok(()));
+        #[cfg(feature = "devtools")]
+        Self::settle(&mut self.automation_frame, window_id, Ok(()));
         if let Some(result) = capture {
             Self::settle(
                 &mut self.capture,
@@ -378,8 +431,14 @@ impl SimulationWaiters {
     /// Fails simulator requests when a native frame cannot be produced.
     pub(crate) fn fail_frame(&mut self, window_id: WindowId, message: impl Into<String>) {
         let error = SimulationError::FrameFailed(message.into());
+        #[cfg(feature = "devtools")]
+        Self::settle(&mut self.automation_frame, window_id, Err(error.clone()));
         Self::settle(&mut self.frame, window_id, Err(error.clone()));
         let capture_error = SimulationError::CaptureUnavailable(error.to_string());
+        #[cfg(feature = "devtools")]
+        if let Some((_, reply)) = self.automation_capture.remove(&window_id) {
+            let _ = reply.send(Err(capture_error.clone()));
+        }
         Self::settle(&mut self.capture, window_id, Err(capture_error));
     }
 
@@ -387,7 +446,13 @@ impl SimulationWaiters {
     /// application shuts down.
     pub(crate) fn fail_window(&mut self, window_id: WindowId) {
         let error = SimulationError::WindowClosed(window_id);
+        #[cfg(feature = "devtools")]
+        Self::settle(&mut self.automation_frame, window_id, Err(error.clone()));
         Self::settle(&mut self.frame, window_id, Err(error.clone()));
+        #[cfg(feature = "devtools")]
+        if let Some((_, reply)) = self.automation_capture.remove(&window_id) {
+            let _ = reply.send(Err(error.clone()));
+        }
         Self::settle(&mut self.capture, window_id, Err(error.clone()));
         // Resource queries hold no frame debt: closing settles them here,
         // through the same close/shutdown paths as every other waiter, so
@@ -427,6 +492,10 @@ pub struct Simulation {
     bridge: Arc<SimulationBridge>,
     window_id: WindowId,
     keyboard: Arc<Mutex<KeyboardState>>,
+    #[cfg(feature = "devtools")]
+    automation_deadline: Option<incular_core::time::Instant>,
+    #[cfg(feature = "devtools")]
+    automation_panic_generation: Option<u64>,
 }
 
 impl Simulation {
@@ -435,6 +504,10 @@ impl Simulation {
             bridge,
             window_id,
             keyboard: Arc::new(Mutex::new(KeyboardState::default())),
+            #[cfg(feature = "devtools")]
+            automation_deadline: None,
+            #[cfg(feature = "devtools")]
+            automation_panic_generation: None,
         }
     }
 
@@ -451,7 +524,34 @@ impl Simulation {
             bridge: self.bridge.clone(),
             window_id,
             keyboard: self.keyboard.clone(),
+            #[cfg(feature = "devtools")]
+            automation_deadline: self.automation_deadline,
+            #[cfg(feature = "devtools")]
+            automation_panic_generation: self.automation_panic_generation,
         }
+    }
+
+    /// Limits a remote automation action (including all its constituent
+    /// Simulation requests) to one shared deadline. Expired queued requests
+    /// are discarded before they can deliver late input.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn with_automation_timeout(mut self, timeout: Duration) -> Self {
+        self.automation_deadline = Some(incular_core::time::now() + timeout);
+        self.automation_panic_generation = Some(self.bridge.panic_generation());
+        self
+    }
+
+    /// A fresh UI panic during this remote action, not a previously recovered
+    /// one. Return only a fixed category instead of the private panic payload.
+    /// The caller can complete pointer/key release requests before checking it.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn automation_panic(&self) -> Option<SimulationError> {
+        let generation = self.automation_panic_generation?;
+        (self.bridge.panic_generation() != generation).then(|| {
+            SimulationError::AppPanicked("A new UI panic occurred during automation.".into())
+        })
     }
 
     #[must_use]
@@ -570,6 +670,13 @@ impl Simulation {
 
     /// Waits until the next frame for this window has been presented.
     pub fn wait_for_frame(&self) -> Result<(), SimulationError> {
+        #[cfg(feature = "devtools")]
+        if self.automation_deadline.is_some() {
+            return self.request(|reply| SimulationRequest::AutomationWaitForFrame {
+                window_id: self.window_id,
+                reply,
+            });
+        }
         self.request(|reply| SimulationRequest::WaitForFrame {
             window_id: self.window_id,
             reply,
@@ -582,6 +689,15 @@ impl Simulation {
     /// [`Self::click_physical`], or convert it with [`Self::scale_factor`].
     pub fn capture(&self) -> Result<Screenshot, SimulationError> {
         self.request(|reply| SimulationRequest::Capture {
+            window_id: self.window_id,
+            reply,
+        })
+    }
+
+    /// Requests a capture subject to the window's DevTools privacy policy.
+    #[cfg(feature = "devtools")]
+    pub fn capture_for_automation(&self) -> Result<Screenshot, SimulationError> {
+        self.request(|reply| SimulationRequest::AutomationCapture {
             window_id: self.window_id,
             reply,
         })
@@ -607,18 +723,43 @@ impl Simulation {
         build: impl FnOnce(Reply<T>) -> SimulationRequest,
     ) -> Result<T, SimulationError> {
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.bridge.enqueue(build(sender))?;
-        // A panic on the UI thread drops the pending reply (or stalls it):
-        // report the panic rather than a bare disconnect or timeout.
-        match receiver.recv_timeout(SIMULATION_REPLY_TIMEOUT) {
+        let request = build(sender);
+        let timeout = SIMULATION_REPLY_TIMEOUT;
+        #[cfg(feature = "devtools")]
+        let (request, timeout) = if let Some(deadline) = self.automation_deadline {
+            let remaining = deadline.saturating_duration_since(incular_core::time::now());
+            if remaining.is_zero() {
+                return Err(SimulationError::Timeout);
+            }
+            (
+                SimulationRequest::AutomationDeadline {
+                    deadline,
+                    request: Box::new(request),
+                },
+                timeout.min(remaining),
+            )
+        } else {
+            (request, timeout)
+        };
+        self.bridge.enqueue(request)?;
+        // Local test Simulation prefers the recorded panic. Remote tools
+        // must not mislabel a later timeout as an earlier recovered panic;
+        // those reports are available separately in the diagnostics history.
+        let panic_error = || {
+            #[cfg(feature = "devtools")]
+            if self.automation_deadline.is_some() {
+                return self.automation_panic();
+            }
+            self.bridge.panicked()
+        };
+        match receiver.recv_timeout(timeout) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err(self.bridge.panicked().unwrap_or(SimulationError::Timeout))
+                Err(panic_error().unwrap_or(SimulationError::Timeout))
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self
-                .bridge
-                .panicked()
-                .unwrap_or(SimulationError::Disconnected)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(panic_error().unwrap_or(SimulationError::Disconnected))
+            }
         }
     }
 
@@ -1054,6 +1195,47 @@ impl Application {
                     let _ = reply.send(Err(SimulationError::WindowNotFound(window_id)));
                 }
             }
+            #[cfg(feature = "devtools")]
+            SimulationRequest::AutomationCapture { window_id, reply } => {
+                if self.automation_capture_allowed(window_id) {
+                    let _ =
+                        self.with_window_mut(window_id, |record| record.runtime.request_frame());
+                    // Only one remote action may be in flight; retire a
+                    // timed-out remote waiter without disturbing local tests.
+                    self.simulation_waiters.automation_capture.clear();
+                    let waiters = &mut self.simulation_waiters;
+                    waiters.next_automation_capture = waiters
+                        .next_automation_capture
+                        .checked_add(1)
+                        .expect("automation request identity exhausted");
+                    waiters
+                        .automation_capture
+                        .insert(window_id, (waiters.next_automation_capture, reply));
+                } else {
+                    let _ = reply.send(Err(SimulationError::CaptureUnavailable(
+                        "window capture denied".into(),
+                    )));
+                }
+            }
+            #[cfg(feature = "devtools")]
+            SimulationRequest::AutomationWaitForFrame { window_id, reply } => {
+                if self.contains_window(window_id) {
+                    let _ =
+                        self.with_window_mut(window_id, |record| record.runtime.request_frame());
+                    self.simulation_waiters.automation_frame.clear();
+                    self.simulation_waiters
+                        .automation_frame
+                        .insert(window_id, vec![reply]);
+                } else {
+                    let _ = reply.send(Err(SimulationError::WindowNotFound(window_id)));
+                }
+            }
+            #[cfg(feature = "devtools")]
+            SimulationRequest::AutomationDeadline { deadline, request } => {
+                if incular_core::time::now() < deadline {
+                    self.handle_simulation_request(*request);
+                }
+            }
             SimulationRequest::GpuResources { window_id, reply } => {
                 // Deliberately no frame request: resource observation must
                 // not present. The native adapter fulfills pending queries
@@ -1091,6 +1273,11 @@ impl Application {
             InputEvent::ScrollAt { position, delta } => {
                 valid_offset(*position)?;
                 valid_offset(*delta)?;
+            }
+            InputEvent::PointerScroll(scroll) if !scroll.is_valid() => {
+                return Err(SimulationError::InvalidInput(
+                    "invalid pointer scroll signal".into(),
+                ));
             }
             _ => {}
         }
@@ -1186,6 +1373,36 @@ impl Application {
             },
             Some(trigger),
         )
+    }
+
+    /// Refreshes a compact semantic screen snapshot for an authenticated
+    /// desktop automation session. The caller holds semantics demand.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_automation_screen(
+        &mut self,
+        window_id: WindowId,
+    ) -> Result<
+        (
+            Vec<incular_devtools_protocol::automation::AutomationNode>,
+            bool,
+        ),
+        SimulationError,
+    > {
+        self.ensure_simulation_layout(window_id)?;
+        let diagnostics = self
+            .window_diagnostics(window_id)
+            .ok_or(SimulationError::WindowNotFound(window_id))?;
+        if !diagnostics.visible
+            || diagnostics.content_sensitivity != incular_config::ContentSensitivity::NotSensitive
+        {
+            return Err(SimulationError::WindowNotFound(window_id));
+        }
+        self.with_window_runtime(window_id, |runtime| {
+            runtime
+                .tree()
+                .devtools_automation_rows(diagnostics.logical_size)
+        })
+        .ok_or(SimulationError::WindowNotFound(window_id))
     }
 
     fn ensure_simulation_layout(&mut self, window_id: WindowId) -> Result<(), SimulationError> {
@@ -1365,6 +1582,110 @@ impl Application {
     ) {
         self.simulation_waiters
             .complete_frame(window_id, presented, capture);
+    }
+
+    /// Is a remote capture waiting for a frame? Local Simulation waiters are
+    /// independent, and must retain their ordinary API behavior.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn automation_capture_pending(&self, window_id: WindowId) -> bool {
+        self.simulation_waiters
+            .automation_capture
+            .contains_key(&window_id)
+    }
+
+    /// Whether a local Simulation capture also requested this frame.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn local_simulation_capture_pending(&self, window_id: WindowId) -> bool {
+        self.simulation_waiters.capture.contains_key(&window_id)
+    }
+
+    /// Called by the host **after** building the display list and immediately
+    /// before submission. Bind this exact frame to an admitted remote request
+    /// and the effective privacy policy of the list being rendered.
+    #[cfg(feature = "devtools")]
+    pub fn prepare_automation_capture(&mut self, window_id: WindowId) -> Option<u64> {
+        if self.automation_capture_allowed(window_id) {
+            self.simulation_waiters
+                .automation_capture
+                .get(&window_id)
+                .map(|(ticket, _)| *ticket)
+        } else {
+            if let Some((_, reply)) = self
+                .simulation_waiters
+                .automation_capture
+                .remove(&window_id)
+            {
+                let _ = reply.send(Err(SimulationError::CaptureUnavailable(
+                    "window capture denied".into(),
+                )));
+            }
+            None
+        }
+    }
+
+    /// Settles the exact frame tagged by prepare_automation_capture. An
+    /// earlier in-flight frame, or an older remote request's completion,
+    /// can never satisfy a newer remote waiter. Recheck policy in case the
+    /// window became sensitive while its non-sensitive list was rendering.
+    #[cfg(feature = "devtools")]
+    pub fn complete_simulation_capture_frame(
+        &mut self,
+        window_id: WindowId,
+        presented: bool,
+        mut capture: Option<Result<Screenshot, String>>,
+        ticket: Option<u64>,
+    ) {
+        if presented
+            && ticket.is_some()
+            && capture.is_some()
+            && self
+                .simulation_waiters
+                .automation_capture
+                .get(&window_id)
+                .is_some_and(|(expected, _)| Some(*expected) == ticket)
+        {
+            let pixels_allowed = capture
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|shot| {
+                    u64::from(shot.width()) * u64::from(shot.height())
+                        <= incular_devtools_protocol::automation::MAX_CAPTURE_PIXELS
+                });
+            let result = if self.automation_capture_allowed(window_id) && pixels_allowed {
+                let shot = if self.local_simulation_capture_pending(window_id) {
+                    capture.as_ref().cloned()
+                } else {
+                    capture.take()
+                };
+                shot.expect("checked capture")
+                    .map_err(SimulationError::CaptureUnavailable)
+            } else {
+                Err(SimulationError::CaptureUnavailable(
+                    "window capture denied or unavailable".into(),
+                ))
+            };
+            if let Some((_, reply)) = self
+                .simulation_waiters
+                .automation_capture
+                .remove(&window_id)
+            {
+                let _ = reply.send(result);
+            }
+        }
+        self.complete_simulation_frame(window_id, presented, capture);
+    }
+
+    #[cfg(feature = "devtools")]
+    fn automation_capture_allowed(&self, window_id: WindowId) -> bool {
+        self.window_diagnostics(window_id).is_some_and(|window| {
+            window.visible
+                && window.content_sensitivity == incular_config::ContentSensitivity::NotSensitive
+                && !window.physical_size.is_zero()
+                && u64::from(window.physical_size.width) * u64::from(window.physical_size.height)
+                    <= incular_devtools_protocol::automation::MAX_CAPTURE_PIXELS
+        })
     }
 
     /// Fails simulator requests when a native frame cannot be produced.

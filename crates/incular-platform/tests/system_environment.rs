@@ -1,7 +1,7 @@
 use incular_config::{Brightness, EdgeInsets, RuntimeEnvironment};
 use incular_platform::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
-    canonicalize_system_locales,
+    canonicalize_system_locales, system_text_scale,
 };
 
 #[test]
@@ -50,6 +50,26 @@ fn unsupported_values_reset_to_documented_runtime_defaults() {
     assert_eq!(environment.view_padding, defaults.view_padding);
     assert_eq!(environment.view_insets, defaults.view_insets);
     assert_eq!(environment.locales, defaults.locales);
+}
+
+#[test]
+fn a_text_size_that_cannot_be_one_keeps_the_default() {
+    // GNOME's setting goes from 0.5 to 3; its Large Text switch is 1.25.
+    for factor in [0.5, 1.0, 1.25, 3.0] {
+        assert_eq!(system_text_scale(factor), Some(factor as f32));
+    }
+    for factor in [
+        0.0,
+        -1.25,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        // Neither fits in an `f32`.
+        1e300,
+        1e-300,
+    ] {
+        assert_eq!(system_text_scale(factor), None, "{factor}");
+    }
 }
 
 #[test]

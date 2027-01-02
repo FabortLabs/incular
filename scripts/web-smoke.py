@@ -35,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Every example package has these features; see examples/README.md.
 FEATURES = "web,material"
 TARGET = "wasm32-unknown-unknown"
+# Seconds after `--settle` that a page without errors has to present a frame.
+START_LIMIT = 30
 
 # Records errors and presented frames before the application starts. The
 # WebGL2 run hides `navigator.gpu`, as a browser without WebGPU would.
@@ -89,7 +91,7 @@ if (BACKEND === "webgl") {
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>{name}</title>
-<meta name="incular-worker" content="incular-worker.js"></head>
+<meta name="incular-worker" content="incular-worker.js">{head}</head>
 <body style="margin:0;background:#000">
 <script type="module">import init from "./app.js"; await init();</script>
 </body></html>
@@ -202,7 +204,12 @@ def build(profile, only, out):
         page.mkdir(parents=True, exist_ok=True)
         subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-dir", str(page),
                         "--out-name", "app", str(built / f"{name}.wasm")], check=True)
-        (page / "index.html").write_text(PAGE.format(name=name), encoding="utf-8")
+        head = ""
+        if (ROOT / "examples" / name / "assets").is_dir():
+            package = f"incular-{name.replace('_', '-')}-example"
+            subprocess.run(["cargo", "run", "--locked", "-p", "incular-cli", "--",
+                            "assets", "-p", package, "--out", str(page)], cwd=ROOT, check=True)
+            head = '<meta name="incular-assets" content="incular_assets/">'
         (page / "incular-worker.js").write_text(WORKER, encoding="utf-8")
     return names
 
@@ -291,6 +298,13 @@ class Chrome:
                 return reply.get("result", {})
             self.events.append(reply)
 
+    def smoke(self, session):
+        """What the page has recorded so far."""
+        state = self.call("Runtime.evaluate", {"expression": "JSON.stringify(window.__smoke)",
+                                               "returnByValue": True}, session=session)
+        return json.loads(state.get("result", {}).get("value")
+                          or '{"errors": ["page did not load"], "frames": 0, "contexts": []}')
+
     def check(self, url, backend, settle, lose_gpu=False):
         target = self.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         session = self.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
@@ -302,13 +316,21 @@ class Chrome:
             self.events.clear()
             self.call("Page.navigate", {"url": url}, session=session)
             time.sleep(settle)
+            # A busy machine may take longer to compile the page than it runs.
+            # A page that reported an error won't start, so that one fails now.
+            deadline = time.monotonic() + START_LIMIT
+            late = False
+            while not (smoke := self.smoke(session))["frames"] and not smoke["errors"]:
+                if time.monotonic() > deadline:
+                    break
+                late = True
+                time.sleep(0.5)
+            if late and smoke["frames"]:
+                time.sleep(settle)
             if lose_gpu:
                 self.call("Runtime.evaluate", {"expression": "window.__loseGpu()"}, session=session)
                 time.sleep(settle)
-            state = self.call("Runtime.evaluate", {"expression": "JSON.stringify(window.__smoke)",
-                                                   "returnByValue": True}, session=session)
-            smoke = json.loads(state.get("result", {}).get("value")
-                               or '{"errors": ["page did not load"], "frames": 0, "contexts": []}')
+            smoke = self.smoke(session)
             screenshot = base64.b64decode(
                 self.call("Page.captureScreenshot", {"format": "png"}, session=session)["data"])
             viewport = self.call("Page.getLayoutMetrics", session=session)["cssLayoutViewport"]

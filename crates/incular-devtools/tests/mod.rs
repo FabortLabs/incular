@@ -60,6 +60,8 @@ mod preview_watcher_backend;
 mod preview_web_bundle;
 #[path = "preview_workspace_topology.rs"]
 mod preview_workspace_topology;
+#[path = "process_memory.rs"]
+mod process_memory;
 #[path = "session.rs"]
 mod session;
 #[path = "transport_security.rs"]

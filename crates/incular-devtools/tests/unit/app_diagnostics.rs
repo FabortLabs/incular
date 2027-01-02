@@ -16,6 +16,7 @@ fn async_transport_task_cannot_feed_its_own_tracing_back_into_telemetry() {
         inner: sender,
         dropped: Arc::new(AtomicU64::new(0)),
         payload_bytes: Arc::new(AtomicUsize::new(0)),
+        automation_errors: Arc::default(),
     };
     let _capture = Capture::start(&queue, false);
     let subscriber = tracing_subscriber::registry().with(DiagnosticsTracingLayer);
@@ -29,6 +30,12 @@ fn async_transport_task_cannot_feed_its_own_tracing_back_into_telemetry() {
             tracing::info!(name: "transport packet after yield", target: "tests::dependency", status = 200, "test packet");
         }));
         tracing::info!(name: "ordinary app event", target: "tests::application", status = 200, "test packet");
+        queue.record_automation_error("Framework error at test.rs:1 (details withheld)");
+        {
+            let _guard = incular_runtime::error_diagnostics::suppress_duplicate_trace();
+            tracing::error!(name: "framework fallback", target: "tests::application", "raw fallback text");
+        }
+        tracing::error!(name: "independent error", target: "tests::application", "raw error text");
     });
     let entry = receiver.try_recv().unwrap();
     let TargetEvent::Log {
@@ -39,7 +46,21 @@ fn async_transport_task_cannot_feed_its_own_tracing_back_into_telemetry() {
     };
     assert_eq!(target, "tests::application");
     assert!(message.contains("ordinary app event"));
+    // A fallback remains visible in the Console but is not counted twice.
+    for name in ["framework fallback", "independent error"] {
+        let TargetEvent::Log { message, .. } = receiver.try_recv().unwrap().event else {
+            panic!("expected error trace");
+        };
+        assert!(message.contains(name));
+    }
     assert!(receiver.try_recv().is_err());
+    let errors = queue.take_automation_errors();
+    assert_eq!(errors.entries.len(), 2);
+    assert!(errors.entries[0].summary.starts_with("Framework error"));
+    assert!(errors.entries[1].summary.contains("independent error"));
+    assert!(errors.entries.iter().all(
+        |entry| !entry.summary.contains("raw error") && !entry.summary.contains("raw fallback")
+    ));
 }
 
 #[test]
@@ -155,6 +176,7 @@ fn local_transport_task_is_also_excluded_without_formatting_its_message() {
         inner: sender,
         dropped: Arc::new(AtomicU64::new(0)),
         payload_bytes: Arc::new(AtomicUsize::new(0)),
+        automation_errors: Arc::default(),
     };
     let subscriber = tracing_subscriber::registry().with(DiagnosticsTracingLayer);
     tracing::subscriber::with_default(subscriber, || {

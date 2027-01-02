@@ -1,0 +1,9 @@
+title = "Bez paniki"
+greeting = "Cześć, {name}"
+transfer = "Do {to} od {from}"
+rank = "Miejsce {rank, number}"
+invited = "{host, select, female {Zaprosiła} other {Zaprosił(a)}} {guests, plural, one {# gościa} few {# gości} many {# gości} other {# gościa}}"
+type = "Rodzaj"
+
+[cart]
+items = "{count, plural, one {# rzecz} few {# rzeczy} many {# rzeczy (wiele)} other {# rzeczy}}"

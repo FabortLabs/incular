@@ -102,6 +102,13 @@ impl<S: Subscriber> Layer<S> for DiagnosticsTracingLayer {
                 tracing::Level::WARN => "warn",
                 tracing::Level::ERROR => "error",
             };
+            if level == "error" && !incular_runtime::error_diagnostics::is_duplicate_trace() {
+                sink.record_automation_error(&format!(
+                    "{}: {}",
+                    bounded(metadata.target(), 128),
+                    bounded(&message, 360)
+                ));
+            }
             let target = bounded(metadata.target(), 256);
             let summary = bounded(&message, 4096);
             // Local developer text uses a separate event kind, never the
@@ -126,7 +133,7 @@ impl<S: Subscriber> Layer<S> for DiagnosticsTracingLayer {
                     }
                 }
             }
-            let _ = sink.try_push(TargetEvent::Log {
+            let _ = sink.try_push_unobserved(TargetEvent::Log {
                 level: level.into(),
                 target: target.into(),
                 message: summary.into(),
