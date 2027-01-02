@@ -142,12 +142,29 @@ impl Drop for HttpObserver {
 /// A request observation, with completion exactly once. Dropping an
 /// incomplete request reports cancellation without retaining an error string.
 #[must_use]
+#[derive(Default)]
 pub struct HttpTrace {
     #[cfg(feature = "http-diagnostics")]
     inner: Option<enabled::Trace>,
 }
 
 impl HttpTrace {
+    /// Whether adapters have any observer to consult. Use before extracting
+    /// transport metadata or negotiating an injected adapter's trace policy.
+    /// Feature-off builds fold this to false.
+    #[inline]
+    #[must_use]
+    pub fn is_observing() -> bool {
+        #[cfg(feature = "http-diagnostics")]
+        {
+            enabled::is_active()
+        }
+        #[cfg(not(feature = "http-diagnostics"))]
+        {
+            false
+        }
+    }
+
     /// Start an HTTP attempt. Only header *names* can enter diagnostics.
     /// No observer means no timestamp, allocation, parsing or iteration.
     #[inline]

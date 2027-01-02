@@ -321,7 +321,13 @@ impl NetworkImageRequest {
         &self,
         client: &dyn NetworkImageHttpClient,
     ) -> Result<NetworkImageResponse, ImageError> {
-        let mut trace = incular_core::http_diagnostics::HttpTrace::begin_adapter(
+        use incular_core::http_diagnostics::HttpTrace;
+        // Built-in clients observe the actual network boundary, not a
+        // logical load which might be fulfilled from disk.
+        if !HttpTrace::is_observing() || client.observes_http_attempts() {
+            return client.get(self);
+        }
+        let mut trace = HttpTrace::begin_adapter(
             "GET",
             &self.uri,
             self.headers.iter().flatten().map(|(name, _)| name.as_str()),
@@ -546,6 +552,15 @@ fn is_no_picture(error: &ImageError) -> bool {
 /// packets and reported total must describe the same byte representation.
 pub trait NetworkImageHttpClient: Send + Sync {
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError>;
+
+    /// True when this adapter instruments its actual transport attempts with
+    /// `incular_core::http_diagnostics::HttpTrace`. Incular then does not
+    /// also report an opaque adapter request (which could be a cache hit).
+    /// The default preserves the logical adapter observation for injected
+    /// clients whose real network boundary is not visible to Incular.
+    fn observes_http_attempts(&self) -> bool {
+        false
+    }
 
     /// Forgets a response that this client stored for `request`. Called when
     /// its bytes were not a usable image, and by

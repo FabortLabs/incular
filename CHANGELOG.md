@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Native network images report the actual transport attempts to DevTools, including redirects and conditional requests, without reporting cache hits or coalesced image loads. Web Fetch and injected clients remain explicitly labeled adapter requests. Transport debug dumps stay out of the local Console.
+
 - DevTools shows instrumented application HTTP separately from its WebSocket traffic. The authenticated local UI displays bounded paths, query names and app-written tracing messages; automation and diagnostic reports retain the stricter projection. HTTP bodies, URL userinfo/query values/fragments and header values are omitted. Tracing capture uses an app-installed DiagnosticsTracingLayer or explicit subscriber opt-in, never an implicit global subscriber.
 
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare

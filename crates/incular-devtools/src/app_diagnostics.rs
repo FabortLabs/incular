@@ -107,7 +107,7 @@ impl<S: Subscriber> Layer<S> for DiagnosticsTracingLayer {
             // Local developer text uses a separate event kind, never the
             // strict Log or automation error surface. Do not format even the
             // message for an automation client.
-            if local {
+            if local && allows_local_message(event) {
                 let mut text = LocalMessage::default();
                 event.record(&mut text);
                 if let Some(text) = text.text {
@@ -204,6 +204,44 @@ impl Visit for SafeFields<'_> {
 
 fn bounded(value: &str, limit: usize) -> &str {
     &value[..value.floor_char_boundary(limit.min(value.len()))]
+}
+
+// Ureq TRACE can contain raw Location, paths and query values. These
+// transport-generated dumps are not app-written Console messages. Preserve
+// the safe static summary in telemetry; do not alter the app subscriber.
+fn transport_log_target(target: &str) -> bool {
+    ["ureq", "ureq_proto"].into_iter().any(|name| {
+        target == name
+            || target
+                .strip_prefix(name)
+                .is_some_and(|tail| tail.starts_with("::"))
+    })
+}
+
+fn allows_local_message(event: &Event<'_>) -> bool {
+    let metadata = event.metadata();
+    if transport_log_target(metadata.target()) {
+        return false;
+    }
+    // tracing-log can bridge a log record into an event with generic static
+    // metadata and the actual logger target in a field. Inspect only a
+    // string target, never invoke the arbitrary formatter to discover it.
+    if metadata.fields().field("log.target").is_none() {
+        return true;
+    }
+    #[derive(Default)]
+    struct LogOrigin(bool);
+    impl Visit for LogOrigin {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if field.name() == "log.target" {
+                self.0 = !transport_log_target(value);
+            }
+        }
+        fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+    }
+    let mut origin = LogOrigin::default();
+    event.record(&mut origin);
+    origin.0
 }
 
 // Only the conventional message field is formatted for the authenticated
