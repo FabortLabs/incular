@@ -68,8 +68,8 @@ impl MobileEngine {
         self.services.process_text = actions;
     }
 
-    /// Tells that the system can keep the view out of screen sharing, and the
-    /// view's setting now.
+    /// Tells that the system or the shell can keep the view out of captures, and
+    /// the view's setting now.
     pub fn set_content_sensitivity(&mut self, native: ContentSensitivity) {
         self.services.content_sensitivity = Some(native);
         if let Some(id) = self.window_id() {
@@ -79,6 +79,8 @@ impl MobileEngine {
 
     fn bind_content_sensitivity(&mut self, id: WindowId) {
         let mut capabilities = crate::mobile_platform_capabilities();
+        capabilities.window.exact_frame_rate =
+            CapabilitySupport::from_supported(self.exact_frame_rate_supported);
         if let Some(native) = self.services.content_sensitivity {
             capabilities.window.content_sensitivity = CapabilitySupport::Supported;
             self.application

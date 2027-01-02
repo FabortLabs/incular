@@ -102,3 +102,7 @@ harness = false
 [[bench]]
 name = "editor_snapshots"
 harness = false
+
+[[bench]]
+name = "long_documents"
+harness = false

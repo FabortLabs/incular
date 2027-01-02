@@ -45,7 +45,57 @@ fn main() {
 ```
 
 [`ListenerCallbacks`](/docs/api/input/raw-input) holds all six `Option<Rc<dyn Fn(RawPointerEvent)>>`
-plus trackpad.
+plus trackpad. `RawPointerEvent::modifiers` holds the Shift, Ctrl, Alt and Command
+keys that were down, for a Shift+click or a Ctrl+drag.
+
+### Pen input
+
+Pen-capable hosts expose pressure, eraser identity and the barrel button through
+the same raw pointer callbacks. This small example shows the pen-only route;
+surround it with the application setup above.
+
+```rust
+use incular::prelude::*;
+use incular::widgets::HitTestBehavior;
+
+fn pen_surface() -> Widget {
+    Listener::new(Text::new("Draw with a pen"))
+        .behavior(HitTestBehavior::Opaque)
+        .on_pointer_move(|event| {
+            if matches!(event.kind, PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus) {
+                let pressure = event.sample.pressure.map(|value| value.get());
+                let orientation = event.sample.stylus.and_then(|value| value.orientation);
+                let erase = event.kind == PointerDeviceKind::InvertedStylus;
+                println!("{pressure:?} {orientation:?} erase={erase}");
+            }
+        })
+        .into()
+}
+```
+
+- Web: Pointer Events distinguish the pen from a mouse, report normalized
+  pressure and signed tilt (radians), and distinguish eraser use when the
+  browser reports the eraser switch. A pen hovering with no identifying
+  switch cannot necessarily be distinguished from an inverted pen.
+- macOS: the application-local AppKit monitor uses tablet proximity and tablet
+  point events for registered Incular views. It reports confirmed pen/eraser,
+  pressure and barrel switches. AppKit tilt values are unitless scaled axes;
+  portable angular orientation is unavailable (rather than guessed), and the
+  scalar tilt retains its default. If tool identity is unavailable, the
+  original mouse-event path remains in use.
+- Windows: existing native pointer samples are unchanged.
+- Linux: stylus metadata remains unsupported through the current Winit
+  backend. Wayland tablet and X11 tablet protocols exist, but Winit 0.30 does
+  not expose their pen samples and identities through a safe public event
+  interface. Ordinary mouse/touch input still works. This is a backend
+  limitation, not a claim that Linux cannot support pen hardware.
+- Android/iOS: existing host behavior is unchanged.
+
+Use the sample's optional pressure and orientation instead of treating absent
+measurements or zero defaults as real measured angles. Platform stylus
+capability describes availability of the host input path, not the presence
+of physical pen hardware. Focus loss, cancellation and capture loss end
+active pen sequences without repeating the mouse route.
 
 ## RawGestureDetector
 

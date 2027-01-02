@@ -125,6 +125,14 @@ extern_class!(
     pub(super) struct SCWindow;
 );
 
+impl SCWindow {
+    extern_methods!(
+        #[unsafe(method(windowID))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn windowID(&self) -> u32;
+    );
+}
+
 extern_class!(
     #[unsafe(super(NSObject))]
     pub(super) struct SCShareableContent;
@@ -141,6 +149,10 @@ impl SCShareableContent {
         #[unsafe(method(displays))]
         #[unsafe(method_family = none)]
         pub(super) unsafe fn displays(&self) -> Retained<NSArray<SCDisplay>>;
+
+        #[unsafe(method(windows))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn windows(&self) -> Retained<NSArray<SCWindow>>;
     );
 }
 
@@ -236,6 +248,14 @@ impl SCStream {
             r#type: SCStreamOutputType,
             sample_handler_queue: Option<&DispatchQueue>,
         ) -> Result<(), Retained<NSError>>;
+
+        #[unsafe(method(updateContentFilter:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn updateContentFilter_completionHandler(
+            &self,
+            content_filter: &SCContentFilter,
+            completion_handler: Option<&DynBlock<dyn Fn(*mut NSError)>>,
+        );
 
         #[unsafe(method(updateConfiguration:completionHandler:))]
         #[unsafe(method_family = none)]

@@ -429,8 +429,8 @@ impl TextField {
     /// Sets the maximum number of lines. Values greater than one enable
     /// multiline editing; `None` means an unbounded multiline editor.
     #[must_use]
-    pub fn max_lines(mut self, max_lines: Option<usize>) -> Self {
-        self.max_lines = max_lines.map(|lines| lines.max(1));
+    pub fn max_lines(mut self, max_lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = max_lines.into().map(|lines| lines.max(1));
         self
     }
 
@@ -519,8 +519,8 @@ impl TextField {
         self
     }
     #[must_use]
-    pub fn max_length(mut self, max_length: Option<usize>) -> Self {
-        self.max_length = max_length;
+    pub fn max_length(mut self, max_length: impl Into<Option<usize>>) -> Self {
+        self.max_length = max_length.into();
         self
     }
 
@@ -1096,8 +1096,8 @@ impl TextFormField {
     }
 
     #[must_use]
-    pub fn max_lines(mut self, max_lines: Option<usize>) -> Self {
-        self.max_lines = max_lines.map(|lines| lines.max(1));
+    pub fn max_lines(mut self, max_lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = max_lines.into().map(|lines| lines.max(1));
         self
     }
 
@@ -1225,8 +1225,8 @@ impl TextFormField {
     }
 
     #[must_use]
-    pub fn max_length(mut self, max_length: Option<usize>) -> Self {
-        self.max_length = max_length;
+    pub fn max_length(mut self, max_length: impl Into<Option<usize>>) -> Self {
+        self.max_length = max_length.into();
         self
     }
 }

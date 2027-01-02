@@ -8,7 +8,7 @@ Cheap `Clone` descriptions; decoding happens on `load`.
 
 | Provider | Source | Load |
 | --- | --- | --- |
-| [`AssetImage`](/docs/api/content/image-providers) | App asset path | `ImageHandle::from_file` |
+| [`AssetImage`](/docs/api/content/image-providers) | A [file of the app](/docs/api/content/app-files) | The app's asset bundle |
 | [`FileImage`](/docs/api/content/image-providers) | Filesystem path | `ImageHandle::from_file` |
 | [`MemoryImage`](/docs/api/content/image-providers) | Encoded bytes | `ImageHandle::from_bytes` |
 | [`NetworkImage`](#network-images) | Web address | In the background |
@@ -46,8 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`AssetImage::new("assets/logo.png")` and `FileImage::new("/tmp/photo.png")`
-load through `ImageHandle::from_file` the same way.
+`FileImage::new("/tmp/photo.png")` loads through `ImageHandle::from_file`.
+`AssetImage::new("assets/logo.png")` finds the file on every platform and picks
+its variant for the screen's pixel ratio. In a program without an
+`Incular.toml` or without such files, it reads the path as `FileImage` does.
 
 [`ImageProvider`](/docs/api/content/image-providers) is the `Clone`-description trait behind all three
 (`load()` / `load_with(configuration)`).

@@ -430,7 +430,7 @@ fn class_name(node: &SemanticNode) -> &'static str {
         Role::ProgressBar => return "android.widget.ProgressBar",
         Role::Slider => return "android.widget.SeekBar",
         Role::Menu => return "android.widget.Spinner",
-        Role::List => return "android.widget.ListView",
+        Role::List | Role::Tree => return "android.widget.ListView",
         Role::RadioGroup => return "android.widget.RadioGroup",
         Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio => {
             return "android.view.MenuItem";

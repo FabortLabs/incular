@@ -13,14 +13,21 @@
 //! and both that lowering and every reuse append its draws to the frame
 //! through the same `append_*` rules, so it batches with its neighbours
 //! the same way whether it was kept or not.
+//!
+//! The target's size and the enclosing clip change on every frame of a
+//! window resize while most pictures stay where they are. Unless its
+//! lowering dropped text outside them or it clips itself, a picture is
+//! *loose*: it is kept once for all sizes and clips, and its draws take the
+//! current ones when it is reused.
 
 use super::*;
 use incular_painting::PictureRef;
 
 /// Lowered frames a kept picture survives without being drawn.
 const UNUSED_FRAMES: u64 = 64;
-/// The same while pictures miss faster than they age: a picture that moves or
-/// a window being resized makes new keys every frame that are never drawn again.
+/// The same while pictures miss faster than they age: a picture that moves, or
+/// one cut off by a window being resized, makes a new key every frame that is
+/// never drawn again.
 const CROWDED_UNUSED_FRAMES: u64 = 4;
 /// Pictures kept beyond twice the last sweep's survivors before the cache
 /// counts as crowded.
@@ -41,6 +48,24 @@ pub(super) struct PictureKey {
     opacity: [u32; 2],
 }
 
+impl PictureKey {
+    /// The key a loose picture is kept under, whatever the target and clip.
+    fn loose(self) -> Self {
+        Self {
+            clip: [LOOSE_CLIP, 0, 0, 0, 0],
+            target: [0; 2],
+            ..self
+        }
+    }
+}
+
+/// The target and clip a loose picture's draws hold now.
+#[derive(Clone, Copy, PartialEq)]
+struct Placement {
+    target: [u32; 2],
+    clip: ClipState,
+}
+
 struct KeptPicture {
     /// Holds the recording, so its address names nothing else while kept.
     _picture: PictureRef,
@@ -50,6 +75,7 @@ struct KeptPicture {
     images: Vec<ImageHandle>,
     /// What the draws allow the enclosing slot, if any drew.
     reach: Option<SlotReach>,
+    placement: Placement,
     used: u64,
 }
 
@@ -58,6 +84,8 @@ struct KeptPicture {
 pub(super) struct PictureCapture {
     images: Vec<ImageHandle>,
     pub(super) reach: Option<SlotReach>,
+    /// Text outside the target or the clip was left out.
+    pub(super) culled: bool,
 }
 
 #[derive(Default)]
@@ -89,6 +117,63 @@ impl KeptPicture {
                     _ => 0,
                 })
                 .sum::<usize>()) as u64
+    }
+
+    /// Whether lowering this loose picture in `to` gives the draws it holds:
+    /// none of its text would be left out there.
+    fn fits(&self, to: Placement, slot: u32, scale: f32) -> bool {
+        let [width, height] = to.target;
+        if to.clip == ClipState::Empty || scissor_rect(to.clip, width, height, scale).is_none() {
+            return false;
+        }
+        // Text in a slot may move into view, so lowering never leaves it out.
+        if slot != 0 {
+            return true;
+        }
+        let mut visible = [0., 0., width as f32, height as f32];
+        if let ClipState::Rect(ClipRect { rect, .. }) = to.clip {
+            let (x, y) = (rect.origin.x, rect.origin.y);
+            visible = [
+                visible[0].max(x * scale),
+                visible[1].max(y * scale),
+                visible[2].min((x + rect.size.width) * scale),
+                visible[3].min((y + rect.size.height) * scale),
+            ];
+        }
+        self.batches.iter().all(|batch| match batch {
+            DrawBatch::Glyphs { bounds, .. } => bounds.within(visible),
+            _ => true,
+        })
+    }
+
+    /// Gives the draws of a loose picture the target and clip of `to`.
+    fn place(&mut self, to: Placement) {
+        let extent = target_extent(to.target[0] as f32, to.target[1] as f32);
+        for batch in &mut self.batches {
+            match batch {
+                DrawBatch::Rectangles { clip, .. } => *clip = to.clip,
+                DrawBatch::Glyphs {
+                    clip, instances, ..
+                } => {
+                    *clip = to.clip;
+                    instances.iter_mut().for_each(|draw| draw.extent = extent);
+                }
+                DrawBatch::Images {
+                    clip, instances, ..
+                } => {
+                    *clip = to.clip;
+                    instances.iter_mut().for_each(|draw| draw.extent = extent);
+                }
+                DrawBatch::RoundedRects {
+                    clip, instances, ..
+                } => {
+                    *clip = to.clip;
+                    instances.iter_mut().for_each(|draw| draw.extent = extent);
+                }
+                _ => unreachable!("only replayable batches are kept"),
+            }
+        }
+        self.placement = to;
     }
 }
 
@@ -161,6 +246,13 @@ fn worth_keeping(commands: &[PaintCommand]) -> bool {
     text
 }
 
+/// Whether every draw of `commands` keeps the clip around the picture.
+fn keeps_clip(commands: &[PaintCommand]) -> bool {
+    !commands
+        .iter()
+        .any(|command| matches!(command, PaintCommand::PushClip { .. }))
+}
+
 /// Whether `batches` hold only draws that [`replay`] appends again.
 fn replayable(batches: &[DrawBatch]) -> bool {
     batches.iter().all(|batch| match batch {
@@ -181,6 +273,9 @@ fn plain_clip(clip: ClipState) -> bool {
         ClipState::Stencil { .. } => false,
     }
 }
+
+/// The kind [`clip_key`] gives no clip: any, for a loose picture.
+const LOOSE_CLIP: u32 = 3;
 
 fn clip_key(clip: ClipState) -> [u32; 5] {
     let rect = |kind: u32, rect: Rect| {
@@ -390,7 +485,13 @@ impl WgpuRenderer {
         let Some(key) = self.picture_key(picture, transform, clip, scale) else {
             return Ok(false);
         };
-        if self.reuse_picture(&key, scale, batches)? {
+        let placement = Placement {
+            target: key.target,
+            clip,
+        };
+        if self.reuse_picture(&key.loose(), placement, scale, batches)?
+            || self.reuse_picture(&key, placement, scale, batches)?
+        {
             return Ok(true);
         }
         if !worth_keeping(picture.commands()) {
@@ -429,12 +530,16 @@ impl WgpuRenderer {
         if let Some(pages) = pages
             && self.picture_batches.kept.len() < MAX_PICTURES
         {
+            let loose =
+                !capture.culled && clip != ClipState::Empty && keeps_clip(picture.commands());
+            let key = if loose { key.loose() } else { key };
             let kept = KeptPicture {
                 _picture: picture.clone(),
                 batches: lowered_batches.clone(),
                 pages,
                 images: capture.images,
                 reach: capture.reach,
+                placement,
                 used: self.counters.frames,
             };
             self.picture_batches.bytes += kept.bytes();
@@ -470,6 +575,7 @@ impl WgpuRenderer {
     fn reuse_picture(
         &mut self,
         key: &PictureKey,
+        placement: Placement,
         scale: f32,
         batches: &mut Vec<DrawBatch>,
     ) -> Result<bool, RendererError> {
@@ -489,6 +595,12 @@ impl WgpuRenderer {
             self.picture_batches.bytes -= kept.bytes();
             self.picture_batches.kept.remove(key);
             return Ok(false);
+        }
+        if kept.placement != placement {
+            if !kept.fits(placement, key.slot, scale) {
+                return Ok(false);
+            }
+            kept.place(placement);
         }
         kept.used = self.counters.frames;
         self.frame_pinned_glyph_pages
