@@ -2,7 +2,12 @@ use block2::RcBlock;
 use incular_platform::{
     PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
 };
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{
+    AnyThread, DefinedClass, Message, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
+    sel,
+};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification,
     NSApplicationDidResignActiveNotification, NSWorkspace,
@@ -10,15 +15,20 @@ use objc2_app_kit::{
     NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSCurrentLocaleDidChangeNotification, NSNotification, NSNotificationCenter,
-    NSObjectProtocol,
+    MainThreadMarker, NSCurrentLocaleDidChangeNotification, NSDateFormatter, NSDictionary,
+    NSKeyValueChangeKey, NSKeyValueObservingOptions, NSLocale, NSNotification,
+    NSNotificationCenter, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol,
+    NSString,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     ptr::NonNull,
     rc::{Rc, Weak},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone)]
@@ -30,6 +40,7 @@ pub(crate) struct MacosEnvironmentState {
 #[derive(Default)]
 struct CallbackState {
     settings_dirty: Cell<bool>,
+    reader_dirty: Arc<AtomicBool>,
     lifecycle: RefCell<VecDeque<PlatformLifecycle>>,
     active: Cell<bool>,
 }
@@ -43,6 +54,7 @@ type NotificationObserver = (
 struct ObserverLease {
     state: Rc<CallbackState>,
     observer_tokens: RefCell<Vec<NotificationObserver>>,
+    voice_over: RefCell<Option<VoiceOverWatch>>,
     watching: Cell<bool>,
 }
 
@@ -50,6 +62,7 @@ impl ObserverLease {
     fn stop(&mut self) {
         self.state.active.set(false);
         self.watching.set(false);
+        self.voice_over.get_mut().take();
         let observers = self.observer_tokens.get_mut();
         if observers.is_empty() {
             return;
@@ -75,6 +88,7 @@ impl Default for MacosEnvironmentState {
         let observers = Rc::new(ObserverLease {
             state: state.clone(),
             observer_tokens: RefCell::default(),
+            voice_over: RefCell::default(),
             watching: Cell::default(),
         });
         Self { state, observers }
@@ -89,6 +103,10 @@ impl MacosEnvironmentState {
             locales: (!locales.is_empty()).then_some(locales),
             reduced_motion: Some(workspace.accessibilityDisplayShouldReduceMotion()),
             high_contrast: Some(workspace.accessibilityDisplayShouldIncreaseContrast()),
+            always_use_24_hour_format: uses_24_hour_clock(),
+            accessible_navigation: voice_over_available(&workspace)
+                .then(|| workspace.isVoiceOverEnabled()),
+            invert_colors: Some(workspace.accessibilityDisplayShouldInvertColors()),
             ..SystemEnvironmentPreferences::default()
         }
     }
@@ -109,6 +127,8 @@ impl MacosEnvironmentState {
         let center = NSNotificationCenter::defaultCenter();
         let workspace = NSWorkspace::sharedWorkspace();
         let workspace_center = workspace.notificationCenter();
+        *self.observers.voice_over.borrow_mut() =
+            VoiceOverWatch::new(&workspace, self.state.reader_dirty.clone(), wake.clone());
 
         // Locale changes are Foundation notifications and use the default
         // notification center.
@@ -185,8 +205,10 @@ impl MacosEnvironmentState {
             let state = Rc::downgrade(&self.state);
             let wake = wake.clone();
             let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
-                if active_state(&state).is_some() {
-                    // The event loop asks again on its next turn.
+                if let Some(state) = active_state(&state) {
+                    // Refresh format/accessibility preferences if the OS
+                    // changed while the application wasn't active.
+                    state.settings_dirty.set(true);
                     wake();
                 }
             });
@@ -222,6 +244,9 @@ impl MacosEnvironmentState {
             let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
                 if let Some(state) = active_state(&state) {
                     state.lifecycle.borrow_mut().push_back(lifecycle);
+                    if lifecycle == PlatformLifecycle::Resumed {
+                        state.settings_dirty.set(true);
+                    }
                     wake();
                 }
             });
@@ -245,6 +270,7 @@ impl MacosEnvironmentState {
 
     pub(crate) fn take_settings_change(&self) -> bool {
         self.state.settings_dirty.replace(false)
+            | self.state.reader_dirty.swap(false, Ordering::AcqRel)
     }
 
     pub(crate) fn take_lifecycle_events(&self) -> Vec<PlatformLifecycle> {
@@ -255,3 +281,131 @@ impl MacosEnvironmentState {
 fn active_state(state: &Weak<CallbackState>) -> Option<Rc<CallbackState>> {
     state.upgrade().filter(|state| state.active.get())
 }
+
+/// A localized hour-format template follows the user's clock preference.
+/// Unquoted ICU hour symbols distinguish the four real hour cycles; literal
+/// quoted text cannot turn a 24-hour format into a 12-hour format.
+fn uses_24_hour_clock() -> Option<bool> {
+    let format = NSDateFormatter::dateFormatFromTemplate_options_locale(
+        &NSString::from_str("j"),
+        0,
+        Some(&NSLocale::currentLocale()),
+    )?;
+    clock_pattern(&format.to_string())
+}
+
+fn clock_pattern(pattern: &str) -> Option<bool> {
+    let (mut quoted, mut cycle) = (false, None);
+    for character in pattern.chars() {
+        if character == '\'' {
+            quoted = !quoted;
+        } else if !quoted {
+            let value = match character {
+                'H' | 'k' => Some(true),
+                'h' | 'K' => Some(false),
+                _ => None,
+            };
+            if let Some(value) = value {
+                if cycle.is_some_and(|old| old != value) {
+                    return None;
+                }
+                cycle = Some(value);
+            }
+        }
+    }
+    if quoted { None } else { cycle }
+}
+
+fn voice_over_available(workspace: &NSWorkspace) -> bool {
+    workspace.respondsToSelector(sel!(isVoiceOverEnabled))
+}
+
+struct VoiceOverIvars {
+    dirty: Arc<AtomicBool>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclass requirements, and the only ivars
+    // are thread-safe Rust data. KVO delivery is not assumed to be on the
+    // AppKit thread; the actual preference is queried only on that thread.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = AnyThread]
+    #[name = "IncularVoiceOverObserver"]
+    #[ivars = VoiceOverIvars]
+    struct VoiceOverObserver;
+
+    unsafe impl NSObjectProtocol for VoiceOverObserver {}
+
+    impl VoiceOverObserver {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe_change(
+            &self,
+            _key_path: Option<&NSString>,
+            _object: Option<&AnyObject>,
+            _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
+            _context: *mut std::ffi::c_void,
+        ) {
+            if !self.ivars().dirty.swap(true, Ordering::AcqRel) {
+                (self.ivars().wake)();
+            }
+        }
+    }
+);
+
+/// Apple documents NSWorkspace's voiceOverEnabled property as KVO-observable.
+/// Keep the exact observer, subject and key alive until the lease is removed.
+struct VoiceOverWatch {
+    workspace: Retained<NSWorkspace>,
+    observer: Retained<VoiceOverObserver>,
+    key: Retained<NSString>,
+}
+
+impl VoiceOverWatch {
+    fn new(
+        workspace: &NSWorkspace,
+        dirty: Arc<AtomicBool>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Self> {
+        if !voice_over_available(workspace) {
+            return None;
+        }
+        let this = VoiceOverObserver::alloc().set_ivars(VoiceOverIvars { dirty, wake });
+        // SAFETY: NSObject init is valid after the ordinary ivars are installed.
+        let observer: Retained<VoiceOverObserver> = unsafe { msg_send![super(this), init] };
+        let key = NSString::from_str("voiceOverEnabled");
+        // SAFETY: the documented KVO property and this sole observer's
+        // null context are paired with removeObserver in Drop.
+        unsafe {
+            workspace.addObserver_forKeyPath_options_context(
+                &observer,
+                &key,
+                NSKeyValueObservingOptions::New,
+                std::ptr::null_mut(),
+            );
+        }
+        Some(Self {
+            workspace: workspace.retain(),
+            observer,
+            key,
+        })
+    }
+}
+
+impl Drop for VoiceOverWatch {
+    fn drop(&mut self) {
+        // SAFETY: registration was successful and uniquely owned by this
+        // lease. Remove it before releasing the observer or subject.
+        unsafe {
+            self.workspace.removeObserver_forKeyPath_context(
+                &self.observer,
+                &self.key,
+                std::ptr::null_mut(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/environment.rs"]
+mod tests;

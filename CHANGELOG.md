@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- MediaQuery observes desktop and web clock-format preferences, macOS display
+  inversion, supported desktop screen-reader preferences, Linux reduced-motion
+  fallbacks, and web root font sizing without counting browser zoom twice.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
