@@ -118,6 +118,10 @@ impl WgpuRenderer {
         };
         #[cfg(incular_d3d11)]
         native.surface.check_configuration()?;
+        // A driver can terminate during native acquisition/reconfiguration;
+        // this scope contains no application's external-texture callbacks.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let _startup_journal = self.shared.startup_guard();
         let acquired = native.surface.get_current_texture();
         // The status→disposition mapping has exactly one definition
         // (`SurfaceAcquisitionStatus::disposition`, also driven by headless
@@ -786,7 +790,23 @@ impl WgpuRenderer {
         // autorelease in a frame would stay until the app ends.
         #[cfg(target_vendor = "apple")]
         return objc2::rc::autoreleasepool(|_| self.render_frame(list, scale_factor, budget));
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let result = self.render_frame(list, scale_factor, budget);
+            if matches!(result, Ok(FrameOutcome::Presented(_))) {
+                self.shared.note_startup_presented();
+            } else if let Err(error) = &result
+                && self.shared.try_alternate_startup_backend(error, false)
+            {
+                // Give up this device deliberately. Both native hosts
+                // already replace a lost context without replacing app
+                // state, windows, focus or runtime/simulation waiters.
+                self.shared.gpu().lose();
+                return Err(RendererError::DeviceLost);
+            }
+            result
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
         self.render_frame(list, scale_factor, budget)
     }
 
@@ -1185,6 +1205,11 @@ impl WgpuRenderer {
         if let Some(target) = presentation_target.as_ref() {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
+        // Drawing has now been lowered, including any application-owned
+        // GpuTextureSource calls. Only mark the final native GPU submission
+        // and presentation -- never run application code inside this lease.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let startup_journal = self.shared.startup_guard();
         // External consumer: the presented surface is never an alias
         // candidate. Native synchronous capture joins this final prefix.
         self.graph.begin();
@@ -1217,6 +1242,8 @@ impl WgpuRenderer {
             // Nothing to present; the readback above, if any, has the pixels.
             FrameTexture::Headless(_) => {}
         }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        drop(startup_journal);
         let present_us = us_since(present_started);
         if reconfigure_after_present {
             if let Some(native) = &self.window_gpu.native {

@@ -899,6 +899,9 @@ impl MobileEngine {
             .as_ref()
             .is_some_and(|shared| shared.gpu().is_lost());
         if lost {
+            if let Some(shared) = &self.shared_gpu {
+                let _ = shared.recover_startup_loss();
+            }
             tracing::error!("Incular lost the GPU device and makes a new one");
             if let Some(window) = self.window.as_mut() {
                 window.surface = None;

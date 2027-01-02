@@ -1099,6 +1099,8 @@ pub struct SharedGpuContext {
     pub(crate) inner: Arc<SharedGpuContextInner>,
 }
 pub(crate) struct SharedGpuContextInner {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    startup: Option<crate::backend_policy::StartupState>,
     #[cfg(not(incular_d3d11))]
     pub(crate) glyph_compaction: std::sync::OnceLock<Option<wgpu::ComputePipeline>>,
     pub(crate) prediction: Arc<crate::deferred_pipeline::Prediction>,
@@ -1332,6 +1334,20 @@ impl SharedGpuContext {
         // Windows window. Explicit backend/adapter choices keep WGPU's behavior.
         // Retry the broader set only when DX12 cannot meet the surface contract.
         let backends = wgpu::Instance::enabled_backend_features();
+        if backends.is_empty() {
+            return Err(RendererError::BackendUnsupported(
+                "no WGPU backend was compiled".into(),
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(requested) = std::env::var_os("WGPU_BACKEND") {
+            let selected = wgpu::Backends::from_comma_list(&requested.to_string_lossy());
+            if !selected.intersects(backends) {
+                return Err(RendererError::BackendUnsupported(
+                    requested.to_string_lossy().into_owned(),
+                ));
+            }
+        }
         // Browsers can expose WebGPU without an adapter (blocklisted or
         // GPU-less machines), and a canvas that handed out a WebGPU context
         // never yields a WebGL2 one. Probe for an adapter before the surface
@@ -1372,7 +1388,138 @@ impl SharedGpuContext {
                 result => return result,
             }
         }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Some(backend) = crate::backend_policy::current() {
+            // Each native driver gets a separate instance and surface. In
+            // particular an Android Vulkan surface cannot be reused by GLES.
+            return crate::backend_policy::try_backends(
+                backend,
+                async |backend| {
+                    let startup = crate::backend_policy::StartupState::new(backend);
+                    let _journal = startup.guard();
+                    let mut shared =
+                        Self::new_with_backends(target.clone(), transparency_mode, Some(backend))
+                            .await?;
+                    if shared.gpu().is_lost() {
+                        return Err(RendererError::DeviceLost);
+                    }
+                    // No clone escapes new_with_backends until we return.
+                    Arc::get_mut(&mut shared.inner)
+                        .expect("fresh context")
+                        .startup = Some(startup);
+                    Ok(shared)
+                },
+                |failed| {
+                    crate::backend_policy::give_up(failed)
+                        .then(crate::backend_policy::current)
+                        .flatten()
+                },
+            )
+            .await;
+        }
         Self::new_with_backends(target, transparency_mode, None).await
+    }
+
+    /// Advances the native automatic backend round after repeated device
+    /// losses. Explicit overrides and single-backend platforms never change.
+    #[must_use]
+    pub fn give_up_backend() -> bool {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            crate::backend_policy::give_up_current()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            false
+        }
+    }
+
+    /// Opens the first renderer and its shared device together. A renderer
+    /// initialization failure may require a different backend even when its
+    /// adapter/device opened successfully. Drop the previous surface and
+    /// device before attempting the next; retain the owned native target.
+    pub async fn new_renderer(
+        target: WindowSurfaceTarget,
+        size: PhysicalSize,
+        transparency_mode: TransparencyMode,
+        background_color: Color,
+    ) -> Result<(WgpuRenderer, Self), RendererError> {
+        let shared = Self::new(target.clone(), transparency_mode).await?;
+        let result = shared
+            .create_renderer(target.clone(), size, transparency_mode, background_color)
+            .await
+            .and_then(|renderer| {
+                if shared.gpu().is_lost() {
+                    Err(RendererError::DeviceLost)
+                } else {
+                    Ok(renderer)
+                }
+            });
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Err(error) = &result
+            && shared.try_alternate_startup_backend(error, true)
+        {
+            // Once is enough: the alternate's own failure is terminal for
+            // this startup round. Release all old surface/device objects.
+            drop(result);
+            drop(shared);
+            let alternate = Self::new(target.clone(), transparency_mode).await?;
+            let renderer = alternate
+                .create_renderer(target, size, transparency_mode, background_color)
+                .await
+                .and_then(|renderer| {
+                    if alternate.gpu().is_lost() {
+                        Err(RendererError::DeviceLost)
+                    } else {
+                        Ok(renderer)
+                    }
+                });
+            if let Err(error) = &renderer {
+                let _ = alternate.try_alternate_startup_backend(error, true);
+            }
+            return renderer.map(|renderer| (renderer, alternate));
+        }
+        result.map(|renderer| (renderer, shared))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) fn startup_guard(&self) -> Option<crate::gpu_startup::Guard> {
+        self.inner.startup.as_ref()?.guard()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) fn note_startup_presented(&self) {
+        if let Some(startup) = &self.inner.startup {
+            startup.presented();
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) fn try_alternate_startup_backend(
+        &self,
+        error: &RendererError,
+        creating: bool,
+    ) -> bool {
+        self.inner
+            .startup
+            .as_ref()
+            .is_some_and(|startup| startup.advance_after(error, creating))
+    }
+
+    /// If this device was lost before presenting, give the remaining native
+    /// backend a turn. The renderer and host may notice the same loss on
+    /// different threads; both see one decision.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn recover_startup_loss(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if self.gpu().is_lost()
+            && let Some(startup) = &self.inner.startup
+        {
+            let _ = startup.advance_after(&RendererError::DeviceLost, false);
+            return startup.switched();
+        }
+        false
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1642,6 +1789,8 @@ impl SharedGpuContext {
     ) -> Self {
         Self {
             inner: Arc::new(SharedGpuContextInner {
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                startup: None,
                 #[cfg(not(incular_d3d11))]
                 glyph_compaction: Default::default(),
                 prediction: Arc::default(),
@@ -1700,6 +1849,8 @@ impl SharedGpuContext {
         transparency_mode: TransparencyMode,
         background_color: Color,
     ) -> Result<WgpuRenderer, RendererError> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let _journal = self.startup_guard();
         WgpuRenderer::new_with_shared(
             self.clone(),
             target,

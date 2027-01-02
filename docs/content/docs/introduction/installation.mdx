@@ -60,7 +60,7 @@ incular = { version = "0.1", features = ["devtools"] }
 
 | Feature | Purpose | Default |
 | --- | --- | --- |
-| `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan on Linux | Yes |
+| `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan with an OpenGL fallback on Linux | Yes |
 | `desktop-host` | Native runner; pair with at least one backend below | Via `desktop` |
 | `desktop-minimal` | `desktop` without the image decoders, network images, the Chinese and Japanese word dictionary and two Linux extras below, for smaller binaries | No |
 | `image-formats` (`jpeg`, `webp`, `gif`) | Image decoders besides PNG, which is always built in. Without one, images in that format fail to load with an unsupported-format error | Via `desktop`, `web` and `mobile` |
@@ -83,6 +83,61 @@ incular = { version = "0.1", features = ["devtools"] }
 `no_std`. Import neutral types from `incular::prelude`, Controls from
 `incular::controls_prelude`, Material from `incular::material_prelude`. Full
 module map: [API overview](/docs/api/overview).
+
+## Native GPU driver fallback
+
+Linux defaults to WGPU Vulkan, with WGPU's OpenGL backend linked as a
+fallback. Android selects Vulkan or OpenGL ES according to the device's
+driver policy, including known emulator, Huawei, older MediaTek vendor API
+and affected Exynos/board cases. Other platforms retain their existing
+backend selection. These are graphics-driver compatibility rules, not a
+different renderer.
+
+If adapter or device creation fails, the native host gives the next eligible
+backend a separate instance and surface. A driver failure before the first
+present also abandons the failed device, preserving the application's windows,
+widget state and focus. An ordinary application error or malformed drawing
+does not change the backend. Later device losses use ordinary recovery pacing.
+
+A fatal interruption during marked Vulkan device/renderer initialization,
+native surface acquisition, or first final GPU submission/presentation leaves a
+small local, version/device-scoped hint in the app cache. Application builders
+and external-texture callbacks run outside these marked operations.
+When GLES is available, the next automatic launch consumes the hint and uses
+GLES for that launch. Normal returned errors, cancellation and unwinding clear
+it; a simultaneously running app holding the marker lock is not a crash.
+This is an interruption hint, not proof of a driver crash, and does not detect
+crashes outside those GPU operations. Atomic rename publishes the complete
+record without forcing a disk flush on the startup path. It survives a process
+crash, not necessarily a kernel crash or power loss. The hint is never
+transmitted. The following launch may try Vulkan again.
+
+For a small Linux test from the checkout, force a compiled backend or leave
+the choice automatic:
+
+```sh
+WGPU_BACKEND=gl cargo run -p incular --example hello
+WGPU_BACKEND=vulkan cargo run -p incular --example hello
+cargo run -p incular --example hello
+```
+
+Explicit `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` overrides are not changed by
+the automatic policy. On Android/Linux, set `INCULAR_GPU_STARTUP_RECOVERY=0`
+to disable the interruption journal or `INCULAR_GPU_STARTUP_RECOVERY=clear`
+to discard a stale hint on the next automatic launch. An uncompiled explicit
+WGPU backend reports an error. Native imported texture capabilities remain
+backend-specific; for example, Vulkan-only DMA-BUF/AHB imports cannot be
+assumed available on GLES.
+
+If a distribution explicitly wants a Vulkan-only Linux executable, omit the
+default desktop features and select just `desktop-host` and `vulkan`:
+
+```toml
+[dependencies]
+incular = { version = "0.1", default-features = false, features = ["desktop-host", "vulkan"] }
+```
+
+This deliberate single-backend build cannot fall back to GLES.
 
 ## From a checkout
 

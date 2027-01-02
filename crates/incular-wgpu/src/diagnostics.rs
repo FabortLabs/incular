@@ -488,6 +488,9 @@ pub(crate) fn query_duration_us(results: &[GpuTimerQueryResult], label: &str) ->
 
 #[derive(Debug, thiserror::Error)]
 pub enum RendererError {
+    /// A requested WGPU backend was not compiled or recognized.
+    #[error("requested WGPU backend {0:?} is unsupported by this build")]
+    BackendUnsupported(String),
     #[error("unable to acquire GPU adapter: {0}")]
     Adapter(wgpu::RequestAdapterError),
     /// An explicit adapter override could not satisfy this window's contract.

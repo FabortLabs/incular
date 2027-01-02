@@ -30,6 +30,9 @@ pub(crate) struct GpuRecovery {
     lost_at: Option<Instant>,
     /// The lost device was a real GPU, not the CPU.
     hardware: bool,
+    /// A first-frame failure chose the alternate backend; do not reject
+    /// a usable software adapter on it and repeat the failed route.
+    startup_backend_changed: bool,
     /// Windows that opened meanwhile.
     new_windows: Vec<PendingWindow>,
 }
@@ -105,6 +108,7 @@ impl DesktopHost {
             return;
         };
         incular_core::console_error!("Incular lost the GPU device and makes a new one");
+        self.gpu_recovery.startup_backend_changed = shared.recover_startup_loss();
         self.gpu_recovery
             .begin(!shared.is_software(), Instant::now());
         // Popup windows come back with their owner's next frame.
@@ -175,6 +179,7 @@ impl DesktopHost {
             }
         };
         let too_slow = self.gpu_recovery.pending
+            && !self.gpu_recovery.startup_backend_changed
             && self.gpu_recovery.hardware
             && self.gpu_recovery.failures < GpuRecovery::HARDWARE_ATTEMPTS
             && matches!(&renderer, Ok((_, shared)) if shared.is_software());
@@ -184,6 +189,12 @@ impl DesktopHost {
                 Ok(_) => "the new device was lost as well".to_owned(),
                 Err(error) => error.to_string(),
             };
+            // A just-created renderer can lose the device before it is
+            // installed as shared_gpu. Advance the startup decision before
+            // dropping that context too.
+            if lost && let Ok((_, shared)) = &renderer {
+                self.gpu_recovery.startup_backend_changed |= shared.recover_startup_loss();
+            }
             // Before the attempt that follows, for the reason above.
             drop(renderer);
             self.give_up_gpu();
