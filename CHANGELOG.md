@@ -5,6 +5,126 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.
+
+- Capture painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.
+
+- `ItemScrollController` scrolls lists and grids to an item whose height nobody
+  knows yet: `items.jump_to(500)`, `items.animate_to(ItemTarget::centered(500),
+  ..)`, or `ItemScrollController::starting_at(500)` to open there without
+  building the rows before it. `visible_items()` and
+  `on_visible_items_changed` report what is on screen. Pass it to
+  `.item_controller(&items)` on `ListView`, `GridView`, `SliverList`,
+  `SliverGrid` and the lists with known extents.
+- A fling or an `animate_to` no longer stops when a sliver corrects the scroll
+  offset during layout.
+- `ScrollDriveSample` has a new field, `finished`, for its last sample.
+- `Application::on_error` retains a UI-thread error callback for the lifetime of the application, including after non-blocking mobile and web startup.
+
+- `.masonry()` on a `GridView` or `SliverGrid` gives each tile its own height
+  and puts it in the column that ends first. It builds only the tiles near the
+  viewport, also after a jump. `.masonry_extents(|index, width| ..)` does the
+  same for tiles of known height, such as photos, without measuring them.
+- Capture a keyed painted repaint boundary or display list with `PictureCapture`, and asynchronously encode its straight-alpha pixels as PNG on native and web hosts.
+
+- New crate `incular-markdown`, as `incular::markdown` with the feature
+  `markdown`. `Markdown::new(text)` shows CommonMark with tables, task lists and
+  strikethrough, unstyled and selectable. A text that grows, or a
+  `MarkdownDocument` that gets `push`ed to, parses and builds only its last
+  block again. HTML stays text, images load nothing, and only `http`, `https`
+  and `mailto` links open.
+- DevTools shows instrumented application HTTP separately from its WebSocket traffic. The authenticated local UI displays bounded paths, query names and app-written tracing messages; automation and diagnostic reports retain the stricter projection. HTTP bodies, URL userinfo/query values/fragments and header values are omitted. Tracing capture uses an app-installed DiagnosticsTracingLayer or explicit subscriber opt-in, never an implicit global subscriber.
+
+- `cargo incular size` says what makes a built app big: its sections, crates,
+  functions and embedded files such as fonts, and the Cargo features of
+  `incular` that take out large parts. `size android`, `size ios`, `size web`
+  and `--file` list the files of the package or site too, raw and compressed.
+  `--json` writes a report and `--compare` shows what changed since one.
+- `[[shortcuts]]` in `Incular.toml` are actions behind the app's icon on
+  Android, iOS, macOS, Windows and Linux, and `incular::icon_shortcuts::set`
+  changes them while the app runs. Each opens one of the app's links.
+  `incular::badge::set` shows a number on the icon, and
+  `incular::store_review::request` asks the app's store for its review prompt;
+  on Android that takes the `store-review` feature.
+- `incular::web_auth::open(url, redirect)` opens an external browser for OAuth
+  sign-in and returns an exact state-bound callback or cancellation. Supports
+  native Apple sessions, Android Custom Tabs (including cold-start callback
+  recovery), IPv4 loopback on Windows/Linux and same-origin web popups;
+  never embeds a web view or exchanges tokens.
+
+- Opt-in `incular::sensors` streams for accelerometer, gyroscope, magnetometer, magnetic/absolute heading, pressure and observed steps. Latest-only readings pause on application hide and resume with new epochs; unavailable hardware reports Unsupported.
+
+- New apps include Clippy warnings for UI-blocking or browser-incompatible
+  calls. Debug builds also identify a builder that repeatedly creates retained
+  signal state at the same Rust source line, without release overhead.
+
+- Retained Gaussian filters keep two separated damage regions and redraw
+  disjoint scissors in one pass; axis-aligned foreground and single-stage
+  backdrop morphology likewise patch changed texels with exact scratch
+  halos. Complex footprints, intersecting halos and unproven projections
+  retain the conservative full/union paths.
+
+- Long texts cost less. A scrolled frame of a page with 5,000 selectable
+  paragraphs took 1.25 ms and now takes 0.2 ms, as a layout no longer repaints
+  a selection area that has no selection. Editors without an edit to group
+  cost a frame nothing, so finding the next deadline of 10,000 takes 0.01 µs
+  instead of 90. A paste of 16 MB needs half the memory and less than half the
+  time. Caret positions in a long text convert to UTF-16 three to ten times
+  faster, and an obscured editor no longer copies its text while an input
+  method composes (`crates/incular-text/benches/long_documents.rs`,
+  `crates/incular-runtime/benches/text_pages.rs`).
+- Glyph masks reuse space in older resident atlas pages before opening or
+  evicting a page, without moving existing placements. Multi-page memory
+  trims scan glyph placements once and preserve their retirement order,
+  avoiding repeated scans while retaining the same page generations and
+  protection rules.
+- Changing one cell of a table whose columns fit their content takes about a
+  quarter less time, and finding a child of an explicit sliver list by its key
+  reads only as far as that child, as in Flutter
+  (`crates/incular-widgets/benches/layout.rs`).
+- Sparse backdrop panels look up nearby static rectangle contributors in
+  original paint order rather than repeatedly scanning every rectangle.
+  Adjacent hard-clipped rectangle batches share a scissor only when no
+  primitive reaches its previous scissor edge. A proven first opaque
+  full-surface fill in a direct pass uses the attachment clear. Provably
+  invisible placements of simple retained layer-image recordings defer
+  their GPU raster until a visible occurrence needs it; uncertain effects,
+  transforms, formats, and invalid capture preconditions keep the old path.
+- On the web, a changed list moves only the accessibility elements that are out
+  of place: adding one to 10,000 makes 1 insertion instead of 10,001. A dropped
+  `sleep` takes its timer from the page at once, and moving the caret at the
+  end of a 1 MB text no longer counts the text before it.
+- Cold tessellation of many independent path contours skips whole-contour
+  winding probes that cannot affect the sample, with the identical mesh
+  and a linear fallback for small or overlapping geometry. The opt-in
+  experimental hard-edge path raster also emits sparse winding spans
+  directly through existing rectangles instead of a dense GPU mask or mesh.
+
+- A `Signal` or `ValueNotifier` that nothing observes takes half the memory, 55
+  bytes instead of 110 for a number, and is made in half the time. Reading the
+  same signal many times in one build subscribes once.
+- Retained recordings of one exact full opaque rectangle share a tiny
+  same-format GPU raster instead of allocating full source textures;
+  explicit captures still have their requested dimensions.
+- Linux video avoids remapping and uploading the same decoded sample
+  again when several views or a paused window draw it at different sizes.
+  New samples, seeks, failed uploads, device changes and release stay fresh.
+
+- DevTools attributes large batches of retained pictures through a temporary
+  layer index instead of rescanning every picture at each render node. First
+  owner, missing layers and duplicate positions keep the same meaning.
+
+- Native Vulkan: opt-in experimental scroll viewport pixel reuse for proven
+  opaque, pixel-aligned retained lists. Off by default; unsupported scenes
+  and backends keep full redraw.
+
+- Web: browser trackpad wheels now carry their device kind, fractional
+  position/distance, and discrete pinch scale. Two-finger scrolling pans
+  `InteractiveViewer` by default; pinch zooms at the pointer, while real
+  Control+wheel stays a scroll signal. Browser momentum is not replayed.
+  Hosts can use the shared `PointerScrollEvent`; legacy wheel input stays
+  supported.
+
 - CLI: archive release symbols by exact build identity and version; symbolize
   Linux/Android ELF, Apple dSYM, Windows PDB and browser Wasm reports locally.
   Android release AABs include and verify full native Play symbols.
@@ -76,6 +196,20 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- `incular::screen::keep_on()` keeps the screen on until its result is dropped,
+  and `incular::haptics::play(..)` plays a haptic effect, on every system that
+  can. The others answer `Unsupported`.
+- New crate `incular-location`, as `incular::location` with the feature
+  `location`. `current()` tells where the device is and `positions()` goes on as
+  it moves, on Android, iOS, Windows, macOS, Linux and the web. Both ask the user
+  first, and `Position::is_approximate` says when only the part of town is known.
+- `incular::share` opens the system's share sheet with text, a link and files on
+  Android, iOS, macOS, Windows and the web. Linux has none and answers
+  `Unsupported`.
+- `incular::network` tells whether the device is connected to a network, how, and
+  when that changes, on Android, iOS, macOS, Windows, Linux and the web. Queries on
+  screen that are stale or failed load again when the network is back. Android
+  apps now declare `ACCESS_NETWORK_STATE`, which asks the user nothing.
 - `incular::links` opens addresses in other apps and reports the links that
   open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
   `Router` follows incoming links by itself;
@@ -1482,6 +1616,23 @@ a version and date when publishing.
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures
   are new too.
+- `SensitiveContent` hides its window from screenshots, recordings and shared
+  screens on every Android version, Windows and macOS, together with the popups
+  and dialogs of the window. On iOS it covers the app while the screen is
+  recorded or mirrored and in the app switcher. Before, it worked only from
+  Android 15 on, and not for screenshots. macOS 15.4 and later may ignore it,
+  and say `Unknown`; Linux and browsers say `Unsupported`.
+  `ContentSensitivityCapability::Unknown` and
+  `ContentSensitivityNoOpReason::Refused` are new.
+- Web apps can leave out the bundled Inter font. The new `web-minimal` feature
+  is `web` without it and without the JPEG, WebP and GIF decoders: the counter
+  example is 1.15 MB smaller, 0.5 MB compressed. `web`, `webgpu` and `webgl`
+  keep the font.
+- Scrolling a page of many focusable controls costs less. Where each one lies is
+  worked out from what they have in common once, not for each: a scrolled frame
+  with 1,000 controls takes 526k instructions instead of 3.3M, and 0.6M instead
+  of 17M below 64 more widgets (callgrind,
+  `crates/incular-runtime/benches/focus_geometry.rs`).
 
 ## 0.1.6 — 2026-12-12
 

@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "app_diagnostics.rs"]
+mod app_diagnostics;
 #[path = "app_log.rs"]
 mod app_log;
 #[path = "discovery.rs"]
@@ -58,6 +60,8 @@ mod preview_watcher_backend;
 mod preview_web_bundle;
 #[path = "preview_workspace_topology.rs"]
 mod preview_workspace_topology;
+#[path = "process_memory.rs"]
+mod process_memory;
 #[path = "session.rs"]
 mod session;
 #[path = "transport_security.rs"]

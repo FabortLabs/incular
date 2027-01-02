@@ -54,6 +54,7 @@ use incular_core::{
     ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
     RestorationKey,
 };
+use incular_platform::icon_shortcuts;
 use incular_platform::links::{self, DeclaredLinks};
 use incular_platform::notifications::DeclaredApp;
 use incular_platform::{
@@ -156,6 +157,7 @@ fn is_pointer_packet(event: &PlatformEvent) -> bool {
                 | InputEvent::TrackpadGesture(_)
                 | InputEvent::Scroll { .. }
                 | InputEvent::ScrollAt { .. }
+                | InputEvent::PointerScroll(_)
         ),
         PlatformEvent::HoverDevice(_) => true,
         _ => false,
@@ -185,6 +187,7 @@ struct RestorationFrameBarrier {
 /// A root's environment, input/focus, semantics, compositor, frame work, and
 /// cancellation scope are window-local; assets, Signals, and Tokio are shared.
 pub struct Application {
+    error_hook: Option<incular_core::ApplicationErrorHook>,
     pub(crate) scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     pub(crate) registry: Rc<RefCell<WindowRegistry>>,
     pub(crate) manager: WindowManager,
@@ -212,6 +215,7 @@ pub struct Application {
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
     declared_app: Option<DeclaredApp>,
+    declared_icon_shortcuts: Vec<icon_shortcuts::Item>,
     declared_id: Option<&'static str>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
@@ -260,6 +264,33 @@ impl Drop for Application {
     }
 }
 impl Application {
+    /// Installs the app's recoverable error hook on its UI thread. It remains
+    /// active while the application is owned by the host (including Android
+    /// and web after run returns), and is released when the application drops.
+    /// Replacing it releases the old hook. Scoped FlutterError handlers take
+    /// precedence for framework reports. Typed failure observers remain active.
+    /// Errors returned before this call are still ordinary Rust Results.
+    #[must_use]
+    pub fn on_error(
+        mut self,
+        handler: impl Fn(&incular_core::FlutterErrorDetails) + 'static,
+    ) -> Self {
+        self.error_hook = Some(incular_core::ApplicationErrorHook::new(handler));
+        self
+    }
+
+    /// Installs the hook before running an application constructor, then
+    /// transfers ownership to the constructed app.
+    pub fn with_error_handler<E>(
+        handler: impl Fn(&incular_core::FlutterErrorDetails) + 'static,
+        create: impl FnOnce() -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        let hook = incular_core::ApplicationErrorHook::new(handler);
+        let mut app = create()?;
+        app.error_hook = Some(hook);
+        Ok(app)
+    }
+
     /// Creates an application from a retained root builder.
     ///
     /// The builder runs during construction and may run again whenever state
@@ -382,7 +413,7 @@ impl Application {
         let awaits_launch = restoration_config
             .as_ref()
             .filter(|config| config.forgets_when_closed())
-            .map(|_| crate::Signal::new(true));
+            .map(|_| crate::Signal::new_framework(true));
         let waiting = awaits_launch.clone();
         let build = move |cx: &mut BuildContext| match &waiting {
             Some(waiting) if waiting.get() => incular_widgets::SizedBox::shrink().into(),
@@ -507,6 +538,7 @@ impl Application {
         });
         let primary_window = create(&manager)?;
         Ok(Self {
+            error_hook: None,
             scheduler,
             registry,
             manager,
@@ -531,6 +563,7 @@ impl Application {
             single_instance_policy: None,
             declared_links: None,
             declared_app: None,
+            declared_icon_shortcuts: Vec::new(),
             declared_id: None,
             link_routing: Cell::new(true),
             display_catalog,
@@ -860,6 +893,19 @@ impl Application {
     #[must_use]
     pub const fn declared_app(&self) -> Option<&DeclaredApp> {
         self.declared_app.as_ref()
+    }
+
+    /// Tells which shortcuts the app declares, for Windows and macOS, where the
+    /// app itself shows them.
+    #[doc(hidden)]
+    pub fn declare_icon_shortcuts(&mut self, shortcuts: Vec<icon_shortcuts::Item>) {
+        self.declared_icon_shortcuts = shortcuts;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn declared_icon_shortcuts(&self) -> &[icon_shortcuts::Item] {
+        &self.declared_icon_shortcuts
     }
 
     /// Tells the app's id, under which desktops keep its data.
@@ -2273,6 +2319,15 @@ impl Application {
     pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
         // Someone using the application proves that the computer is awake.
         self.asleep &= state != AppLifecycleState::Resumed;
+        // Publish the actual host state, not intermediate Flutter transition
+        // states, so device services cannot briefly restart on the way to hidden.
+        incular_platform::device::visibility::set_app_visible(
+            !self.asleep
+                && matches!(
+                    state,
+                    AppLifecycleState::Resumed | AppLifecycleState::Inactive
+                ),
+        );
         let mut resumed = false;
         for step in state.path_from(self.app_lifecycle.state()) {
             resumed |= step == AppLifecycleState::Resumed;
@@ -2308,6 +2363,13 @@ impl Application {
     /// is in use with [`Self::handle_app_lifecycle`]; waking returns to that.
     pub fn handle_application_lifecycle(&mut self, lifecycle: PlatformLifecycle) {
         self.asleep = lifecycle == PlatformLifecycle::Suspended;
+        let visible = matches!(
+            self.app_lifecycle.state(),
+            Some(AppLifecycleState::Resumed | AppLifecycleState::Inactive)
+        );
+        incular_platform::device::visibility::set_app_visible(
+            !self.asleep && lifecycle != PlatformLifecycle::Stopping && visible,
+        );
         let current = self.app_lifecycle.state().and_then(platform_lifecycle);
         self.enter_platform_lifecycle(match (lifecycle, current) {
             (PlatformLifecycle::Resumed, Some(current)) => current,
@@ -3687,6 +3749,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;
@@ -4659,6 +4734,7 @@ impl Application {
     }
 
     pub fn shutdown(&mut self) {
+        incular_platform::device::visibility::set_app_visible(false);
         crate::preferences::flush_all();
         self.flush_restoration_before_shutdown();
         self.application_shell.stop();

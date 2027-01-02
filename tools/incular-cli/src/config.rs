@@ -8,16 +8,19 @@
 
 use crate::{
     background::Background, links::Links, package::config::PackageConfig, permissions::Permissions,
-    updates::Updates,
+    shortcuts::Shortcut, updates::Updates,
 };
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
+use incular_assets::{AssetsConfig, FontsConfig};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
 };
+
+mod build_version;
 
 /// The configuration file's name.
 pub const FILE_NAME: &str = "Incular.toml";
@@ -136,9 +139,12 @@ pub struct NetworkConfig {
 pub struct RawConfig {
     app: RawApp,
     build: RawBuild,
+    assets: AssetsConfig,
+    fonts: FontsConfig,
     network: NetworkConfig,
     permissions: Permissions,
     links: Links,
+    shortcuts: Vec<Shortcut>,
     background: Background,
     android: RawAndroid,
     ios: RawIos,
@@ -265,9 +271,15 @@ pub struct AppConfig {
     /// Cargo features of Android and iOS builds, which turn default features
     /// off.
     pub mobile_features: Vec<String>,
+    /// The files that ship with the app; see [`crate::assets`].
+    pub assets: AssetsConfig,
+    /// The font files of each family the app registers.
+    pub fonts: FontsConfig,
     pub network: NetworkConfig,
     pub permissions: Permissions,
     pub links: Links,
+    /// The actions behind the app's icon.
+    pub shortcuts: Vec<Shortcut>,
     pub background: Background,
     pub android: AndroidConfig,
     pub ios: IosConfig,
@@ -325,9 +337,12 @@ impl AppConfig {
         let RawConfig {
             app,
             build,
+            assets,
+            fonts,
             network,
             permissions,
             links,
+            shortcuts,
             background,
             android,
             ios,
@@ -363,9 +378,12 @@ impl AppConfig {
             version: app.version.unwrap_or_else(|| defaults.version.to_owned()),
             build: app.build.unwrap_or(1),
             mobile_features,
+            assets,
+            fonts,
             network,
             permissions,
             links,
+            shortcuts,
             background,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
@@ -449,6 +467,7 @@ impl AppConfig {
         }
         self.permissions.validate()?;
         self.links.validate()?;
+        crate::shortcuts::validate(&self.shortcuts, &self.links)?;
         self.package.validate()?;
         self.updates.as_ref().map_or(Ok(()), Updates::validate)?;
         check_app_id(&self.id)?;

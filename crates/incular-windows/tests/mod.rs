@@ -8,6 +8,8 @@ mod advanced_input_capabilities;
 mod application_shell;
 #[path = "application_shell_capabilities.rs"]
 mod application_shell_capabilities;
+#[path = "badge_picture.rs"]
+mod badge_picture;
 #[path = "display_placement.rs"]
 mod display_placement;
 #[path = "link_command.rs"]

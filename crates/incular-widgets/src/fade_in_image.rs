@@ -98,30 +98,33 @@ impl FadeInImage {
         )
     }
 
-    /// Uses an encoded memory placeholder while a shared loader fetches
-    /// the target. Explicit provider scales can also be supplied through
-    /// [Self::from_providers]; the request carries the target scale.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Uses an encoded memory placeholder while the picture at a web
+    /// address loads, as [`Image::network`] does. Explicit provider scales
+    /// can also be supplied through [Self::from_providers]; the request
+    /// carries the target scale.
     #[must_use]
     pub fn memory_network(
-        loader: &crate::NetworkImageLoader,
-        request: crate::NetworkImageRequest,
         placeholder: impl Into<std::sync::Arc<[u8]>>,
+        request: impl Into<crate::NetworkImageRequest>,
     ) -> Self {
-        Self::from_providers(crate::MemoryImage::new(placeholder), loader.image(request))
+        Self::from_providers(
+            crate::MemoryImage::new(placeholder),
+            crate::NetworkImage::new(request),
+        )
     }
 
-    /// Uses a resolution-aware asset placeholder and the shared network
-    /// loader. Use [Self::from_providers] with ExactAssetImage when the
+    /// Uses a resolution-aware asset placeholder and the picture at a web
+    /// address. Use [Self::from_providers] with ExactAssetImage when the
     /// placeholder should not select a density variant.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn asset_network(
-        loader: &crate::NetworkImageLoader,
-        request: crate::NetworkImageRequest,
         placeholder: impl Into<std::path::PathBuf>,
+        request: impl Into<crate::NetworkImageRequest>,
     ) -> Self {
-        Self::from_providers(crate::AssetImage::new(placeholder), loader.image(request))
+        Self::from_providers(
+            crate::AssetImage::new(placeholder),
+            crate::NetworkImage::new(request),
+        )
     }
 
     fn with_sources(placeholder: Source, image: Source) -> Self {

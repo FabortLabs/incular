@@ -19,6 +19,8 @@ Clones share identity across windows on the same UI thread.
 | `update(f)` | In-place mutation, always notifies |
 | `update_if_changed(f)` | Mutate, returns whether it changed |
 | `dependent_count()` | Current subscriber count |
+| `watch(f)` | A widget that alone rebuilds with the value |
+| `set_to(value)`, `update_with(f)`, `setter()` | Callbacks for `on_pressed`, `on_changed` and the like; see [Short forms](/docs/api/extensions/short-forms) |
 
 ## Creating
 
@@ -27,6 +29,15 @@ runnable program below.
 
 Create once, outside the build, then clone into builders
 and callbacks. Never create a fresh signal inside a build on every run.
+
+In debug builds, Incular warns at the actual Rust file, line and column when
+a builder calls `Signal::new` again at a site that still has state from an
+earlier evaluation. The warning identifies the mounted builder and is shown
+only once per site during its lifetime. It does not change the value, reject
+a build, or retain the old state. Creating several signals in a single build,
+one-time mounted state initialization, temporary signals that die within the
+build, effects, and direct reactive property changes do not trigger this hint.
+All diagnostic storage and code are absent from release builds.
 
 ## Reading
 
