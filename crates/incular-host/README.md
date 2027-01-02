@@ -76,7 +76,12 @@ With a `permission-*` feature, `install_permissions` answers
 one permission, because Apple rejects apps that contain it without the text in
 `Info.plist`.
 
-Apart from these two, this crate has no Winit, raw-window-handle or
+With the `devtools` feature, `devtools` is the part of DevTools that runs in the
+app: it answers the commands of a connected client, records frames, draws debug
+overlays and picks widgets. A shell starts the agent of `incular-devtools` and
+gives it to a `DevToolsState`.
+
+Apart from these three, this crate has no Winit, raw-window-handle or
 operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)
