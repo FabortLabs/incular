@@ -2,7 +2,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::resources::NativeGpuSurface;
-use crate::surface::configure_surface;
+use crate::surface::{configure_new_surface, configure_surface};
 use incular_core::fast_hash::FastHashMap;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
@@ -344,9 +344,7 @@ impl WgpuRenderer {
             background_color,
         );
         if !size.is_zero() {
-            configure_surface(&surface, &device, &config);
-            #[cfg(incular_d3d11)]
-            surface.check_configuration()?;
+            configure_new_surface(&surface, &device, &config)?;
         }
         // Device-level resources (layouts, samplers, unit quad, gradient LUT,
         // and deferred pipelines) are shared by all windows on a target format.

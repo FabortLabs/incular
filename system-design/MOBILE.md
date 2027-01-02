@@ -256,8 +256,9 @@ Requirements that come from the platforms:
 
 - Android: `Choreographer.FrameCallback` in Kotlin forwards
   `frameTimeNanos` to Rust (works on every supported API level; avoids the
-  `AChoreographer` API-level split). High refresh rate via
-  `Surface.setFrameRate` / `Display.Mode` preference when the app opts in.
+  `AChoreographer` API-level split). Planned: a high refresh rate via
+  `Surface.setFrameRate` / `Display.Mode` preference when the app opts in; today
+  the system picks the rate.
 - iOS: `CADisplayLink` with `preferredFrameRateRange` up to the display max.
   ProMotion above 60 Hz on iPhone requires
   `CADisableMinimumFrameDurationOnPhone = true` in `Info.plist`; the CLI sets
@@ -291,7 +292,8 @@ Requirements that come from the platforms:
   (EGL) when Vulkan is missing, below 1.1, or on a driver denylist kept in
   `incular-wgpu/driver_workarounds.rs`. Pre-rotation: query the surface
   transform and render rotated rather than letting the compositor rotate,
-  which costs a full-screen pass on many GPUs.
+  which costs a full-screen pass on many GPUs. The driver denylist is planned:
+  `driver_workarounds.rs` only handles one AMD desktop GPU so far.
 - **iOS:** WGPU Metal on the view's `CAMetalLayer`. Track `contentsScale`
   from the trait collection; resize drawable size in `layoutSubviews`.
 - **Transparent and translucent views:** `TextureView` (Android) and
@@ -602,6 +604,8 @@ activity result) and `DeviceEvents` for many, both from
 > `plugin.android.features.<name>` for a Cargo feature of the crate. They are
 > compiled into the app's module, and R8 keeps every class in their packages.
 > The Android shell and its `video` feature ship their Kotlin this way.
+> The other keys above, `plugin.ios` among them, are planned: they are ignored,
+> and a plugin gets no Gradle module or SPM target of its own.
 
 ### 11.3 First-party plugin set
 

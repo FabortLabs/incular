@@ -19,8 +19,9 @@ pub use incular_core::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, comput
 pub mod foundation {
     pub use incular_core::{
         Category, DebugPrintBuffer, DocumentationIcon, ErrorDescription, ErrorDiagnostic,
-        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterStructuredErrorReporter,
-        MalformedFlutterError, MalformedFlutterErrorKind, Summary, debug_print_current_stack,
+        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterErrorHandler,
+        FlutterStructuredErrorReporter, MalformedFlutterError, MalformedFlutterErrorKind, Summary,
+        debug_print_current_stack,
     };
 }
 pub use incular_gestures as gestures;

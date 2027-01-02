@@ -43,8 +43,13 @@ scope is optional. A host viewport value alone is not a MediaQuery ancestor.
 | `locales` | `Vec<`[`Locale`](/docs/api/environment/localization)`>`` | Preferred locales |
 | `text_direction` | [`TextDirection`](/docs/api/values/text-direction) | Resolved direction |
 | `reduced_motion` / `high_contrast` | `bool` | Accessibility flags |
+| `disable_animations` | `Option<bool>` | Whether animations are off; `None` follows `reduced_motion` |
 | `input` | `InputCapabilities` | Device capabilities |
 | `window_focused` / `window_occluded` | `bool` | Window state |
+
+With Reduce Motion on, iOS sets `reduced_motion` and leaves animations on, as in
+Flutter: controllers keep their durations and lists still fling. The other
+systems have one setting for both. `animations_disabled()` gives the result.
 
 Methods: `normalized()`, `primary_locale()`, `resolve_locale(&supported)`.
 Prefer [`BuildContext`](/docs/api/application/application) readers (`cx.viewport()`, `cx.scale_factor()`,
