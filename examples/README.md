@@ -78,6 +78,8 @@ The newer visual integration galleries are:
   turns on `dx12`, so that the Windows renderer uses wgpu.
 - `camera` — the device's camera on every system: preview, photos, zoom and the
   light. It asks for the camera when it is turned on.
+- `codec` — a drawn film and a tone through every codec of the system and back,
+  with what came of it. It needs no permission.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
 - `updater` — looks for a new version, shows the download, restarts into it

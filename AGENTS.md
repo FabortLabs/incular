@@ -86,6 +86,7 @@ plans and audits are input, not authority.
 - `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
 - `incular-camera`: The device's cameras: preview, photos and frames.
+- `incular-codec`: The system's video and audio encoders and decoders, as streams.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.

@@ -33,6 +33,8 @@ mod incular_biometrics;
 mod incular_bluetooth;
 #[path = "../../incular-camera/tests/mod.rs"]
 mod incular_camera;
+#[path = "../../incular-codec/tests/mod.rs"]
+mod incular_codec;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]

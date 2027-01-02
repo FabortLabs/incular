@@ -19,7 +19,7 @@ SIG = re.compile(r"^\s*pub ((?:async )?fn|struct|enum|trait|type|const)\b", re.M
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compile", action="store_true", help="Compile every fn main snippet with the default facade features, biometrics, the camera, screen capture, DevTools, PDF, printing and the updater")
+    parser.add_argument("--compile", action="store_true", help="Compile every fn main snippet with the default facade features, biometrics, the camera, codecs, screen capture, DevTools, PDF, printing and the updater")
     args = parser.parse_args()
     bad: list[str] = []
     examples: list[tuple[str, str]] = []
@@ -57,7 +57,7 @@ def main() -> int:
                 '[package]\nname = "incular-docs-examples"\nversion = "0.0.0"\n'
                 'edition = "2024"\npublish = false\n\n[workspace]\n\n[dependencies]\n'
                 'incular = { path = ' + json.dumps((ROOT / "crates/incular").as_posix())
-                + ', features = ["biometrics", "camera", "devtools", "pdf", "printing", "screen-capture", "updater"] }\n'
+                + ', features = ["biometrics", "camera", "codec", "devtools", "pdf", "printing", "screen-capture", "updater"] }\n'
                 'serde = { version = "1", features = ["derive"] }\n', encoding="utf-8"
             )
             print(f"Compiling {len(examples)} runnable snippets (names map to MDX paths)", flush=True)

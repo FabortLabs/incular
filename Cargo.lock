@@ -2288,6 +2288,7 @@ dependencies = [
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -2521,6 +2522,42 @@ dependencies = [
  "thiserror 2.0.20",
  "toml",
  "ureq",
+]
+
+[[package]]
+name = "incular-codec"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "futures-core",
+ "incular-platform",
+ "incular-video",
+ "js-sys",
+ "libc",
+ "libloading",
+ "ndk",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "pollster",
+ "proptest",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "incular-codec-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -3465,6 +3502,7 @@ dependencies = [
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -4609,6 +4647,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags 2.13.1",
+ "objc2 0.6.5",
+ "objc2-core-audio-types",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-av-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5110,6 +5160,21 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-location 0.3.2",
  "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.1",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
 ]
 
 [[package]]

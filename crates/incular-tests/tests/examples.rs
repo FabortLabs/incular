@@ -15,6 +15,8 @@ mod base_ui_controls;
 mod camera;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
 mod canvas_layers;
+#[path = "../../../examples/codec/tests/example_tests.rs"]
+mod codec;
 #[path = "../../../examples/color_effects/tests/example_tests.rs"]
 mod color_effects;
 #[path = "../../../examples/controls_gallery/tests/example_tests.rs"]

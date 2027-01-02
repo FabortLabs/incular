@@ -57,6 +57,11 @@ pub use incular_biometrics as biometrics;
 #[doc(inline)]
 pub use incular_camera as camera;
 
+/// The system's video and audio encoders and decoders, as streams.
+#[cfg(feature = "codec")]
+#[doc(inline)]
+pub use incular_codec as codec;
+
 /// Captures the screen: a stream of frames, or one screenshot.
 #[cfg(feature = "screen-capture")]
 #[doc(inline)]
