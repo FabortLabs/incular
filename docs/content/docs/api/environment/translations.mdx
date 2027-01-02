@@ -76,7 +76,8 @@ A language is `en.toml`, `en.json` or `en.arb`. JSON files have the format of
 Flutter's ARB, so an existing `app_en.arb` works once it is named `en.arb`. Keys
 that start with `@` are notes for translators. Unlike in Flutter, every language
 needs every text, and a placeholder cannot have a `format` or be a date: format
-such a value before you pass it.
+such a value with [`cx.formats()`](/docs/api/environment/formats) before you pass
+it.
 
 Nested tables and camel case become snake case: `cart.itemCount` is
 `cart_item_count`. A text without arguments is a `&str`, and one with arguments

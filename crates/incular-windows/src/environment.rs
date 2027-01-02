@@ -9,12 +9,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings, core::IInspectable};
-use windows_sys::Win32::UI::{
-    Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
-    WindowsAndMessaging::{
-        GetSystemMetrics, NID_EXTERNAL_PEN, NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN,
-        NID_INTEGRATED_TOUCH, SM_DIGITIZER, SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION,
-        SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+use windows_sys::Win32::{
+    Globalization::{GetLocaleInfoEx, LOCALE_ITIME},
+    UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{
+            GetSystemMetrics, NID_EXTERNAL_PEN, NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN,
+            NID_INTEGRATED_TOUCH, SM_DIGITIZER, SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION,
+            SPI_GETHIGHCONTRAST, SPI_GETSCREENREADER, SystemParametersInfoW,
+        },
     },
 };
 
@@ -63,6 +66,7 @@ impl Inner {
             }
             SystemChange::Resumed => {
                 if self.suspended.swap(false, Ordering::AcqRel) {
+                    self.settings_dirty.store(true, Ordering::Release);
                     self.report(PlatformLifecycle::Resumed);
                 }
             }
@@ -100,6 +104,8 @@ impl WindowsEnvironmentState {
             text_scale: query_text_scale_factor(),
             reduced_motion: query_client_area_animation().map(|enabled| !enabled),
             high_contrast: query_high_contrast(),
+            always_use_24_hour_format: query_24_hour_clock(),
+            accessible_navigation: query_screen_reader(),
             input: Some(query_input_capabilities()),
             ..SystemEnvironmentPreferences::default()
         }
@@ -179,6 +185,46 @@ impl WindowsEnvironmentState {
             }
         });
     }
+}
+
+/// LOCALE_ITIME is the user's actual short-time format, rather than a
+/// guessed default based on the locale's language or country.
+fn query_24_hour_clock() -> Option<bool> {
+    let mut value = [0_u16; 2];
+    // SAFETY: the documented user-default locale is null and the buffer
+    // holds the one-character numeric string including its terminator.
+    let length = unsafe {
+        GetLocaleInfoEx(
+            std::ptr::null(),
+            LOCALE_ITIME,
+            value.as_mut_ptr(),
+            value.len() as i32,
+        )
+    };
+    decode_clock_format(value, length)
+}
+
+fn decode_clock_format(value: [u16; 2], length: i32) -> Option<bool> {
+    if length != 2 || value[1] != 0 {
+        return None;
+    }
+    match value[0] {
+        0x30 => Some(false),
+        0x31 => Some(true),
+        _ => None,
+    }
+}
+
+/// The system's declared screen-reader flag, not an enumeration of running
+/// processes or accessibility client identities. Windows Narrator does not
+/// set this flag, so a false result is not proof that no reader is active.
+fn query_screen_reader() -> Option<bool> {
+    let mut enabled: i32 = 0;
+    // SAFETY: SPI_GETSCREENREADER reads the setting into the supplied BOOL;
+    // it neither sets a flag nor contacts other applications.
+    (unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&mut enabled as *mut i32).cast(), 0) }
+        != 0)
+        .then_some(enabled != 0)
 }
 
 fn query_client_area_animation() -> Option<bool> {

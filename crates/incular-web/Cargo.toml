@@ -109,6 +109,7 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "MouseEvent",
     "Response",
+    "ResizeObserver",
     "StorageManager",
     "Url",
     "VisibilityState",

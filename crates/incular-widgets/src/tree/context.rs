@@ -10,8 +10,8 @@ pub use debug_checks::{
 };
 pub(crate) use debug_checks::{missing_media_query, missing_widgets_localizations};
 use incular_config::{
-    Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
-    TextDirection,
+    Brightness, DisplayFeature, Formats, InputCapabilities, Locale, LocaleResolver,
+    RuntimeEnvironment, TextDirection,
 };
 use incular_core::InheritedTable;
 
@@ -1420,6 +1420,18 @@ impl<'a> BuildContext<'a> {
         self.inner
             .depend::<RuntimeAlwaysUse24HourFormat>()
             .is_some_and(|value| value.0)
+    }
+
+    /// Numbers, dates and times as the user writes them: in the language of
+    /// the application around this build, or of the system, with the user's
+    /// region and clock. The build follows all of these.
+    #[must_use]
+    pub fn formats(&self) -> Rc<Formats> {
+        Formats::for_user(
+            self.depend_on::<Locale>(),
+            &self.locales(),
+            self.always_use_24_hour_format(),
+        )
     }
 
     #[must_use]

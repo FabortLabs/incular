@@ -36,7 +36,7 @@ incular-host = { workspace = true }
 winit = { workspace = true }
 objc2 = { workspace = true }
 block2 = { workspace = true }
-objc2-foundation = { workspace = true, features = ["NSProcessInfo"] }
+objc2-foundation = { workspace = true, features = ["NSDateFormatter", "NSDictionary", "NSKeyValueObserving", "NSProcessInfo"] }
 objc2-app-kit = { workspace = true, features = ["NSHapticFeedback", "NSSharingService"] }
 objc2-quartz-core = { workspace = true, features = ["CALayer", "objc2-core-foundation"] }
 objc2-store-kit = { workspace = true }

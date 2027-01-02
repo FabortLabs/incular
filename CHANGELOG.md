@@ -162,6 +162,10 @@ a version and date when publishing.
   The same goes for `Widget::selectable_text`. A character is what the user
   sees as one, such as an emoji with its skin tone, and passwords stay in the
   application. Nothing of this is worked out while no reader is running.
+- MediaQuery observes desktop and web clock-format preferences, macOS display
+  inversion, supported desktop screen-reader preferences, Linux reduced-motion
+  fallbacks, and web root font sizing without counting browser zoom twice.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
@@ -256,6 +260,11 @@ a version and date when publishing.
   backoff, loads page by page, and shows changes before they are saved.
 - Futures given to `spawn`, `spawn_into` and `Action` need not be `Send` in
   browsers, so they can await `fetch`.
+- `cx.formats()` writes numbers, percentages, ranks, dates and times as the
+  user does: `cx.formats().date(day, DateStyle::Long)`. It follows the language
+  of the application, the region of the user and the 24-hour clock.
+  `MessageNumber::with_digits` rounds by the digits that a number prints with,
+  so that 1.005 becomes 1.01.
 - `cargo incular new` writes an `AGENTS.md` that tells coding agents the app's
   layout, commands, core patterns and common mistakes. `init` writes it too when
   it creates an app, and keeps one that is there.

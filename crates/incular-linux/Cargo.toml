@@ -44,6 +44,7 @@ futures-util = { workspace = true }
 sys-locale = { workspace = true }
 ksni = { workspace = true, optional = true }
 zbus = { workspace = true }
+tokio = { workspace = true, features = ["process", "macros"] }
 
 [dev-dependencies]
 incular-rendering = { workspace = true }
