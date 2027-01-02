@@ -79,6 +79,12 @@ pub trait ScrollItemSource {
     /// The scroll offset that puts `target` in its place, by what is known
     /// now. `None` while the sliver has no items or no layout.
     fn offset_for(&self, target: ItemTarget) -> Option<f32>;
+    /// A jump may wait for bounded exact geometry instead of moving into an
+    /// unplaced region. Animations can still use the estimated offset.
+    fn jump_offset_for(&self, target: ItemTarget) -> Option<f32> {
+        self.offset_for(target)
+    }
+
     /// The items the viewport shows at the scroll offset `pixels`.
     fn visible_at(&self, pixels: f32) -> Option<Range<usize>>;
     fn position_at(&self, index: usize, pixels: f32) -> Option<ItemPosition>;
@@ -108,16 +114,30 @@ struct ItemState {
     /// The mounted position that took the initial item.
     started: Option<u64>,
     request: Option<ItemRequest>,
+    /// Pixel offset at a bounded, unfinished layout step. User scrolling
+    /// supersedes that step rather than jumping later.
+    deferred_offset: Option<f32>,
     attachment: Option<Attachment>,
     visible: Range<usize>,
+    /// Only masonry can have holes between its first and last visible index.
+    sparse_visible: Option<Vec<usize>>,
     revision: u64,
+}
+
+impl ItemState {
+    fn visible_indices(&self) -> Vec<usize> {
+        self.sparse_visible
+            .clone()
+            .unwrap_or_else(|| self.visible.clone().collect())
+    }
 }
 
 /// Scrolls a lazy list or grid to an item, and reports the items on screen.
 ///
-/// Hand it to a `ListView`, a `GridView` or an indexed sliver. Rows can have
-/// any height: the viewport measures the target's surroundings in the same
-/// frame, so the item lands exactly in place and no row before it is built.
+/// Hand it to a `ListView`, a `GridView` or an indexed sliver. Rows and tiles
+/// can have any height: the viewport measures the target's surroundings
+/// instead of building the skipped prefix. Masonry with known heights may
+/// need successive bounded geometry passes to establish the exact columns.
 ///
 /// ```
 /// use incular_scroll::{ItemScrollController, ItemTarget};
@@ -175,7 +195,9 @@ impl ItemScrollController {
         self.attached().is_some()
     }
 
-    /// Moves to `target` without animation. The next frame shows it in place.
+    /// Moves to `target` without animation. Normally the next frame shows it
+    /// in place; a distant known-extent masonry request may need more than
+    /// one bounded geometry step.
     ///
     /// Near the end of the content the item stays as close to its place as
     /// the scroll range allows. Before the list is mounted, or while it is
@@ -189,7 +211,9 @@ impl ItemScrollController {
         let Some((controller, source)) = self.attached() else {
             return;
         };
-        let offset = source.offset_for(target).unwrap_or(controller.offset());
+        let offset = source
+            .jump_offset_for(target)
+            .unwrap_or(controller.offset());
         // An interrupted activity ends here, and listeners hear of the move.
         // The layout that follows corrects the estimate silently.
         controller.jump_to(offset.clamp(controller.min_offset(), controller.max_offset()));
@@ -224,7 +248,11 @@ impl ItemScrollController {
             self.jump_to(target);
             return ScrollAnimationCompletion::ready();
         };
-        self.state.borrow_mut().request = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.request = None;
+            state.deferred_offset = None;
+        }
         source.hold_visible(controller.offset());
         let drive = Rc::new(ItemDrive {
             items: Rc::downgrade(&self.state),
@@ -246,7 +274,9 @@ impl ItemScrollController {
         )
     }
 
-    /// The items that are at least partly on screen, in order. Empty before
+    /// The range spanning items that are at least partly on screen. Masonry
+    /// grids may have holes; use [`visible_indices`](Self::visible_indices) for
+    /// the exact set. Empty before
     /// the first layout and while the list is scrolled out of its viewport.
     ///
     /// A component that reads this while it builds is rebuilt when the range
@@ -257,6 +287,35 @@ impl ItemScrollController {
         self.state.borrow().visible.clone()
     }
 
+    /// The exact visible indices, in index order. Unlike a regular list,
+    /// a masonry grid can have visible tiles on both sides of an invisible
+    /// tile. The returned snapshot is independent of later layouts.
+    #[must_use]
+    pub fn visible_indices(&self) -> Vec<usize> {
+        self.changes.track();
+        self.state.borrow().visible_indices()
+    }
+
+    /// Reports changes to the exact set of visible items, including changes
+    /// inside an unchanged masonry range.
+    pub fn on_visible_indices_changed(
+        &self,
+        listener: impl Fn(Vec<usize>) + 'static,
+    ) -> Subscription {
+        let previous = RefCell::new(self.state.borrow().visible_indices());
+        let state = Rc::downgrade(&self.state);
+        self.changes
+            .subscribe("ItemScrollController::visible_indices", move || {
+                if let Some(state) = state.upgrade() {
+                    let indices = state.borrow().visible_indices();
+                    if *previous.borrow() != indices {
+                        previous.replace(indices.clone());
+                        listener(indices);
+                    }
+                }
+            })
+    }
+
     /// Calls `listener` with the new range whenever
     /// [`visible_items`](Self::visible_items) changes, until the returned
     /// subscription is dropped.
@@ -264,12 +323,16 @@ impl ItemScrollController {
         &self,
         listener: impl Fn(Range<usize>) + 'static,
     ) -> Subscription {
+        let previous = RefCell::new(self.state.borrow().visible.clone());
         let state = Rc::downgrade(&self.state);
         self.changes
             .subscribe("ItemScrollController::visible_items", move || {
                 if let Some(state) = state.upgrade() {
                     let visible = state.borrow().visible.clone();
-                    listener(visible);
+                    if *previous.borrow() != visible {
+                        previous.replace(visible.clone());
+                        listener(visible);
+                    }
                 }
             })
     }
@@ -291,6 +354,7 @@ impl ItemScrollController {
     fn place(&self, request: ItemRequest) {
         let mut state = self.state.borrow_mut();
         state.request = Some(request);
+        state.deferred_offset = None;
         state.revision += 1;
     }
 }
@@ -311,6 +375,12 @@ impl ItemScrollController {
         let position = controller.attachment_id();
         let restores = controller.has_pending_restored_offset();
         let mut state = self.state.borrow_mut();
+        if let Some(previous) = state.deferred_offset.take()
+            && state.started == position
+            && controller.diagnostic_pixels() != previous
+        {
+            state.request = None;
+        }
         if state.started != position || position.is_none() {
             state.started = position;
             if state.request.is_none()
@@ -341,6 +411,9 @@ impl ItemScrollController {
             .is_some_and(|attachment| Weak::ptr_eq(&attachment.source, source))
         {
             state.attachment = None;
+            state.deferred_offset = None;
+            state.visible = 0..0;
+            state.sparse_visible = None;
         }
     }
 
@@ -358,10 +431,25 @@ impl ItemScrollController {
 
     /// Ends the request that a finished layout has resolved.
     pub fn finish_request(&self) {
-        self.state.borrow_mut().request = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.request = None;
+            state.deferred_offset = None;
+        }
         if let Some((controller, _)) = self.attached() {
             // The jump saved its estimate; save where the item really is.
             controller.persist_offset();
+        }
+    }
+
+    /// Requests another layout for a bounded geometry computation that
+    /// has not reached the target yet. Only used by addressed slivers.
+    pub fn defer_request(&self, pixels: f32) {
+        let mut state = self.state.borrow_mut();
+        if state.request.is_some() {
+            state.deferred_offset = Some(pixels);
+            state.revision = state.revision.wrapping_add(1);
+            incular_animation::scheduler::schedule_frame();
         }
     }
 
@@ -369,9 +457,20 @@ impl ItemScrollController {
     /// then announces them once it holds no borrow of the sliver.
     #[must_use]
     pub fn record_visible(&self, visible: Range<usize>) -> bool {
+        self.record_visible_details(visible, None)
+    }
+
+    /// The exact (sorted) indices, if they do not form a contiguous range.
+    #[must_use]
+    pub fn record_visible_details(
+        &self,
+        visible: Range<usize>,
+        sparse: Option<Vec<usize>>,
+    ) -> bool {
         let mut state = self.state.borrow_mut();
-        let changed = state.visible != visible;
+        let changed = state.visible != visible || state.sparse_visible != sparse;
         state.visible = visible;
+        state.sparse_visible = sparse;
         changed
     }
 

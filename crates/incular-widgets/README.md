@@ -450,7 +450,12 @@ A masonry grid (`.masonry()` on `GridView` and `SliverGrid`) keeps the place of
 every tile between the first and the last one it has seen, 16 bytes each. A
 jump far away starts a new run of places there, which grows upwards as well as
 downwards. When it reaches the first tile, the grid is placed once more from
-its real heights.
+its real heights. The same `ItemScrollController` now seeks masonry tiles
+without building the skipped prefix. `visible_indices()` reports exact
+visible tiles even when the bounding `visible_items()` range contains holes.
+For known extents, exact shortest-column positions require evaluating the
+prefix geometry, not its widgets; distant requests advance that prefix in
+bounded layout steps and land once it is known.
 
 The fixed path computes content extent as checked/saturating
 `item_count * item_extent`, then derives an exclusive range with direct

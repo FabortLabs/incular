@@ -2974,8 +2974,8 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
         place: super::ItemSliverPlace,
         visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
     ) {
-        for (sliver, _) in &self.children {
-            sliver.visit_item_slivers(place, visit);
+        for (lane, (sliver, _)) in self.children.iter().enumerate() {
+            sliver.visit_item_slivers(place.scoped(lane), visit);
         }
     }
 

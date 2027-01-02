@@ -676,3 +676,29 @@ fn a_dropped_list_releases_its_scroll_controller() {
     view.rebuild(again);
     view.assert_rows_fill_from(40, 0.);
 }
+
+#[test]
+fn a_separator_only_viewport_reports_no_items_and_keeps_its_animation_anchor() {
+    let items = ItemScrollController::new();
+    let mut view = Mounted::new(&items, |scroll, items| {
+        ListView::separated(100, row, |_| SizedBox::new().height(600.))
+            .controller(scroll.clone())
+            .item_controller(items)
+            .into()
+    });
+    view.scroll.jump_to(80.);
+    view.layout();
+    assert!(items.visible_items().is_empty());
+    assert!(items.visible_indices().is_empty());
+    let before = view.scroll.offset();
+    let done = items.animate_to_completion(2, Duration::from_millis(300), Curve::Linear);
+    assert!(view.frame());
+    assert!((view.scroll.offset() - before).abs() < 0.1);
+    for _ in 0..30 {
+        if !view.frame() {
+            break;
+        }
+    }
+    assert!(done.is_complete());
+    view.assert_leading(2, 0.);
+}

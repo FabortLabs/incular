@@ -22,6 +22,16 @@ pub trait SliverItemExtents {
     /// [`slot_count`](Self::slot_count). `None` until the layout can tell.
     fn slot_edges(&mut self, slot: usize, constraints: SliverConstraints) -> Option<(f32, f32)>;
 
+    /// Precision-preserving edge queries for slivers that store f64 positions.
+    fn precise_slot_edges(
+        &mut self,
+        slot: usize,
+        constraints: SliverConstraints,
+    ) -> Option<(f64, f64)> {
+        let (leading, trailing) = self.slot_edges(slot, constraints)?;
+        Some((f64::from(leading), f64::from(trailing)))
+    }
+
     /// Slots between two offsets. The ends may include a slot that only
     /// touches them.
     fn slots_between(
@@ -31,9 +41,32 @@ pub trait SliverItemExtents {
         constraints: SliverConstraints,
     ) -> Range<usize>;
 
+    /// Whether this sliver needs exact measured sparse visibility.
+    fn has_sparse_visibility(&self) -> bool {
+        false
+    }
+
+    /// Exact sorted, unique noncontiguous visible slots, if the sliver can have holes.
+    /// Returning None leaves the original range-only path allocation-free.
+    fn sparse_slots_between(
+        &mut self,
+        _start: f64,
+        _end: f64,
+        _constraints: SliverConstraints,
+    ) -> Option<Vec<usize>> {
+        None
+    }
+
+    /// A known-extent sliver may need several bounded geometry passes to
+    /// resolve a distant target. Estimated edges can still drive animation,
+    /// but must not complete a requested landing prematurely.
+    fn target_ready(&self, _slot: usize) -> bool {
+        true
+    }
+
     /// Picks a scroll offset for `slot` by the best estimate, and keeps it
     /// there while the slots before it are measured.
-    fn seek_slot(&mut self, _slot: usize) {}
+    fn seek_slot(&mut self, _slot: usize, _constraints: SliverConstraints) {}
 
     /// Improves the estimate behind [`seek_slot`](Self::seek_slot) from the
     /// first rows measured around it. Returns whether it is final.
@@ -42,7 +75,7 @@ pub trait SliverItemExtents {
     }
 
     /// Keeps `slot` at its present offset while other slots change.
-    fn hold_slot(&mut self, _slot: usize) {}
+    fn hold_slot(&mut self, _slot: usize, _constraints: SliverConstraints) {}
 }
 
 /// What the viewport adds to the place of a sliver it contains.
@@ -55,9 +88,29 @@ pub struct ItemSliverPlace {
     pub(super) center: f32,
     /// The height of the pinned headers that cover the leading edge.
     pub(super) obstruction: f32,
+    /// The same outer-to-inner path used by the viewport's child IDs.
+    /// Used only to attribute actual sizes after an unconverged layout.
+    pub(super) scope_path: u32,
+    pub(super) scope_depth: u8,
 }
 
 impl ItemSliverPlace {
+    pub(super) fn scoped(self, index: usize) -> Self {
+        if self.scope_depth >= 4 {
+            return self;
+        }
+        let scope = index.saturating_add(1).min(u8::MAX as usize) as u32;
+        Self {
+            scope_path: self.scope_path | (scope << (8 * self.scope_depth)),
+            scope_depth: self.scope_depth + 1,
+            ..self
+        }
+    }
+
+    pub(crate) fn scope_path(self) -> u32 {
+        self.scope_path
+    }
+
     pub(super) fn behind(self, obstruction: f32) -> Self {
         Self {
             obstruction: (self.obstruction + obstruction).min(self.viewport),
@@ -74,6 +127,15 @@ struct RequestProgress {
     refined: bool,
 }
 
+/// Exact reporting excludes separator slots, but anchoring a separated list
+/// must still use its first visible physical slot (which may be a separator).
+#[derive(Default)]
+struct VisibleSlotSet {
+    items: Range<usize>,
+    sparse: Option<Vec<usize>>,
+    first_slot: usize,
+}
+
 /// A sliver with an item controller, shared by its viewport and the
 /// controller.
 #[doc(hidden)]
@@ -85,6 +147,10 @@ pub struct ItemSliver {
     constraints: Cell<Option<SliverConstraints>>,
     place: Cell<ItemSliverPlace>,
     progress: Cell<RequestProgress>,
+    /// Only populated for an addressed sparse sliver when bounded layout
+    /// convergence fails. These are actual final-painted edges, not the
+    /// estimates that the layout deliberately retained for its next pass.
+    fallback_positions: RefCell<Option<Vec<(usize, f64, f64)>>>,
 }
 
 impl ItemSliver {
@@ -106,12 +172,12 @@ impl ItemSliver {
 
     /// The scroll offsets that put the item's edges at the viewport's
     /// leading edge, in scroll order.
-    fn edges(&self, index: usize) -> Option<(f32, f32)> {
+    fn edges(&self, index: usize) -> Option<(f64, f64)> {
         self.with_extents(|extents, constraints, items| {
             let slot = index.min(items - 1) * self.slots_per_item;
-            let (leading, trailing) = extents.slot_edges(slot, constraints)?;
-            let center = self.place.get().center;
-            let preceding = constraints.preceding_scroll_extent;
+            let (leading, trailing) = extents.precise_slot_edges(slot, constraints)?;
+            let center = f64::from(self.place.get().center);
+            let preceding = f64::from(constraints.preceding_scroll_extent);
             Some(
                 if constraints.growth_direction == SliverGrowthDirection::Reverse {
                     (center - preceding - trailing, center - preceding - leading)
@@ -119,6 +185,13 @@ impl ItemSliver {
                     (center + preceding + leading, center + preceding + trailing)
                 },
             )
+        })
+    }
+
+    fn target_ready(&self, target: ItemTarget) -> Option<bool> {
+        self.with_extents(|extents, _, items| {
+            let slot = target.index.min(items - 1) * self.slots_per_item;
+            Some(extents.target_ready(slot))
         })
     }
 
@@ -135,15 +208,15 @@ impl ItemSliver {
                 ..RequestProgress::default()
             };
         }
-        let replaced = self.with_extents(|extents, _, items| {
+        let replaced = self.with_extents(|extents, constraints, items| {
             let slot = request.target.index.min(items - 1) * self.slots_per_item;
             if !progress.sought {
                 progress.sought = true;
                 if request.in_view {
                     progress.refined = true;
-                    extents.hold_slot(slot);
+                    extents.hold_slot(slot, constraints);
                 } else {
-                    extents.seek_slot(slot);
+                    extents.seek_slot(slot, constraints);
                 }
                 return Some(true);
             }
@@ -154,6 +227,9 @@ impl ItemSliver {
             Some(false)
         })?;
         self.progress.set(progress);
+        if !self.target_ready(request.target)? {
+            return None;
+        }
         Some((self.offset_for(request.target)?, replaced))
     }
 
@@ -172,15 +248,18 @@ impl ItemSliver {
         laid_out: bool,
     ) -> Option<ItemScrollController> {
         self.place.set(place);
-        if laid_out
-            && let Some(request) = self.items.request()
-            && self.offset_for(request.target).is_some()
-        {
-            self.items.finish_request();
+        if laid_out && let Some(request) = self.items.request() {
+            match self.target_ready(request.target) {
+                Some(true) if self.offset_for(request.target).is_some() => {
+                    self.items.finish_request()
+                }
+                Some(false) => self.items.defer_request(pixels),
+                _ => (),
+            }
         }
-        let visible = self.visible_at(pixels).unwrap_or_default();
+        let visible = self.visible_details(pixels).unwrap_or_default();
         self.items
-            .record_visible(visible)
+            .record_visible_details(visible.items, visible.sparse)
             .then(|| self.items.clone())
     }
 
@@ -193,23 +272,71 @@ impl ItemSliver {
         Rc::downgrade(&source)
     }
 
-    /// Slots that are on screen at the scroll offset `pixels`.
-    fn visible_slots(&self, pixels: f32) -> Option<Range<usize>> {
+    pub(crate) fn has_sparse_visibility(&self) -> bool {
+        self.with_extents(|extents, _, _| Some(extents.has_sparse_visibility()))
+            .unwrap_or(false)
+    }
+
+    /// Retain only the final authoritative child measurements when the
+    /// viewport cannot feed them back into its layout estimates.
+    pub(crate) fn set_fallback_positions(&self, mut positions: Vec<(usize, f64, f64)>) {
+        positions.sort_unstable_by_key(|(slot, _, _)| *slot);
+        *self.fallback_positions.borrow_mut() = Some(positions);
+    }
+
+    fn sparse_set(&self, mut slots: Vec<usize>) -> Option<VisibleSlotSet> {
+        let first_slot = *slots.first()?;
+        slots.retain(|slot| slot % self.slots_per_item == 0);
+        for slot in &mut slots {
+            *slot /= self.slots_per_item;
+        }
+        let items = slots
+            .first()
+            .zip(slots.last())
+            .map_or(0..0, |(first, last)| *first..last.saturating_add(1));
+        let sparse = (items.len() != slots.len()).then_some(slots);
+        Some(VisibleSlotSet {
+            items,
+            sparse,
+            first_slot,
+        })
+    }
+
+    /// The visible item range and optional exact sparse indices.
+    fn visible_details(&self, pixels: f32) -> Option<VisibleSlotSet> {
         let place = self.place.get();
+        if let Some(positions) = self.fallback_positions.borrow().as_ref() {
+            let top = f64::from(pixels) + f64::from(place.obstruction);
+            let bottom = f64::from(pixels) + f64::from(place.viewport);
+            let slots = positions
+                .iter()
+                .filter_map(|&(slot, leading, trailing)| {
+                    (trailing > leading && trailing > top && leading < bottom).then_some(slot)
+                })
+                .collect();
+            return self.sparse_set(slots);
+        }
         self.with_extents(|extents, constraints, _| {
-            let preceding = constraints.preceding_scroll_extent;
-            let (top, bottom) = (pixels + place.obstruction, pixels + place.viewport);
+            let preceding = f64::from(constraints.preceding_scroll_extent);
+            let (top, bottom) = (
+                f64::from(pixels) + f64::from(place.obstruction),
+                f64::from(pixels) + f64::from(place.viewport),
+            );
             let (start, end) = if constraints.growth_direction == SliverGrowthDirection::Reverse {
-                let edge = place.center - preceding;
+                let edge = f64::from(place.center) - preceding;
                 (edge - bottom, edge - top)
             } else {
-                let edge = place.center + preceding;
+                let edge = f64::from(place.center) + preceding;
                 (top - edge, bottom - edge)
             };
             let start = start.max(0.);
             if end <= start {
                 return None;
             }
+            if let Some(slots) = extents.sparse_slots_between(start, end, constraints) {
+                return self.sparse_set(slots);
+            }
+            let (start, end) = (start as f32, end as f32);
             let mut slots = extents.slots_between(start, end, constraints);
             slots.end = slots.end.min(extents.slot_count());
             // Offsets in a long list are rounded, so a slot needs more than
@@ -225,7 +352,16 @@ impl ItemSliver {
             {
                 slots.end -= 1;
             }
-            (!slots.is_empty()).then_some(slots)
+            if slots.is_empty() {
+                return None;
+            }
+            let items =
+                slots.start.div_ceil(self.slots_per_item)..slots.end.div_ceil(self.slots_per_item);
+            Some(VisibleSlotSet {
+                items: if items.is_empty() { 0..0 } else { items },
+                sparse: None,
+                first_slot: slots.start,
+            })
         })
     }
 }
@@ -234,37 +370,53 @@ impl ScrollItemSource for ItemSliver {
     fn offset_for(&self, target: ItemTarget) -> Option<f32> {
         let (leading, trailing) = self.edges(target.index)?;
         let place = self.place.get();
-        let room = place.viewport - place.obstruction - (trailing - leading);
+        let room = f64::from(place.viewport) - f64::from(place.obstruction) - (trailing - leading);
         let alignment = if target.alignment.is_finite() {
-            target.alignment
+            f64::from(target.alignment)
         } else {
             0.
         };
-        let offset = leading - place.obstruction - alignment * room;
+        let offset = (leading - f64::from(place.obstruction) - alignment * room) as f32;
         offset.is_finite().then_some(offset)
     }
 
+    fn jump_offset_for(&self, target: ItemTarget) -> Option<f32> {
+        self.target_ready(target)?
+            .then(|| self.offset_for(target))
+            .flatten()
+    }
+
     fn visible_at(&self, pixels: f32) -> Option<Range<usize>> {
-        let slots = self.visible_slots(pixels)?;
-        let items =
-            slots.start.div_ceil(self.slots_per_item)..slots.end.div_ceil(self.slots_per_item);
+        let items = self.visible_details(pixels)?.items;
         (!items.is_empty()).then_some(items)
     }
 
     fn position_at(&self, index: usize, pixels: f32) -> Option<ItemPosition> {
         self.with_extents(|_, _, items| (index < items).then_some(()))?;
-        let (leading, trailing) = self.edges(index)?;
-        let edge = pixels + self.place.get().obstruction;
+        let measured = self
+            .fallback_positions
+            .borrow()
+            .as_ref()
+            .and_then(|positions| {
+                let slot = index * self.slots_per_item;
+                let i = positions
+                    .binary_search_by_key(&slot, |(slot, _, _)| *slot)
+                    .ok()?;
+                let (_, leading, trailing) = positions[i];
+                Some((leading, trailing))
+            });
+        let (leading, trailing) = measured.or_else(|| self.edges(index))?;
+        let edge = f64::from(pixels) + f64::from(self.place.get().obstruction);
         Some(ItemPosition {
-            leading: leading - edge,
-            trailing: trailing - edge,
+            leading: (leading - edge) as f32,
+            trailing: (trailing - edge) as f32,
         })
     }
 
     fn hold_visible(&self, pixels: f32) {
-        if let Some(slots) = self.visible_slots(pixels) {
-            self.with_extents(|extents, _, _| {
-                extents.hold_slot(slots.start);
+        if let Some(visible) = self.visible_details(pixels) {
+            self.with_extents(|extents, constraints, _| {
+                extents.hold_slot(visible.first_slot, constraints);
                 Some(())
             });
         }
@@ -287,6 +439,7 @@ impl ItemRenderSliver {
             constraints: Cell::new(None),
             place: Cell::default(),
             progress: Cell::default(),
+            fallback_positions: RefCell::default(),
         })))
     }
 }
@@ -306,6 +459,7 @@ impl SingleInnerSliver for ItemRenderSliver {
 impl RenderSliver for ItemRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let sliver = &self.0;
+        *sliver.fallback_positions.borrow_mut() = None;
         sliver.constraints.set(Some(constraints));
         // Go to a new target before building anything, so a list that starts
         // at item 500 never builds its first rows.
@@ -690,7 +844,7 @@ impl SliverItemExtents for VariableExtentRenderSliver {
             .flutter_child_range(start, (end - bias - start).max(0.), 0.)
     }
 
-    fn seek_slot(&mut self, slot: usize) {
+    fn seek_slot(&mut self, slot: usize, _: SliverConstraints) {
         if self.known_static_bias.is_none() {
             self.learn_estimate();
             self.anchor_slot(slot, self.index.offset_for_index(slot));
@@ -707,7 +861,7 @@ impl SliverItemExtents for VariableExtentRenderSliver {
             })
     }
 
-    fn hold_slot(&mut self, slot: usize) {
+    fn hold_slot(&mut self, slot: usize, _: SliverConstraints) {
         if self.known_static_bias.is_none() {
             let offset = self.index.offset_for_index(slot) + self.bias();
             self.learn_estimate();

@@ -30,7 +30,10 @@ pixel. It holds the request; the viewport that lays out the list resolves it
 against the rows it has just measured, through the `ScrollItemSource` of the
 mounted sliver. `animate_to` covers a share of the distance that remains on
 each tick, so a destination that moves while rows are measured bends the
-motion and does not break it.
+motion and does not break it. Masonry grids use the same controller. The
+existing `visible_items()` reports the range spanning visible indices;
+`visible_indices()` and `on_visible_indices_changed` report the exact set
+when tall tiles create holes in that range.
 
 ## Opt-in restoration
 
