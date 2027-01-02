@@ -37,13 +37,42 @@ pub fn arg_with(prefix: &str, path: &Path) -> OsString {
     arg
 }
 
+/// Missing optional tool, as opposed to a tool that ran and rejected data.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot run {0}; {1}")]
+pub(super) struct MissingTool(String, &'static str);
+
+pub fn installation(name: &str) -> &'static str {
+    if name.contains("dsymutil") {
+        "install Xcode command-line tools (xcode-select --install)"
+    } else {
+        "install LLVM tools (rustup component add llvm-tools-preview for objcopy/strip)"
+    }
+}
+
+pub fn available(program: &Path) -> bool {
+    // Check before asking Cargo to build debug information. A failed or
+    // missing tool must not alter an ordinary release's profile.
+    Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 pub fn output(command: &mut Command) -> Result<String> {
     command
         .env_remove("DEBUGINFOD_URLS")
         .env_remove("LLVM_SYMBOLIZER_OPTS");
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().with_context(|| {
-        format!("could not run {program}; install LLVM tools (for objcopy/strip, rustup component add llvm-tools-preview) or set INCULAR_SYMBOLS=0 for builds")
+    let output = command.output().map_err(|error| {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) {
+            anyhow::Error::new(MissingTool(program.clone(), installation(&program)))
+        } else {
+            anyhow::Error::new(error).context(format!("could not run {program}"))
+        }
     })?;
     if !output.status.success() {
         bail!(

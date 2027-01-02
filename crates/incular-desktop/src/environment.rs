@@ -132,6 +132,12 @@ impl DesktopEnvironmentProvider {
         self.minimized
     }
 
+    /// Whether the window system says that none of the window can be seen.
+    #[must_use]
+    pub(crate) fn is_out_of_sight(&self) -> bool {
+        self.minimized || self.occluded
+    }
+
     #[must_use]
     pub(crate) fn snapshot(&self, metrics: incular_platform::WindowMetrics) -> RuntimeEnvironment {
         let defaults = RuntimeEnvironment::default();

@@ -110,6 +110,8 @@ mod memory;
 mod public_api;
 #[path = "reactivity.rs"]
 mod reactivity;
+#[path = "shortcut_letter.rs"]
+mod shortcut_letter;
 #[path = "transform_bounds.rs"]
 mod transform_bounds;
 #[path = "transform_lerp.rs"]

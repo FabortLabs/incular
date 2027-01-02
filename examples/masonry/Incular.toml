@@ -1,0 +1,9 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Masonry"
+id = "dev.incular.examples.masonry"
+
+[build]
+# Android and iOS builds: the embedders and the Incular controls.
+mobile-features = ["mobile", "controls"]

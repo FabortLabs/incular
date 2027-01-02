@@ -20,8 +20,8 @@ use std::{
 
 pub use archive::Strip;
 
-pub fn enabled(profile: Profile) -> bool {
-    profile != Profile::Debug
+pub fn enabled(profile: Profile, packaging: bool) -> bool {
+    (profile == Profile::Dist || (packaging && profile == Profile::Release))
         && std::env::var_os("INCULAR_SYMBOLS").is_none_or(|value| value != "0")
 }
 
@@ -32,15 +32,127 @@ fn profile_variable(profile: Profile, suffix: &str) -> String {
     )
 }
 
-/// Build one linked image with debug info, then split symbols from that very
-/// image. A separately recompiled "symbol build" might have different PCs.
+/// Apply only after deciding that the build actually ships and the tools
+/// are present. Line tables retain functions, inline frames, files and lines.
 pub fn configure(command: &mut Command, profile: Profile, web: bool) {
-    if enabled(profile) {
-        command.env(profile_variable(profile, "STRIP"), "none").env(
-            profile_variable(profile, "DEBUG"),
-            if web { "0" } else { "2" },
-        );
+    command.env(profile_variable(profile, "STRIP"), "none").env(
+        profile_variable(profile, "DEBUG"),
+        if web { "0" } else { "line-tables-only" },
+    );
+}
+
+/// One capture decision per build command, including multi-ABI Android
+/// builds. Missing optional tools or identity are not release build errors.
+pub(crate) struct NativeCapture {
+    enabled: bool,
+    warned: bool,
+}
+
+impl NativeCapture {
+    pub(crate) fn new(
+        profile: Profile,
+        packaging: bool,
+        apple: bool,
+        objcopy: Option<&Path>,
+    ) -> Self {
+        let mut capture = Self {
+            enabled: enabled(profile, packaging),
+            warned: false,
+        };
+        if !capture.enabled {
+            return capture;
+        }
+        let required = if apple {
+            vec![
+                ("dsymutil", tools::tool("dsymutil")),
+                ("llvm-strip", tools::tool("llvm-strip")),
+            ]
+        } else if objcopy.is_some() || cfg!(target_os = "linux") {
+            vec![(
+                "llvm-objcopy",
+                objcopy
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| tools::tool("llvm-objcopy")),
+            )]
+        } else {
+            // CodeView PDBs need no external tools to archive or identify.
+            Vec::new()
+        };
+        for (name, path) in required {
+            if !tools::available(&path) {
+                capture.warn(&format!(
+                    "{name} unavailable; {}",
+                    tools::installation(name)
+                ));
+                capture.enabled = false;
+                break;
+            }
+        }
+        capture
     }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn warn(&mut self, reason: &str) {
+        if !self.warned {
+            eprintln!(
+                "warning: crash symbols not archived: {reason}; building with the normal profile and strip settings"
+            );
+            self.warned = true;
+        }
+    }
+
+    /// Keep the linked artifact and its shipped copy distinct. If capture
+    /// becomes unavailable after the compile (e.g. ELF with no build ID),
+    /// explicitly repeat Cargo with its original profile/strip policy.
+    /// Real identity mismatches, malformed archives and packaging errors
+    /// propagate instead of silently falling back to another version.
+    pub(crate) fn build<T>(
+        &mut self,
+        project: &Project,
+        profile: Profile,
+        objcopy: Option<&Path>,
+        strip: Option<Strip>,
+        mut build: impl FnMut(bool) -> Result<T>,
+        image: impl Fn(&T) -> &Path,
+    ) -> Result<NativeBuilt<T>> {
+        let mut original = build(self.enabled)?;
+        if self.enabled {
+            match native_artifact(project, profile, image(&original), strip, objcopy) {
+                Ok((shipped, id)) => {
+                    return Ok(NativeBuilt {
+                        original,
+                        shipped,
+                        id: Some(id),
+                    });
+                }
+                Err(error)
+                    if error.is::<identity::MissingIdentity>()
+                        || error.is::<tools::MissingTool>() =>
+                {
+                    self.warn(&error.to_string());
+                    // Restore the normal Cargo profile; never ship the
+                    // unstripped symbol-build output as a fallback.
+                    original = build(false)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let shipped = image(&original).to_path_buf();
+        Ok(NativeBuilt {
+            original,
+            shipped,
+            id: None,
+        })
+    }
+}
+
+pub(crate) struct NativeBuilt<T> {
+    pub(crate) original: T,
+    pub(crate) shipped: PathBuf,
+    pub(crate) id: Option<String>,
 }
 
 pub fn root(project: &Project) -> PathBuf {
@@ -91,22 +203,19 @@ pub fn strip(project: &Project, profile: Profile) -> Strip {
 
 /// Archive actual native image symbols and return a stripped copy with the
 /// same basename, outside Cargo's build cache.
-pub fn native_artifact(
+fn native_artifact(
     project: &Project,
     profile: Profile,
     image: &Path,
-    strip: Strip,
+    strip: Option<Strip>,
     objcopy: Option<&Path>,
-) -> Result<PathBuf> {
-    if !enabled(profile) {
-        return Ok(image.to_path_buf());
-    }
+) -> Result<(PathBuf, String)> {
     let archived = archive::store(&root(project), &project.config.version, image, objcopy)?;
     let shipped = archive::stripped_copy(
         image,
         &project.generated_dir("symbolized"),
         &archived,
-        strip,
+        strip.unwrap_or_else(|| self::strip(project, profile)),
         objcopy,
     )?;
     eprintln!(
@@ -115,13 +224,13 @@ pub fn native_artifact(
         archived.version(),
         archived.directory().display()
     );
-    Ok(shipped)
+    Ok((shipped, archived.id().into()))
 }
 
 /// Keep the actual post-bindgen module names and exact hash. A raw Cargo wasm
 /// has different function indices; never use it to decode browser stacks.
 pub fn web_artifact(project: &Project, profile: Profile, module: &Path, site: &Path) -> Result<()> {
-    if enabled(profile) {
+    if enabled(profile, false) {
         let archived = archive::store(&root(project), &project.config.version, module, None)?;
         let manifest =
             serde_json::json!({"version": archived.version(), "build_id": archived.id()});
@@ -168,6 +277,23 @@ pub fn build_id(path: &Path) -> Result<String> {
 
 pub fn verify_android_bundle(path: &Path, library: &str, ids: &[(String, String)]) -> Result<()> {
     bundle::verify(path, library, ids)
+}
+
+/// Absence is allowed only at build time; malformed images remain errors.
+pub(crate) fn optional_build_id(path: &Path) -> Result<Option<String>> {
+    match build_id(path) {
+        Ok(id) => Ok(Some(id)),
+        Err(error) if error.is::<identity::MissingIdentity>() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn verify_android_bundle_outputs(
+    path: &Path,
+    library: &str,
+    outputs: &[(String, Option<String>, bool)],
+) -> Result<()> {
+    bundle::verify_outputs(path, library, outputs)
 }
 
 pub fn copy_native_if_changed(from: &Path, to: &Path) -> Result<()> {

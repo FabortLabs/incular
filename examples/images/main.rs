@@ -1,5 +1,5 @@
-//! Images from encoded bytes and from generated pixels: how they fit a box,
-//! and how they are enlarged. Every widget that shows a handle shares one
+//! Images from the app's files, from encoded bytes and from generated pixels:
+//! how they fit a box, and how they are enlarged. Every widget that shows a handle shares one
 //! texture.
 
 use incular::prelude::*;
@@ -51,6 +51,12 @@ fn main() {
             "One handle can appear many times and is uploaded once.",
             [
                 ui.section(
+                    "Files",
+                    "A picture and a font that ship with the app. The label names the \
+                     variant picked for this screen's pixel ratio.",
+                    balloon(&ui),
+                ),
+                ui.section(
                     "Fit",
                     "The same generated 3 : 2 picture in three boxes.",
                     tiles(&ui, fits),
@@ -66,6 +72,27 @@ fn main() {
     let app = app.expect("build image app");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("run images example");
+}
+
+/// `[assets]` ships everything in `assets/`, and `[fonts]` in `Incular.toml`
+/// names the family.
+fn balloon(ui: &Ui) -> Widget {
+    let picture = ProviderImage::new(AssetImage::new(asset!("assets/balloon.png")))
+        .semantic_label("A hot-air balloon");
+    let title = TextStyle::new()
+        .font_family("Poster")
+        .font_size(24.0)
+        .color(ui.colors.on_surface);
+    Row::new([
+        SizedBox::new()
+            .width(96.0)
+            .height(96.0)
+            .child(picture)
+            .into(),
+        Widget::from(Expanded::new(Text::new("Up, up and away").style(title))),
+    ])
+    .spacing(16.0)
+    .into()
 }
 
 /// Samples in one row, or below each other on a phone.

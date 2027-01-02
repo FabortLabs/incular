@@ -1449,7 +1449,6 @@ checksum = "843fba2746e448b37e26a819579957415c8cef339bf08564fe8b7ddbd959573c"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.8.9",
- "zlib-rs",
 ]
 
 [[package]]
@@ -2306,9 +2305,11 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-audio",
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -2317,8 +2318,10 @@ dependencies = [
  "incular-ios",
  "incular-layout",
  "incular-linux",
+ "incular-location",
  "incular-macos",
  "incular-macros",
+ "incular-markdown",
  "incular-material",
  "incular-navigation",
  "incular-pdf",
@@ -2328,7 +2331,10 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-semantics",
+ "incular-sensors",
+ "incular-svg",
  "incular-testing",
  "incular-text",
  "incular-updater",
@@ -2354,6 +2360,7 @@ name = "incular-android"
 version = "0.1.6"
 dependencies = [
  "incular-accessibility",
+ "incular-assets",
  "incular-config",
  "incular-core",
  "incular-mobile",
@@ -2390,6 +2397,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-app-icon-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-assets"
 version = "0.1.6"
 dependencies = [
@@ -2398,7 +2412,10 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "incular-core",
+ "memmap2",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -2406,6 +2423,28 @@ name = "incular-async-runtime-example"
 version = "0.1.6"
 dependencies = [
  "incular",
+]
+
+[[package]]
+name = "incular-audio"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "libloading",
+ "ndk",
+ "objc2 0.6.5",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
 ]
 
 [[package]]
@@ -2525,14 +2564,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-charts-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-cli"
 version = "0.1.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "directories",
+ "flate2",
+ "getrandom 0.3.4",
  "image",
+ "incular-assets",
+ "incular-devtools-protocol",
  "incular-package",
+ "memchr",
  "object",
  "rustc-demangle",
  "semver",
@@ -2543,9 +2595,46 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "toml",
+ "tungstenite",
  "ureq",
  "wasmparser",
  "zip",
+]
+
+[[package]]
+name = "incular-codec"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "futures-core",
+ "incular-platform",
+ "incular-video",
+ "js-sys",
+ "libc",
+ "libloading",
+ "ndk",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "pollster",
+ "proptest",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "incular-codec-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2565,6 +2654,7 @@ dependencies = [
  "icu_plurals",
  "icu_provider",
  "incular-core",
+ "incular-messages",
  "js-sys",
  "thiserror 2.0.20",
  "wasm-bindgen",
@@ -2578,12 +2668,14 @@ dependencies = [
  "criterion",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
  "incular-text",
  "incular-widgets",
  "smart-default",
+ "thiserror 2.0.20",
  "typed-builder",
 ]
 
@@ -2655,6 +2747,7 @@ dependencies = [
  "accesskit_winit",
  "arboard",
  "ashpd",
+ "base64 0.22.1",
  "fs4",
  "getrandom 0.3.4",
  "global-hotkey",
@@ -2694,6 +2787,7 @@ dependencies = [
  "httparse",
  "incular-devtools-protocol",
  "incular-runtime",
+ "incular-widgets",
  "notify",
  "proc-macro2",
  "serde_json",
@@ -2703,6 +2797,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "windows-sys 0.52.0",
 ]
@@ -2731,12 +2827,21 @@ dependencies = [
  "futures-util",
  "image",
  "incular",
+ "incular-devtools",
  "incular-devtools-protocol",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "incular-dock-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2796,6 +2901,7 @@ name = "incular-host"
 version = "0.1.6"
 dependencies = [
  "block2 0.6.2",
+ "dispatch2",
  "incular-config",
  "incular-core",
  "incular-platform",
@@ -2827,6 +2933,7 @@ dependencies = [
 name = "incular-image"
 version = "0.1.6"
 dependencies = [
+ "criterion",
  "futures-channel",
  "gif",
  "image",
@@ -2835,12 +2942,20 @@ dependencies = [
  "incular-assets",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "jpeg-decoder",
+ "js-sys",
  "lru",
  "png",
+ "sha2",
  "smart-default",
  "thiserror 2.0.20",
  "tokio",
+ "ureq",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -2877,6 +2992,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-photos-ui",
  "objc2-quartz-core 0.3.2",
+ "objc2-store-kit",
  "objc2-ui-kit 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
  "raw-window-handle",
@@ -2928,11 +3044,13 @@ dependencies = [
  "incular-desktop",
  "incular-host",
  "incular-platform",
+ "incular-rendering",
  "incular-runtime",
  "incular-wgpu",
  "incular-widgets",
  "ksni",
  "libloading",
+ "pollster",
  "raw-window-handle",
  "sys-locale",
  "tracing",
@@ -2943,7 +3061,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-list-jump-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-localization-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-location"
+version = "0.1.6"
+dependencies = [
+ "ashpd",
+ "futures-core",
+ "futures-util",
+ "incular-android",
+ "incular-core",
+ "incular-platform",
+ "jni",
+ "objc2 0.6.5",
+ "objc2-core-location 0.3.2",
+ "objc2-foundation 0.3.2",
+ "tokio",
+ "wasm-bindgen",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "incular-location-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -2965,6 +3117,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-store-kit",
  "raw-window-handle",
  "sys-locale",
  "url",
@@ -2975,9 +3128,41 @@ dependencies = [
 name = "incular-macros"
 version = "0.1.6"
 dependencies = [
+ "incular-messages",
  "proc-macro2",
  "quote",
+ "serde",
+ "serde_json",
  "syn 2.0.119",
+ "toml",
+]
+
+[[package]]
+name = "incular-markdown"
+version = "0.1.6"
+dependencies = [
+ "criterion",
+ "incular-config",
+ "incular-core",
+ "incular-platform",
+ "incular-text",
+ "incular-widgets",
+ "pulldown-cmark",
+ "url",
+]
+
+[[package]]
+name = "incular-markdown-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-masonry-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -3023,6 +3208,10 @@ dependencies = [
  "incular",
  "incular-material",
 ]
+
+[[package]]
+name = "incular-messages"
+version = "0.1.6"
 
 [[package]]
 name = "incular-mobile"
@@ -3074,6 +3263,13 @@ dependencies = [
 
 [[package]]
 name = "incular-navigation-showcase-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-network-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -3177,16 +3373,23 @@ dependencies = [
 name = "incular-platform"
 version = "0.1.6"
 dependencies = [
+ "block2 0.6.2",
  "directories",
  "futures-core",
  "incular-config",
  "incular-core",
+ "objc2 0.6.5",
+ "objc2-authentication-services",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
+ "socket2",
+ "subtle",
  "thiserror 2.0.20",
  "url",
  "wasm-bindgen",
  "web-sys",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3219,6 +3422,13 @@ dependencies = [
 
 [[package]]
 name = "incular-printing-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-private-screen-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -3306,6 +3516,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-screen-and-haptics-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-screen-capture"
 version = "0.1.6"
 dependencies = [
@@ -3375,6 +3592,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-secrets"
+version = "0.1.6"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-util",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "ndk-context",
+ "security-framework",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows",
+ "zbus",
+]
+
+[[package]]
+name = "incular-secrets-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-segmenter"
 version = "0.1.6"
 dependencies = [
@@ -3394,6 +3638,36 @@ dependencies = [
 
 [[package]]
 name = "incular-semantics-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-sensors"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "futures-core",
+ "incular-android",
+ "incular-core",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "objc2 0.6.5",
+ "objc2-core-location 0.3.2",
+ "objc2-core-motion",
+ "objc2-foundation 0.3.2",
+ "thiserror 2.0.20",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+ "windows-future",
+]
+
+[[package]]
+name = "incular-share-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -3422,6 +3696,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-sound-lab-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-studio-example"
 version = "0.1.6"
 dependencies = [
@@ -3435,6 +3716,23 @@ dependencies = [
  "keyboard-types 0.8.3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "incular-svg"
+version = "0.1.6"
+dependencies = [
+ "incular-core",
+ "incular-rendering",
+ "kurbo",
+ "tracing",
+]
+
+[[package]]
+name = "incular-svg-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -3479,9 +3777,11 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-audio",
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -3494,9 +3794,12 @@ dependencies = [
  "incular-ios",
  "incular-layout",
  "incular-linux",
+ "incular-location",
  "incular-macos",
+ "incular-markdown",
  "incular-material",
  "incular-material-icons",
+ "incular-messages",
  "incular-mobile",
  "incular-navigation",
  "incular-package",
@@ -3507,8 +3810,11 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-segmenter",
  "incular-semantics",
+ "incular-sensors",
+ "incular-svg",
  "incular-testing",
  "incular-text",
  "incular-updater",
@@ -3601,6 +3907,13 @@ dependencies = [
 
 [[package]]
 name = "incular-text-selection-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-tree-view-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -3703,6 +4016,7 @@ dependencies = [
  "ash",
  "bytemuck",
  "criterion",
+ "futures-channel",
  "incular-assets",
  "incular-config",
  "incular-core",
@@ -3720,12 +4034,14 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-io-surface",
  "objc2-metal 0.3.2",
+ "png",
  "pollster",
  "postcard",
  "self_cell",
  "skrifa 0.44.0",
  "thiserror 2.0.20",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
  "wgpu-profiler",
@@ -3760,6 +4076,7 @@ dependencies = [
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
+ "incular-svg",
  "incular-text",
  "percent-encoding",
  "regex",
@@ -3800,6 +4117,7 @@ dependencies = [
  "sys-locale",
  "tracing",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-sys 0.52.0",
  "winit",
@@ -4626,6 +4944,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags 2.13.1",
+ "objc2 0.6.5",
+ "objc2-core-audio-types",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-authentication-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6d6f7dab884a28adaec1012eb3889257a49cc145724e35f93ece2d209f8b25"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-av-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4830,6 +5172,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-motion"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcf94da2dcaad7e727ad6a1ea2312293c776f0df8cbc87fde6654d100a24386a"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-core-services"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5030,6 +5383,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-store-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29a1cef520f802b637e2cca72d7dfd2f17cfff947fb5f802dd2d8c68e6c63072"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-symbols"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5130,11 +5493,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.1",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
+]
+
+[[package]]
 name = "object"
 version = "0.37.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
 dependencies = [
+ "crc32fast",
+ "hashbrown 0.15.5",
+ "indexmap",
  "memchr",
  "wasmparser",
 ]
@@ -5638,6 +6019,17 @@ checksum = "645dbe486e346d9b5de3ef16ede18c26e6c70ad97418f4874b8b1889d6e761ea"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.1",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]
@@ -6971,6 +7363,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7079,6 +7477,7 @@ version = "1.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cefc03fd367c0c6d4305de1b312cf00248c4114f4a0418ce6a6af769e3b0bd9"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",
@@ -8230,12 +8629,6 @@ dependencies = [
  "indexmap",
  "memchr",
 ]
-
-[[package]]
-name = "zlib-rs"
-version = "0.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

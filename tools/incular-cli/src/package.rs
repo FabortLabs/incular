@@ -13,6 +13,7 @@ pub mod program;
 pub mod windows;
 
 use crate::{
+    assets,
     cli::PackageArgs,
     config::AppConfig,
     desktop, process,
@@ -21,6 +22,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use icons::Icon;
+use incular_assets::{AppFiles, AssetManifestFormat};
 use incular_package::{PackageFormat, PackageInfo};
 use std::{
     path::{Path, PathBuf},
@@ -127,6 +129,7 @@ struct Packager<'a> {
     executable: PathBuf,
     /// The processor it is for, as Rust names it.
     arch: &'static str,
+    files: AppFiles,
     icon: Icon,
     /// Where the packages go. Each format works in a directory below it.
     dir: PathBuf,
@@ -255,13 +258,26 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     let project = Project::find(&args.which.selection())?;
     let config = &project.config;
     // Before the build, which takes longer than finding a mistake here.
+    let files = assets::collect(&project)?;
     let icon = Icon::load(config, &project.dir)?;
     let profile = if args.dist {
         Profile::Dist
     } else {
         Profile::Release
     };
-    let built = desktop::compile_for_package(&project, profile, args.features.as_deref())?;
+    let built = crate::symbols::NativeCapture::new(profile, true, cfg!(target_os = "macos"), None)
+        .build(
+            &project,
+            profile,
+            None,
+            None,
+            |capture| {
+                desktop::compile_for_package(&project, profile, args.features.as_deref(), capture)
+            },
+            |built| &built.executable,
+        )?;
+    let executable = built.shipped;
+    let built = built.original;
     let libraries = libraries_beside(&built);
     if !libraries.is_empty() {
         eprintln!(
@@ -270,13 +286,6 @@ pub fn run(args: &PackageArgs) -> Result<()> {
             libraries.join(", ")
         );
     }
-    let executable = crate::symbols::native_artifact(
-        &project,
-        profile,
-        &built.executable,
-        crate::symbols::strip(&project, profile),
-        None,
-    )?;
     let packager = Packager {
         arch: program::arch_for(&executable, std::env::consts::OS)?,
         executable,
@@ -284,6 +293,7 @@ pub fn run(args: &PackageArgs) -> Result<()> {
         dir: project.generated_dir("package"),
         project: &project,
         config,
+        files,
         icon,
     };
     for format in formats {
@@ -300,9 +310,12 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     Ok(())
 }
 
-/// Copies the executable, and [`PackageInfo::FILE_NAME`] beside it.
+/// Copies the executable, and the app's files and [`PackageInfo::FILE_NAME`]
+/// beside it.
 fn install_executable(packager: &Packager<'_>, format: Format, path: &Path) -> Result<()> {
     process::copy_if_changed(&packager.executable, path)?;
+    let directory = path.parent().context("the app has no directory")?;
+    assets::package(&packager.files, directory, &[AssetManifestFormat::Binary])?;
     let info = info_json(packager.config, format);
     process::write_if_changed(&path.with_file_name(PackageInfo::FILE_NAME), info)
 }

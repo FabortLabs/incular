@@ -262,3 +262,79 @@ fn a_replaced_scroll_configuration_changes_the_existing_viewports_keys() {
     scene.input();
     assert_eq!(scene.pos.offset(), 20.);
 }
+
+#[test]
+fn shared_scroll_metadata_keeps_literal_trackpad_axes_and_mouse_modifier_policy() {
+    use incular_core::PointerScrollEvent;
+
+    let send = |scene: &mut Scene, kind, delta, modifiers, scale| {
+        let mut event = PointerScrollEvent::new(POINT, delta, kind);
+        event.modifiers = Some(modifiers);
+        event.scale = scale;
+        let _ = scene.runtime.handle_input(InputEvent::PointerScroll(event));
+    };
+    let mut scene = Scene::new(ScrollBehavior::new());
+    // A mouse wheel can report Shift directly, even before the host has
+    // delivered its separate key-state event.
+    send(
+        &mut scene,
+        PointerDeviceKind::Mouse,
+        WHEEL,
+        Modifiers::SHIFT,
+        None,
+    );
+    assert_eq!(scene.pos.offset(), 20.);
+    send(
+        &mut scene,
+        PointerDeviceKind::Trackpad,
+        WHEEL,
+        Modifiers::SHIFT,
+        None,
+    );
+    assert_eq!(scene.pos.offset(), 20.);
+    send(
+        &mut scene,
+        PointerDeviceKind::Trackpad,
+        Offset::new(4.25, 5.),
+        Modifiers::SHIFT,
+        None,
+    );
+    assert_eq!(scene.pos.offset(), 24.25);
+    // A pinch is not also a scroll, even when a host reports both fields.
+    send(
+        &mut scene,
+        PointerDeviceKind::Trackpad,
+        Offset::new(99., 0.),
+        Modifiers::CONTROL,
+        Some(1.2),
+    );
+    assert_eq!(scene.pos.offset(), 24.25);
+
+    let mut custom =
+        Scene::new(ScrollBehavior::new().pointer_axis_modifiers([Code::AltLeft.into()]));
+    send(
+        &mut custom,
+        PointerDeviceKind::Mouse,
+        WHEEL,
+        Modifiers::SHIFT,
+        None,
+    );
+    assert_eq!(custom.pos.offset(), 0.);
+    custom.alt_left(true);
+    send(
+        &mut custom,
+        PointerDeviceKind::Mouse,
+        WHEEL,
+        Modifiers::ALT,
+        None,
+    );
+    assert_eq!(custom.pos.offset(), 20.);
+    send(
+        &mut custom,
+        PointerDeviceKind::Trackpad,
+        WHEEL,
+        Modifiers::ALT,
+        None,
+    );
+    assert_eq!(custom.pos.offset(), 20.);
+}

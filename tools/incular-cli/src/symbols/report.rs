@@ -204,7 +204,7 @@ fn native(archive: &Archive, offset: u64) -> Result<String> {
     let output = tools::output(
         Command::new(tools::tool("llvm-symbolizer"))
             .current_dir(archive.directory())
-            .args(["--no-debuginfod", "--no-inlines", "--functions=linkage"])
+            .args(["--no-debuginfod", "--inlines", "--functions=linkage"])
             .arg(tools::arg_with("--obj=", &path))
             .arg(format!("0x{pc:x}")),
     )?;
