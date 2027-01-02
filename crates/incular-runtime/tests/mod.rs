@@ -1678,6 +1678,8 @@ mod input_trigger_allocations;
 mod keep;
 #[path = "layer_hit_pass_through.rs"]
 mod layer_hit_pass_through;
+#[path = "mounted_navigator.rs"]
+mod mounted_navigator;
 #[path = "native_request_protocol.rs"]
 mod native_request_protocol;
 #[path = "native_service_lifecycle.rs"]

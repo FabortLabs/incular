@@ -560,6 +560,8 @@ pub struct Runtime {
     text_history_keeps_composing_edits: bool,
     pub(crate) frame_requested: bool,
     route_frame_outlets: Vec<Weak<RefCell<crate::RouteOutlet>>>,
+    /// The navigators that are widgets of this tree.
+    navigators: crate::route_outlet::MountedNavigators,
     #[cfg(debug_assertions)]
     debug_disable_physical_shape_layers: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
@@ -831,6 +833,8 @@ impl Runtime {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let _file_image_scope = file_image_worker.enter();
+        let navigators = crate::route_outlet::MountedNavigators::default();
+        tree.install_host_service(navigators.host(window_scope.clone()));
         tree.enable_hosted_focus();
         let mut handlers = FastHashMap::default();
         root.bind_callbacks(&mut |callback| {
@@ -981,6 +985,7 @@ impl Runtime {
                 == TargetPlatform::Android,
             frame_requested: true,
             route_frame_outlets: Vec::new(),
+            navigators,
             #[cfg(debug_assertions)]
             debug_disable_physical_shape_layers: false,
             semantics_activation: None,
@@ -1524,6 +1529,11 @@ impl Runtime {
         {
             self.route_frame_outlets.push(outlet);
         }
+    }
+
+    /// The outlets that embedders present in this runtime.
+    pub(crate) fn route_outlets(&self) -> impl Iterator<Item = Rc<RefCell<crate::RouteOutlet>>> {
+        self.route_frame_outlets.iter().filter_map(Weak::upgrade)
     }
 
     /// Drains native text-input commands produced since the last platform
@@ -7958,7 +7968,7 @@ impl Runtime {
             return Ok(None);
         };
         let frame = self.warm_up_frame.take().expect("begun warm-up frame");
-        let result = self.run_frame_mode(constraints, now, true);
+        let result = self.run_navigator_frame(constraints, now, true);
         match result {
             Ok((list, mut stats)) => {
                 frame.complete();
@@ -8016,13 +8026,34 @@ impl Runtime {
         }
         self.dispatch_standalone_platform_menu_intents();
         self.cancel_stale_navigation_presses();
-        let (list, mut stats) = self.run_frame_mode(constraints, now, false)?;
+        let (list, mut stats) = self.run_navigator_frame(constraints, now, false)?;
         // A failed warm-up keeps its input until a successful layout rather
         // than replaying against a tree that has not finished rebuilding.
         if self.warm_up_packet_lock {
             self.replay_warm_up_packets();
             stats.requested_another_frame = self.frame_requested();
         }
+        Ok((list, stats))
+    }
+
+    /// A frame that also presents the navigators in the tree.
+    fn run_navigator_frame(
+        &mut self,
+        constraints: Constraints,
+        now: Instant,
+        warm_up: bool,
+    ) -> Result<(DisplayList, FrameStats), TreeError> {
+        let navigators = self.navigators.clone();
+        let attempt = crate::route_outlet::NavigatorFrame::new(navigators.clone(), self.id());
+        if !navigators.is_empty() {
+            navigators.begin_frame(self, now)?;
+        }
+        let (list, mut stats) = self.run_frame_mode(constraints, now, warm_up)?;
+        if !navigators.is_empty() {
+            navigators.finish_frame(self)?;
+            stats.requested_another_frame = self.frame_requested();
+        }
+        attempt.succeed();
         Ok((list, stats))
     }
 

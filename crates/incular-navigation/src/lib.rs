@@ -7,6 +7,7 @@ mod general_dialog;
 mod hero_controller;
 mod local_history;
 mod navigator;
+mod navigator_widget;
 mod overlay_lookup;
 mod page_transitions;
 mod pop_error;
@@ -43,6 +44,8 @@ pub use navigator::{
     PopDecision, PopResult, RouteAnnouncement, RouteLifetime, RouteLifetimeSubscription,
     UserGestureEvent, UserGestureObserver,
 };
+#[doc(hidden)]
+pub use navigator_widget::NavigatorHost;
 #[doc(hidden)]
 pub use page_transitions::fade_upwards;
 pub use pop_error::NavigatorPopResultError;

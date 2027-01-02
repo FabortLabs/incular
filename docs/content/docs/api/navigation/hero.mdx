@@ -17,19 +17,21 @@ use incular::prelude::*;
 fn main() {
     let navigator = Navigator::new();
     let heroes = HeroController::new();
-    heroes.attach(&navigator);
+    let picture = |size| Hero::new("picture", Container::new().width(size).height(size));
+    let open = {
+        let (navigator, photo) = (navigator.clone(), picture(240.0));
+        move || {
+            let page = Page::new("/photo", Center::new(photo.clone()));
+            navigator.push_page(page.transition(RouteTransition::fade_upwards()));
+        }
+    };
+    let home = GestureDetector::new(picture(48.0)).on_tap(open);
+    navigator.push_page(Page::new("/", home));
+
     let app = Application::new(move |_cx| {
-        Directionality::new(
-            TextDirection::Ltr,
-            Stack::new(Vec::<Widget>::from([
-                // The routes would be presented here, for example by a
-                // RouteOutlet; each page wraps its shared image in a Hero.
-                Hero::new("avatar", Text::new("Avatar")).into(),
-                // Heroes fly in this layer, above the routes.
-                heroes.overlay(),
-            ])),
-        )
-        .into()
+        // Heroes fly above the pages of the navigator in the scope.
+        let pages = HeroControllerScope::new(heroes.clone(), navigator.clone());
+        Directionality::new(TextDirection::Ltr, pages).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -44,8 +46,7 @@ fn main() {
 - Routes register heroes only while a controller is attached, so navigators
   without one compose exactly as before.
 
-Incular removes a popped route at once, as Flutter does for a zero-length
-reverse transition, so heroes fly on pushes only.
+Heroes fly back when a page closes with a reverse transition.
 
 Related: [Navigator & Routes](/docs/api/navigation/navigator),
 [route observers](/docs/api/navigation/route-observer).
