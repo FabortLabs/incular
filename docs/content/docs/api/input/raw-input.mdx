@@ -47,6 +47,52 @@ fn main() {
 [`ListenerCallbacks`](/docs/api/input/raw-input) holds all six `Option<Rc<dyn Fn(RawPointerEvent)>>`
 plus trackpad.
 
+## Native trackpad pan and zoom
+
+Windows Precision Touchpads use an owned-window DirectManipulation viewport,
+like Flutter's Windows adapter. Only a hit-test pointer confirmed by Windows
+as `PT_TOUCHPAD` is attached. The resulting absolute pan and scale go through
+the same pointer pan/zoom protocol used by retained gesture recognizers
+and `InteractiveViewer`. Physical Ctrl+mouse wheel remains ordinary wheel
+input, and mouse/touch/pen delivery is not intercepted. The framework owns
+flinging; native viewport inertia is not added a second time. No idle polling
+timer runs; interruption invalidates queued samples and cancels the gesture
+without a normal-release fling. Native registration failure leaves ordinary
+wheel input intact and sets that window's trackpad capability to Unsupported.
+
+A native pan/zoom update carries cumulative pan (logical pixels) and scale
+relative to the gesture start, not a delta to sum. Device zero means the
+backend lacks a physical-device identity; the pointer is a logical viewport
+stream. For example, this viewer pans with two fingers and scales with a pinch:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_| {
+        Listener::new(
+            InteractiveViewer::new(Widget::box_(Size::new(200.0, 200.0), Color::rgba(66, 133, 244, 255)))
+                .boundary_margin(EdgeInsets::all(100.0)),
+        )
+        .on_pointer_pan_zoom_update(|details| {
+            println!("pan delta: {:?}", details.pan_delta);
+        })
+        .into()
+    }).expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+On Linux (both X11 and Wayland), the current Winit backend does not expose a
+reliable physical touchpad source or native pinch stream: X11 discards the
+physical XI2 source ID and Wayland drops the axis source and does not bind the
+pointer-gestures protocol. Fractional/pixel wheel deltas alone do not identify
+a touchpad. The native aggregate trackpad capability remains Unsupported
+there, and the existing wheel fallback is unchanged. Legacy Windows
+touchpads that emulate a mouse also keep the wheel fallback. This does not
+mean Linux or such hardware cannot recognize gestures; exposing them safely
+requires a backend that delivers the native source/gesture protocol.
+
 ## RawGestureDetector
 
 Custom recognizer factories plug in here — see the factory types below; the

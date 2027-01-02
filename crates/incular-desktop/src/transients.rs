@@ -30,6 +30,7 @@ use winit::{
 };
 
 pub(crate) struct TransientContext<'a> {
+    pub(crate) event_proxy: &'a winit::event_loop::EventLoopProxy<crate::RuntimeWakeEvent>,
     pub(crate) application: &'a mut Application,
     pub(crate) windows: &'a mut HashMap<NativeWindowId, NativeWindowState>,
     pub(crate) native_ids: &'a HashMap<IncularWindowId, NativeWindowId>,
@@ -465,6 +466,10 @@ impl TransientContext<'_> {
         }
 
         self.platform_services.align_resizes(&window, None);
+        let _ = self.platform_services.install_native_trackpad(
+            &window,
+            crate::native_trackpad_sink(self.event_proxy, native_id, key.owner),
+        );
         self.transient_native_ids.insert(key, native_id);
         self.transient_windows.insert(
             native_id,
@@ -555,6 +560,8 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.remove(&native_id) else {
             return;
         };
+        self.platform_services
+            .uninstall_native_trackpad(&state.window);
         if let (Some(system), Some(parent_native_id)) =
             (self.window_system, self.native_ids.get(&key.owner).copied())
             && let Some(parent) = self.windows.get(&parent_native_id)
@@ -770,6 +777,41 @@ impl TransientContext<'_> {
                 owner,
                 offset_transient_platform_event(event, offset),
             ));
+    }
+
+    pub(super) fn handle_transient_trackpad(
+        &mut self,
+        native: NativeWindowId,
+        owner: IncularWindowId,
+        input: crate::NativeTrackpadInput,
+    ) {
+        let Some(state) = self
+            .transient_windows
+            .get(&native)
+            .filter(|state| state.key.owner == owner)
+        else {
+            return;
+        };
+        match input {
+            crate::NativeTrackpadInput::Motion { event, valid }
+                if valid.load(std::sync::atomic::Ordering::Acquire) =>
+            {
+                if let Some(parent) = self.transient_owner_native_id(native) {
+                    self.note_window_input(parent, crate::InputKind::Trackpad);
+                }
+                self.route_transient_platform_event(
+                    native,
+                    PlatformEvent::Input(incular_core::InputEvent::PointerPanZoom(event)),
+                );
+            }
+            crate::NativeTrackpadInput::StopInertia(position) => {
+                self.application.cancel_window_scroll_inertia(
+                    owner,
+                    position + state.snapshot.content_offset(),
+                );
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn sync_transient_cursor(&mut self, native_id: NativeWindowId) {
