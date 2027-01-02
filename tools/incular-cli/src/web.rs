@@ -122,10 +122,10 @@ fn compile(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
-    if rustc.is_empty() {
-        crate::symbols::configure(&mut command, profile, true);
-    } else {
+    if !rustc.is_empty() {
         command.arg("--").args(rustc);
+    } else if crate::symbols::enabled(profile, false) {
+        crate::symbols::configure(&mut command, profile, true);
     }
     process::run(&mut command)?;
     Ok(bindgen)
@@ -229,7 +229,7 @@ fn write_site(
     let options: &[&str] = match profile {
         Profile::Debug => &[],
         // `web_artifact` keeps the names and takes them out of the site.
-        _ if crate::symbols::enabled(profile) => &["--remove-producers-section"],
+        _ if crate::symbols::enabled(profile, false) => &["--remove-producers-section"],
         _ => &["--remove-name-section", "--remove-producers-section"],
     };
     bind(bindgen, &module, &script, staging, options)?;

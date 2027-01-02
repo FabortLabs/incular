@@ -28,21 +28,38 @@ use std::{
 /// Builds the app and returns its executable, or its bundle on macOS when it
 /// needs one. An app with files gets a directory that holds both.
 pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
+    let capture =
+        crate::symbols::NativeCapture::new(profile, false, cfg!(target_os = "macos"), None);
+    build_with_capture(project, profile, features, capture)
+}
+
+fn build_with_capture(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    mut capture: crate::symbols::NativeCapture,
+) -> Result<PathBuf> {
     let files = assets::collect(project)?;
     let bundled = needs_bundle(&project.config);
     let mut features = features.unwrap_or_default().to_vec();
     if bundled {
         features.extend(project.permission_features());
     }
-    let original = compile(project, profile, &features, profile == Profile::Dist, &[])?.executable;
-    let mut executable = crate::symbols::native_artifact(
+    let built = capture.build(
         project,
         profile,
-        &original,
-        crate::symbols::strip(project, profile),
         None,
+        None,
+        |capture| {
+            let packaged = profile == Profile::Dist;
+            compile(project, profile, &features, packaged, capture, &[])
+        },
+        |built| &built.executable,
     )?;
-    crate::symbols::copy_runtime_libraries(&original, &executable)?;
+    let mut executable = built.shipped;
+    if built.id.is_some() {
+        crate::symbols::copy_runtime_libraries(&built.original.executable, &executable)?;
+    }
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(
@@ -90,6 +107,7 @@ fn compile(
     profile: Profile,
     features: &[String],
     packaged: bool,
+    capture: bool,
     rustc: &[OsString],
 ) -> Result<Compiled> {
     let mut command = cargo(project, if rustc.is_empty() { "build" } else { "rustc" });
@@ -102,9 +120,10 @@ fn compile(
         command.env("INCULAR_PACKAGED", "1");
     }
     add_features(&mut command, features);
-    if rustc.is_empty() {
+    if capture {
         crate::symbols::configure(&mut command, profile, false);
-    } else {
+    }
+    if !rustc.is_empty() {
         command.arg("--").args(rustc);
     }
     let mut cargo = command.spawn().context("cannot start cargo")?;
@@ -154,13 +173,16 @@ pub fn compiled(messages: impl IntoIterator<Item = String>, target: &Target) -> 
     })
 }
 
-/// Compiles the app for an installer.
+/// Compiles the app for an installer. `capture` leaves the symbols in, for
+/// [`crate::symbols`] to keep.
 pub(crate) fn compile_for_package(
     project: &Project,
     profile: Profile,
     features: Option<&[String]>,
+    capture: bool,
 ) -> Result<Compiled> {
-    compile_with(project, profile, features, &[])
+    let features = packaged_features(project, features);
+    compile(project, profile, &features, true, capture, &[])
 }
 
 /// [`compile_for_package`] with arguments for `rustc`.
@@ -170,11 +192,16 @@ pub(crate) fn compile_with(
     features: Option<&[String]>,
     rustc: &[OsString],
 ) -> Result<Compiled> {
+    let features = packaged_features(project, features);
+    compile(project, profile, &features, true, false, rustc)
+}
+
+fn packaged_features(project: &Project, features: Option<&[String]>) -> Vec<String> {
     let mut features = features.unwrap_or_default().to_vec();
     if cfg!(target_os = "macos") {
         features.extend(project.permission_features());
     }
-    compile(project, profile, &features, true, rustc)
+    features
 }
 
 /// Puts `executable` and the app's files in one directory, which runs on any
@@ -323,6 +350,17 @@ pub fn run(
         // What `cargo run` sets for the app too.
         return process::run(
             Command::new(app.join("Contents/MacOS").join(project.target.name()))
+                .args(app_args)
+                .env("CARGO_MANIFEST_DIR", &project.dir)
+                .current_dir(&project.dir),
+        );
+    }
+    let capture =
+        crate::symbols::NativeCapture::new(profile, false, cfg!(target_os = "macos"), None);
+    if capture.is_enabled() {
+        let built = build_with_capture(project, profile, features, capture)?;
+        return process::run(
+            Command::new(built)
                 .args(app_args)
                 .env("CARGO_MANIFEST_DIR", &project.dir)
                 .current_dir(&project.dir),

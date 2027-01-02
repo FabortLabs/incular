@@ -265,7 +265,19 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     } else {
         Profile::Release
     };
-    let built = desktop::compile_for_package(&project, profile, args.features.as_deref())?;
+    let built = crate::symbols::NativeCapture::new(profile, true, cfg!(target_os = "macos"), None)
+        .build(
+            &project,
+            profile,
+            None,
+            None,
+            |capture| {
+                desktop::compile_for_package(&project, profile, args.features.as_deref(), capture)
+            },
+            |built| &built.executable,
+        )?;
+    let executable = built.shipped;
+    let built = built.original;
     let libraries = libraries_beside(&built);
     if !libraries.is_empty() {
         eprintln!(
@@ -274,13 +286,6 @@ pub fn run(args: &PackageArgs) -> Result<()> {
             libraries.join(", ")
         );
     }
-    let executable = crate::symbols::native_artifact(
-        &project,
-        profile,
-        &built.executable,
-        crate::symbols::strip(&project, profile),
-        None,
-    )?;
     let packager = Packager {
         arch: program::arch_for(&executable, std::env::consts::OS)?,
         executable,

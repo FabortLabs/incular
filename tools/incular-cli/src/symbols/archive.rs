@@ -108,38 +108,7 @@ fn member(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(full)
 }
 
-/// llvm-pdbutil reports the canonical GUID (rather than raw little-endian
-/// CodeView bytes). Fail closed for tool/format/output errors.
-fn pdb_id(path: &Path) -> Result<String> {
-    let output = tools::output(
-        Command::new(tools::tool("llvm-pdbutil"))
-            .args(["dump", "-summary"])
-            .arg(path),
-    )?;
-    if !output
-        .lines()
-        .any(|line| line.trim() == "Has Debug Info: true")
-    {
-        bail!("PDB has no full debug info");
-    }
-    let guid = output
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("GUID:"))
-        .context("PDB has no GUID")?
-        .trim()
-        .trim_matches(['{', '}'])
-        .replace('-', "")
-        .to_ascii_lowercase();
-    let age = output
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Age:"))
-        .context("PDB has no age")?
-        .trim()
-        .parse::<u32>()?;
-    let id = format!("pdb-{guid}-{age}");
-    identity::validate_id(&id)?;
-    Ok(id)
-}
+pub use identity::pdb_id;
 
 fn check_member(path: &Path, manifest: &Manifest) -> Result<()> {
     if identity::digest(path)? != manifest.sha256 {
@@ -252,12 +221,15 @@ fn archive_pdb(image: &Path, bytes: &[u8], id: &str, dir: &Path) -> Result<(Path
         image.with_extension("pdb"),
         parent.join("deps").join(basename),
     ];
-    let pdb = candidates.iter().find(|candidate| {
-        // Cargo may copy a hashed PDB from deps/ to app.pdb. Never open the
-        // absolute/UNC path embedded in the PE or a link to another tree.
-        fs::symlink_metadata(candidate).is_ok_and(|m| m.file_type().is_file())
-            && pdb_id(candidate).is_ok_and(|candidate_id| candidate_id == id)
-    }).context("no matching CodeView GUID/age PDB beside the executable or in deps/; install llvm-pdbutil if missing")?;
+    let pdb = candidates
+        .iter()
+        .find(|candidate| {
+            // Cargo may copy a hashed PDB from deps/ to app.pdb. Never open the
+            // absolute/UNC path embedded in the PE or a link to another tree.
+            fs::symlink_metadata(candidate).is_ok_and(|m| m.file_type().is_file())
+                && pdb_id(candidate).is_ok_and(|candidate_id| candidate_id == id)
+        })
+        .context("no matching CodeView GUID/age PDB beside the executable or in deps/")?;
     let relative = if path.len() >= "symbols.pdb".len() {
         "symbols.pdb"
     } else if path.len() >= 5 {

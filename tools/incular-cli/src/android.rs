@@ -175,34 +175,46 @@ pub fn build(
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
-    let mut symbol_ids = Vec::new();
+    let mut bundle_outputs = Vec::new();
     let objcopy = sdk
         .ndk
         .join("toolchains/llvm/prebuilt")
         .join(host_tag())
         .join("bin")
         .join(format!("llvm-objcopy{}", std::env::consts::EXE_SUFFIX));
+    let mut capture = crate::symbols::NativeCapture::new(
+        profile,
+        package == PackageKind::Bundle,
+        false,
+        Some(&objcopy),
+    );
     for &abi in abis {
-        let library = build_library(project, sdk, profile, features, abi, false)?;
-        let shipped = crate::symbols::native_artifact(
+        let built = capture.build(
             project,
             profile,
-            &library,
-            crate::symbols::Strip::Symbols,
             Some(&objcopy),
+            Some(crate::symbols::Strip::Symbols),
+            |capture| build_library(project, sdk, profile, features, abi, false, capture),
+            PathBuf::as_path,
         )?;
-        let source = if crate::symbols::enabled(profile) && package == PackageKind::Bundle {
-            // AGP extracts FULL Play symbols from the original linked library
-            // and strips the copy inside base/lib. Feeding a stripped .so
-            // would silently omit those symbols from the AAB.
-            symbol_ids.push((abi.name().to_owned(), crate::symbols::build_id(&library)?));
-            &library
+        let source = if package == PackageKind::Bundle {
+            let captured = built.id.is_some();
+            let id = match built.id.as_ref() {
+                Some(id) => Some(id.clone()),
+                None => crate::symbols::optional_build_id(&built.original)?,
+            };
+            bundle_outputs.push((abi.name().to_owned(), id, captured));
+            // Only if we actually captured symbols, let AGP extract Play
+            // metadata from the original linked image and strip base/lib.
+            if captured {
+                &built.original
+            } else {
+                &built.shipped
+            }
         } else {
-            &shipped
+            &built.shipped
         };
-        if crate::symbols::enabled(profile) {
-            // Cache mtime/length alone is insufficient when a new symbol
-            // policy uses the same generated Gradle directory.
+        if crate::symbols::enabled(profile, package == PackageKind::Bundle) {
             crate::symbols::copy_native_if_changed(
                 source,
                 &jni_libs.join(abi.name()).join(LIBRARY),
@@ -306,8 +318,8 @@ pub fn build(
         .join("build")
         .join("outputs")
         .join(output);
-    if !symbol_ids.is_empty() {
-        crate::symbols::verify_android_bundle(&built, LIBRARY, &symbol_ids)?;
+    if package == PackageKind::Bundle {
+        crate::symbols::verify_android_bundle_outputs(&built, LIBRARY, &bundle_outputs)?;
     }
     Ok(built)
 }
@@ -412,7 +424,7 @@ pub(crate) fn library_with_names(
     abi: Abi,
 ) -> Result<PathBuf> {
     let features = features.unwrap_or(&project.config.mobile_features);
-    build_library(project, sdk, profile, features, abi, true)
+    build_library(project, sdk, profile, features, abi, true, false)
 }
 
 /// Cross-compiles the app's binary into a shared object. Its C `main` runs
@@ -424,6 +436,7 @@ fn build_library(
     features: &[String],
     abi: Abi,
     with_names: bool,
+    capture: bool,
 ) -> Result<PathBuf> {
     let min_sdk = project.config.android.min_sdk;
     let bin = sdk
@@ -461,7 +474,7 @@ fn build_library(
     // JNI entry point, and leave out what the package does not need.
     let strip = if with_names {
         "strip=none"
-    } else if crate::symbols::enabled(profile) {
+    } else if capture {
         crate::symbols::configure(&mut command, profile, false);
         "strip=none"
     } else {

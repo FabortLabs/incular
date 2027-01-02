@@ -23,13 +23,31 @@ fn read(archive: &mut ZipArchive<File>, path: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn verify(path: &Path, library: &str, ids: &[(String, String)]) -> Result<()> {
+/// All AAB builds must have readable native entries with matching linked
+/// identities whenever one was available. Only captured builds require
+/// Play symbol metadata; a missing optional tool doesn't waive identity.
+pub fn verify_outputs(
+    path: &Path,
+    library: &str,
+    outputs: &[(String, Option<String>, bool)],
+) -> Result<()> {
     let mut archive = ZipArchive::new(File::open(path)?)?;
-    for (abi, id) in ids {
+    for (abi, id, captured) in outputs {
         let image = read(&mut archive, &format!("base/lib/{abi}/{library}"))?;
-        if identity::parse(&image)?.id != *id
-            || object::File::parse(image.as_slice())?.has_debug_symbols()
+        let binary = object::File::parse(image.as_slice())?;
+        if binary.format() != object::BinaryFormat::Elf {
+            bail!("AAB native image {abi} is not ELF");
+        }
+        if let Some(id) = id
+            && identity::parse(&image)?.id != *id
         {
+            bail!("AAB packaged native image {abi} does not match build {id}");
+        }
+        if !captured {
+            continue;
+        }
+        let id = id.as_ref().context("captured AAB image has no build ID")?;
+        if binary.has_debug_symbols() {
             bail!("AAB packaged native image {abi} is not the stripped expected build {id}");
         }
         let prefix =
@@ -37,16 +55,29 @@ pub fn verify(path: &Path, library: &str, ids: &[(String, String)]) -> Result<()
         // AGP FULL emits a .dbg file (some toolchains name it .sym). Check
         // DWARF and the real build ID rather than trusting the extension.
         let candidates = [format!("{prefix}.dbg"), format!("{prefix}.sym"), prefix];
-        let entry = candidates
+        let mut matches = candidates
             .iter()
-            .find(|candidate| archive.index_for_name(candidate).is_some())
+            .filter(|candidate| archive.index_for_name(candidate).is_some());
+        let entry = matches
+            .next()
             .with_context(|| format!("AAB lacks Play native symbols for {abi}/{id}"))?;
+        if matches.next().is_some() {
+            bail!("AAB has ambiguous Play native symbols for {abi}/{id}");
+        }
         let symbols = read(&mut archive, entry)?;
         if identity::parse(&symbols)?.id != *id
             || !object::File::parse(symbols.as_slice())?.has_debug_symbols()
         {
-            bail!("AAB Play metadata {abi} has wrong build ID or no full debug information");
+            bail!("AAB Play metadata {abi} has wrong build ID or no line information");
         }
     }
     Ok(())
+}
+
+pub fn verify(path: &Path, library: &str, ids: &[(String, String)]) -> Result<()> {
+    let outputs = ids
+        .iter()
+        .map(|(abi, id)| (abi.clone(), Some(id.clone()), true))
+        .collect::<Vec<_>>();
+    verify_outputs(path, library, &outputs)
 }

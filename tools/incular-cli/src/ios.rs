@@ -52,15 +52,16 @@ pub fn build(
 ) -> Result<PathBuf> {
     let config = &project.config;
     let files = assets::collect(project)?;
-    let executable = compile(project, profile, features, destination, &[])?;
     let name = project.target.name();
-    let executable = crate::symbols::native_artifact(
+    let built = crate::symbols::NativeCapture::new(profile, false, true, None).build(
         project,
         profile,
-        &executable,
-        crate::symbols::strip(project, profile),
         None,
+        None,
+        |capture| compile(project, profile, features, destination, capture, &[]),
+        PathBuf::as_path,
     )?;
+    let executable = built.shipped;
     let app = project.generated_dir("ios").join(format!("{name}.app"));
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
@@ -96,7 +97,14 @@ pub(crate) fn program_with_names(
     features: Option<&[String]>,
 ) -> Result<PathBuf> {
     let rustc = ["-C", "strip=none"];
-    compile(project, profile, features, Destination::Device, &rustc)
+    compile(
+        project,
+        profile,
+        features,
+        Destination::Device,
+        false,
+        &rustc,
+    )
 }
 
 /// Compiles the app, with arguments for `rustc` if any, and returns the
@@ -106,6 +114,7 @@ fn compile(
     profile: Profile,
     features: Option<&[String]>,
     destination: Destination,
+    capture: bool,
     rustc: &[&str],
 ) -> Result<PathBuf> {
     let config = &project.config;
@@ -120,9 +129,10 @@ fn compile(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
-    if rustc.is_empty() {
+    if capture {
         crate::symbols::configure(&mut command, profile, false);
-    } else {
+    }
+    if !rustc.is_empty() {
         command.arg("--").args(rustc);
     }
     process::run(&mut command)?;

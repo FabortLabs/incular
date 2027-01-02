@@ -97,6 +97,10 @@ fn lld() -> PathBuf {
 }
 
 fn object(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
+    object_with_debug(dir, target, name, source, "2")
+}
+
+fn object_with_debug(dir: &Path, target: &str, name: &str, source: &str, debug: &str) -> PathBuf {
     let src = dir.join("fixture.rs");
     fs::write(&src, source).unwrap();
     let output = dir.join(name);
@@ -108,7 +112,7 @@ fn object(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
             target,
             "--emit=obj",
             "-C",
-            "debuginfo=2",
+            &format!("debuginfo={debug}"),
             "-C",
             "panic=abort",
             "-C",
@@ -324,6 +328,24 @@ fn real_android_elf_and_aab_zip_symbol_entries() {
     symbols::verify_android_bundle(&aab, "libincular_app.so", &ids).unwrap();
     make(None, &shipped);
     assert!(symbols::verify_android_bundle(&aab, "libincular_app.so", &ids).is_err());
+    // Fallback when symbol extraction was unavailable still validates the
+    // actual AAB and the linked identity, without needing Play metadata.
+    let fallback = [(
+        "arm64-v8a".to_owned(),
+        Some(archived.id().to_owned()),
+        false,
+    )];
+    symbols::verify_android_bundle_outputs(&aab, "libincular_app.so", &fallback).unwrap();
+    let wrong_fallback = [(
+        "arm64-v8a".to_owned(),
+        Some("elf-00000000".to_owned()),
+        false,
+    )];
+    assert!(
+        symbols::verify_android_bundle_outputs(&aab, "libincular_app.so", &wrong_fallback).is_err()
+    );
+    let missing = [("x86_64".to_owned(), None, false)];
+    assert!(symbols::verify_android_bundle_outputs(&aab, "libincular_app.so", &missing).is_err());
     make(Some(&archived.symbol()), &image);
     assert!(symbols::verify_android_bundle(&aab, "libincular_app.so", &ids).is_err());
     let wrong = [("arm64-v8a".to_owned(), "elf-00000000".to_owned())];
@@ -395,7 +417,6 @@ fn real_macho_dsym_uuid_and_apple_ips_image_offsets() {
 #[test]
 fn real_pe_pdb_guid_age_matches_moved_symbols() {
     if !target_available("x86_64-pc-windows-msvc")
-        || !available(Command::new(tool("llvm-pdbutil")).arg("--version"))
         || !available(Command::new(tool("llvm-symbolizer")).arg("--version"))
     {
         return;
@@ -404,7 +425,13 @@ fn real_pe_pdb_guid_age_matches_moved_symbols() {
     let image = dir.path().join("fixture.exe");
     let pdb = dir.path().join("fixture.pdb");
     let link = |source: &str| {
-        let obj = object(dir.path(), "x86_64-pc-windows-msvc", "fixture.obj", source);
+        let obj = object_with_debug(
+            dir.path(),
+            "x86_64-pc-windows-msvc",
+            "fixture.obj",
+            source,
+            "line-tables-only",
+        );
         run(Command::new(lld())
             .args([
                 "-flavor",
@@ -422,6 +449,7 @@ fn real_pe_pdb_guid_age_matches_moved_symbols() {
     let root = dir.path().join("archives");
     let archived = archive::store(&root, "1.0.0", &image, None).unwrap();
     assert!(archived.id().starts_with("pdb-"));
+    assert_eq!(archive::pdb_id(&pdb).unwrap(), archived.id());
     let pc = function_offset(&image, archived.base());
     resolve(&root, &archived, pc);
     // Cargo may copy a hashed deps executable/PDB to a friendly app.exe/app.pdb.
@@ -605,4 +633,435 @@ fn malformed_and_bounded_reports_are_rejected() {
         cli.command,
         incular_cli::cli::Command::Symbolize(_)
     ));
+}
+
+#[test]
+fn native_pdb_information_reader_rejects_bad_msf_layouts() {
+    const BLOCK: usize = 512;
+    let dir = temp();
+    let path = dir.path().join("fixture.pdb");
+    let mut valid = vec![0; BLOCK * 7];
+    valid[..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+    let put = |bytes: &mut [u8], at: usize, value: u32| {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    // Superblock, free page maps, directory map, directory, info, DBI.
+    for (offset, value) in [(32, 512), (36, 1), (40, 7), (44, 28), (52, 3)] {
+        put(&mut valid, offset, value);
+    }
+    put(&mut valid, BLOCK * 3, 4);
+    let directory = [4, 0, 28, u32::MAX, 64, 5, 6];
+    for (index, word) in directory.into_iter().enumerate() {
+        put(&mut valid, BLOCK * 4 + index * 4, word);
+    }
+    put(&mut valid, BLOCK * 5, 20000404);
+    put(&mut valid, BLOCK * 5 + 8, 7);
+    valid[BLOCK * 5 + 12..BLOCK * 5 + 28].copy_from_slice(&[
+        0x12, 0x34, 0x56, 0x78, 0x01, 0x02, 0x03, 0x04, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+    fs::write(&path, &valid).unwrap();
+    assert_eq!(
+        archive::pdb_id(&path).unwrap(),
+        "pdb-785634120201040305060708090a0b0c-7"
+    );
+    for (offset, bad) in [
+        (32, 0),
+        (32, 513),
+        (40, u32::MAX),
+        (44, u32::MAX),
+        (44, 24),
+        (52, 7),
+        (BLOCK * 3, 8),
+        (BLOCK * 3, 3),
+        (BLOCK * 4, u32::MAX),
+        (BLOCK * 4 + 8, u32::MAX),
+        (BLOCK * 4 + 8, u32::MAX - 1),
+        (BLOCK * 4 + 20, 7),
+        (BLOCK * 4 + 24, 5),
+        (BLOCK * 5 + 8, 0),
+    ] {
+        let mut altered = valid.clone();
+        put(&mut altered, offset, bad);
+        fs::write(&path, altered).unwrap();
+        assert!(
+            archive::pdb_id(&path).is_err(),
+            "accepted invalid word {offset} = {bad}"
+        );
+    }
+    for length in [31, 55, BLOCK * 5, valid.len() - 1] {
+        fs::write(&path, &valid[..length]).unwrap();
+        assert!(
+            archive::pdb_id(&path).is_err(),
+            "accepted truncated PDB at {length}"
+        );
+    }
+}
+
+/// A real Cargo compiler/linker, with a PATH containing only the tools it
+/// needs. Rust's sysroot probe sees a model of a toolchain without the
+/// optional LLVM component, while Cargo uses the actual rustc executable.
+/// The Cargo shim only records the received environment and delegates.
+#[cfg(target_os = "linux")]
+struct ReleaseCli {
+    dir: tempfile::TempDir,
+    bin: PathBuf,
+    cargo: PathBuf,
+    rustc: PathBuf,
+    log: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl ReleaseCli {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let sysroot = text(Command::new("rustc").args(["--print", "sysroot"]));
+        let rustc = Path::new(&sysroot).join("bin/rustc");
+        let real_cargo = Path::new(&sysroot).join("bin/cargo");
+        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        let script = |name: &str, body: &str| {
+            let path = bin.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        // Real compiler driver and linker, not fake Cargo artifacts.
+        for name in ["cc", "gcc", "as", "ld", "ar", "strip"] {
+            let found = Command::new("sh")
+                .args(["-c", &format!("command -v {name}")])
+                .output()
+                .unwrap();
+            if found.status.success() {
+                let executable = String::from_utf8(found.stdout).unwrap();
+                script(
+                    name,
+                    &format!("exec {} \"$@\"", quote(Path::new(executable.trim()))),
+                );
+            }
+        }
+        script(
+            "rustc",
+            &format!(
+                "if [ \"$*\" = '--print sysroot' ]; then printf '%s\\n' {}; else exec {} \"$@\"; fi",
+                quote(&dir.path().join("without-llvm-tools")),
+                quote(&rustc)
+            ),
+        );
+        let log = dir.path().join("cargo.log");
+        let cargo = script(
+            "cargo",
+            &format!(
+                "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"${{CARGO_PROFILE_RELEASE_DEBUG-unset}}\" \"${{CARGO_PROFILE_RELEASE_STRIP-unset}}\" \"${{CARGO_PROFILE_DIST_DEBUG-unset}}\" \"${{CARGO_PROFILE_DIST_STRIP-unset}}\" >> {}\nexec {} \"$@\"",
+                quote(&log),
+                quote(&real_cargo)
+            ),
+        );
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            r#"[package]
+name = "symbol_cli_fixture"
+version = "1.0.0"
+edition = "2024"
+[workspace]
+[profile.release]
+strip = "debuginfo"
+[profile.dist]
+inherits = "release"
+strip = "symbols"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Incular.toml"),
+            "[app]\nname = \"Symbols fixture\"\nid = \"com.example.symbols\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/main.rs"),
+            include_str!("fixtures/line_tables_example.rs"),
+        )
+        .unwrap();
+        Self {
+            dir,
+            bin,
+            cargo,
+            rustc,
+            log,
+        }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-incular"));
+        command
+            .args(args)
+            .current_dir(self.dir.path())
+            .env("PATH", &self.bin)
+            .env("CARGO", &self.cargo)
+            .env("RUSTC", &self.rustc)
+            .env("CARGO_TARGET_DIR", self.dir.path().join("target"))
+            .env("CARGO_BUILD_JOBS", "1")
+            .env_remove("INCULAR_SYMBOLS")
+            .env_remove("INCULAR_LLVM_OBJCOPY")
+            .env_remove("CARGO_PROFILE_RELEASE_DEBUG")
+            .env_remove("CARGO_PROFILE_RELEASE_STRIP")
+            .env_remove("CARGO_PROFILE_DIST_DEBUG")
+            .env_remove("CARGO_PROFILE_DIST_STRIP")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER");
+        command
+    }
+
+    fn verify_normal_output(&self, profile: &str) {
+        let executable = self
+            .dir
+            .path()
+            .join(format!("target/{profile}/symbol_cli_fixture"));
+        assert!(executable.is_file());
+        assert!(
+            !object::File::parse(fs::read(executable).unwrap().as_slice())
+                .unwrap()
+                .has_debug_symbols()
+        );
+        assert!(!self.dir.path().join("target/incular/.symbols").exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_dist_cli_without_llvm_tools_warns_and_keeps_normal_build() {
+    let cli = ReleaseCli::new();
+    let output = cli
+        .command(&["build", "--dist", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .matches("warning: crash symbols not archived")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("llvm-objcopy unavailable")
+            && stderr.contains("rustup component add llvm-tools-preview"),
+        "{stderr}"
+    );
+    let log = fs::read_to_string(&cli.log).unwrap();
+    let builds = log
+        .lines()
+        .filter(|line| line.starts_with("build "))
+        .collect::<Vec<_>>();
+    assert_eq!(builds.len(), 1, "{log}");
+    assert!(
+        builds[0].contains("--profile dist") && builds[0].ends_with("|unset|unset|unset|unset"),
+        "{log}"
+    );
+    cli.verify_normal_output("dist");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_plain_release_cli_build_and_run_pass_no_symbol_environment() {
+    let cli = ReleaseCli::new();
+    for args in [
+        ["build", "--release", "--offline"],
+        ["run", "--release", "--offline"],
+    ] {
+        let output = cli.command(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("crash symbols not archived"));
+        if args[0] == "run" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("symbol fixture ran"));
+        }
+    }
+    let log = fs::read_to_string(&cli.log).unwrap();
+    let builds = log
+        .lines()
+        .filter(|line| line.starts_with("build ") || line.starts_with("run "))
+        .collect::<Vec<_>>();
+    assert_eq!(builds.len(), 2, "{log}");
+    assert!(
+        builds
+            .iter()
+            .all(|line| line.contains("--release") && line.ends_with("|unset|unset|unset|unset")),
+        "{log}"
+    );
+    cli.verify_normal_output("release");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_dist_cli_missing_elf_identity_falls_back_to_original_strip_policy() {
+    let tool = tool("llvm-objcopy");
+    if !available(Command::new(&tool).arg("--version")) {
+        return;
+    }
+    // Resolve tools supplied via PATH before hiding them in this fixture.
+    let tool = if tool.is_absolute() {
+        tool
+    } else {
+        PathBuf::from(text(
+            Command::new("sh").args(["-c", "command -v llvm-objcopy"]),
+        ))
+    };
+    let cli = ReleaseCli::new();
+    let output = cli
+        .command(&["build", "--dist", "--offline"])
+        .env("INCULAR_LLVM_OBJCOPY", tool)
+        .env("RUSTFLAGS", "-C link-arg=-Wl,--build-id=none")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stderr
+            .matches("warning: crash symbols not archived")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("ELF has no GNU build ID"), "{stderr}");
+    let log = fs::read_to_string(&cli.log).unwrap();
+    let builds = log
+        .lines()
+        .filter(|line| line.starts_with("build "))
+        .collect::<Vec<_>>();
+    assert_eq!(builds.len(), 2, "{log}");
+    assert!(
+        builds[0].ends_with("|unset|unset|line-tables-only|none"),
+        "{log}"
+    );
+    assert!(builds[1].ends_with("|unset|unset|unset|unset"), "{log}");
+    cli.verify_normal_output("dist");
+}
+
+#[test]
+fn line_tables_retain_functions_inline_sites_and_file_lines() {
+    if !target_available("x86_64-unknown-linux-gnu")
+        || !available(Command::new(tool("llvm-symbolizer")).arg("--version"))
+    {
+        return;
+    }
+    let dir = temp();
+    let source = r#"#![no_std]
+#[inline(always)]
+fn inlined(value: i32) -> i32 {
+    core::hint::black_box(value) + 7
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn crash_fixture(n: i32) -> i32 {
+    inlined(n)
+}
+"#;
+    let object = object_with_debug(
+        dir.path(),
+        "x86_64-unknown-linux-gnu",
+        "line.o",
+        source,
+        "line-tables-only",
+    );
+    let image = dir.path().join("line");
+    run(Command::new(lld())
+        .args(["-flavor", "gnu", "--build-id=sha1", "-e", "crash_fixture"])
+        .arg("-o")
+        .arg(&image)
+        .arg(object));
+    let root = dir.path().join("archives");
+    let archived = archive::store(&root, "1.0.0", &image, None).unwrap();
+    let bytes = fs::read(&image).unwrap();
+    let binary = object::File::parse(bytes.as_slice()).unwrap();
+    let function = binary
+        .symbols()
+        .find(|symbol| symbol.name() == Ok("crash_fixture"))
+        .unwrap();
+    let start = function.address() - archived.base();
+    // Inline locations need not begin at byte zero. Check the PCs of the
+    // actual linked function, not an assumed instruction offset.
+    let offsets = (0..function.size().min(128))
+        .map(|offset| format!("pc 0x{:x}\n", start + offset))
+        .collect::<String>();
+    let result = report::symbolize(
+        &root,
+        &report::parse(&format!(
+            "version 1.0.0\nbuild-id {}\n{offsets}",
+            archived.id()
+        ))
+        .unwrap(),
+    );
+    assert!(result.text.contains("inlined"), "{}", result.text);
+    assert!(result.text.contains("crash_fixture"), "{}", result.text);
+    assert!(
+        result.text.contains("fixture.rs:4:") && result.text.contains("fixture.rs:8:"),
+        "{}",
+        result.text
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_shipping_cli_uses_line_tables_and_keeps_the_exact_shipped_image() {
+    let chosen = tool("llvm-objcopy");
+    if !available(Command::new(&chosen).arg("--version")) {
+        return;
+    }
+    let chosen = if chosen.is_absolute() {
+        chosen
+    } else {
+        PathBuf::from(text(
+            Command::new("sh").args(["-c", "command -v llvm-objcopy"]),
+        ))
+    };
+    let cli = ReleaseCli::new();
+    let output = cli
+        .command(&["build", "--dist", "--offline"])
+        .env("INCULAR_LLVM_OBJCOPY", chosen)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("note: symbols elf-"), "{stderr}");
+    let shipped = PathBuf::from(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    );
+    let original = cli.dir.path().join("target/dist/symbol_cli_fixture");
+    let id = symbols::build_id(&original).unwrap();
+    assert_eq!(symbols::build_id(&shipped).unwrap(), id);
+    let bytes = fs::read(&shipped).unwrap();
+    assert!(
+        !object::File::parse(bytes.as_slice())
+            .unwrap()
+            .has_debug_symbols()
+    );
+    let log = fs::read_to_string(&cli.log).unwrap();
+    let builds = log
+        .lines()
+        .filter(|line| line.starts_with("build "))
+        .collect::<Vec<_>>();
+    assert_eq!(builds.len(), 1, "{log}");
+    assert!(
+        builds[0].ends_with("|unset|unset|line-tables-only|none"),
+        "{log}"
+    );
 }
