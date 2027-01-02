@@ -47,6 +47,8 @@ mod permissions;
 #[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
+mod semantic_values;
+#[cfg(target_arch = "wasm32")]
 mod semantics;
 #[cfg(target_arch = "wasm32")]
 mod text_input;

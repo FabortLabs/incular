@@ -13,7 +13,13 @@
 //!   keyboard use reaches the application as ordinary keys. Enter and Space
 //!   on an element that can be activated activate it instead.
 //! - The application's focused node takes the page focus, unless a text
-//!   field's editor holds it.
+//!   field's editor holds it. The editor then goes by the field's name.
+//! - A slider that can be adjusted is a range input, and a scrollable node a
+//!   scroll container, because readers adjust only those. What a reader does
+//!   to them becomes a semantic action, and the application's answer moves
+//!   them. Keys and pointers don't reach them.
+//! - A change inside a live region is announced; what the region says at
+//!   first isn't.
 //!
 //! Without an explicit opaque semantic hit-test override, mouse and touch
 //! input keep reaching the canvas. An explicitly opaque node receives
@@ -27,7 +33,8 @@ use std::{
 
 use incular_accessibility::{
     CheckedState, MobileAccessibilityNode, MobileAccessibilityUpdate, Role, SemanticAction,
-    SemanticActionKind, SemanticsHitTestBehavior,
+    SemanticActionKind, SemanticNode, SemanticScrollAxis, SemanticState, SemanticsHitTestBehavior,
+    StringAttribute,
 };
 use incular_core::Rect;
 use incular_desktop::DesktopSemanticsEvent;
@@ -46,6 +53,12 @@ const PLACEHOLDER_STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1p
 
 /// Marks every element this module owns.
 const OWNER_ATTRIBUTE: &str = "data-incular-semantics";
+
+/// On live regions.
+const LIVE_ATTRIBUTE: &str = "data-incular-live";
+
+/// The application's own name of a node, for tests that drive the page.
+const IDENTIFIER_ATTRIBUTE: &str = "data-incular-identifier";
 
 /// The text box role of a text input node, which only the innermost of
 /// nested text input nodes keeps.
@@ -72,6 +85,10 @@ struct WindowSemantics {
     named_nodes: HashSet<u64>,
     embedded_views: HashSet<u64>,
     aria_owners: HashSet<u64>,
+    /// Nodes with an identifier, and those that name others by theirs.
+    identifiers: HashMap<u64, String>,
+    controllers: HashMap<u64, std::sync::Arc<[String]>>,
+    dialogs: HashSet<u64>,
 }
 
 /// The element around a window's nodes. It listens for all of them, so a node
@@ -85,6 +102,8 @@ struct HostListeners {
     _click: Closure<dyn FnMut(web_sys::Event)>,
     _focus: Closure<dyn FnMut(web_sys::Event)>,
     _key: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    _input: Closure<dyn FnMut(web_sys::Event)>,
+    _scroll: Closure<dyn FnMut(web_sys::Event)>,
 }
 
 struct NodeElement {
@@ -100,6 +119,28 @@ struct NodeElement {
     focus_target: bool,
     traversal_links: Option<std::sync::Arc<incular_accessibility::SemanticTraversalLinks>>,
     platform_view_id: Option<u64>,
+    adjusts: Option<Adjusts>,
+    /// Whether a reader finds something at the node itself.
+    says_something: bool,
+    /// The node is the one that is being edited.
+    edited: bool,
+}
+
+/// What a reader can change through the element itself.
+enum Adjusts {
+    /// The value the range input shows.
+    Slider(f64),
+    Scroll(Scroller),
+}
+
+struct Scroller {
+    axis: SemanticScrollAxis,
+    minimum: f64,
+    /// Where the element is scrolled to, from `minimum`.
+    shown: f64,
+    /// Makes the element as long to scroll as what it stands for.
+    spacer: web_sys::HtmlElement,
+    extent: f64,
 }
 
 /// Starts presenting semantics for a window's canvas once enabled.
@@ -116,6 +157,9 @@ pub(crate) fn register(window: WindowId, canvas: web_sys::HtmlCanvasElement) {
                 named_nodes: HashSet::new(),
                 embedded_views: HashSet::new(),
                 aria_owners: HashSet::new(),
+                identifiers: HashMap::new(),
+                controllers: HashMap::new(),
+                dialogs: HashSet::new(),
             },
         );
         page.enabled
@@ -145,6 +189,11 @@ pub(crate) fn is_semantics_element(target: &web_sys::EventTarget) -> bool {
     target
         .dyn_ref::<web_sys::Element>()
         .is_some_and(|element| element.has_attribute(OWNER_ATTRIBUTE))
+}
+
+/// Whether a reader has asked for semantics.
+pub(crate) fn is_enabled() -> bool {
+    PAGE.with_borrow(|page| page.enabled)
 }
 
 fn push(window: WindowId, event: DesktopSemanticsEvent) {
@@ -221,10 +270,15 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         // attributes and children.
         let mut changed = Vec::new();
         let mut created = HashSet::new();
+        let mut reworded = Vec::new();
         for (node, only_moved) in update.nodes_and_moves() {
             if !(only_moved && move_node(semantics, node)) {
-                if apply_node(&document, window, semantics, node) {
+                let applied = apply_node(&document, window, semantics, node);
+                if applied.created {
                     created.insert(node.native_id);
+                }
+                if let Some(text) = applied.reworded {
+                    reworded.push((node.native_id, text));
                 }
                 changed.push(node);
             }
@@ -232,6 +286,9 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         for native_id in &update.removed {
             semantics.named_nodes.remove(native_id);
             semantics.embedded_views.remove(native_id);
+            semantics.identifiers.remove(native_id);
+            semantics.controllers.remove(native_id);
+            semantics.dialogs.remove(native_id);
             if let Some(node) = semantics.nodes.remove(native_id) {
                 node.element.remove();
             }
@@ -271,17 +328,22 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         refresh_named_traversal(window, semantics);
         if !changed.is_empty() || !update.removed.is_empty() {
             announce_innermost_text_inputs(&host);
+            refresh_controls(window, semantics);
+            refresh_modality(semantics);
+            crate::text_input::name_editor(window, edited_field(semantics));
         }
+        let news = live_news(semantics, &created, &reworded);
         let focused = semantics
             .nodes
             .values()
             .find(|node| node.focus_target)
             .map(|node| node.element.clone());
-        Some((focused, semantics.canvas.clone()))
+        Some((focused, semantics.canvas.clone(), news))
     });
-    let Some((focused, canvas)) = focus else {
+    let Some((focused, canvas, news)) = focus else {
         return;
     };
+    crate::announcements::announce(&news, incular_platform::Assertiveness::Polite);
     sync_focus(&document, focused, &canvas);
 }
 
@@ -345,6 +407,10 @@ impl HostListeners {
             let Some(native_id) = event_node(&event) else {
                 return;
             };
+            // A link that should open elsewhere is up to the browser.
+            if opens_elsewhere(&event) {
+                return;
+            }
             event.prevent_default();
             event.stop_propagation();
             // Activating a text field focuses it.
@@ -374,10 +440,30 @@ impl HostListeners {
         for kind in ["keydown", "keyup"] {
             let _ = host.add_event_listener_with_callback(kind, key.as_ref().unchecked_ref());
         }
+        let input = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            if let Some(native_id) = event_node(&event) {
+                event.stop_propagation();
+                adjust_slider(window, native_id);
+            }
+        });
+        let _ = host.add_event_listener_with_callback("input", input.as_ref().unchecked_ref());
+        let scroll = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            if let Some(native_id) = event_node(&event) {
+                adjust_scroll(window, native_id);
+            }
+        });
+        // Scrolling does not bubble either.
+        let _ = host.add_event_listener_with_callback_and_bool(
+            "scroll",
+            scroll.as_ref().unchecked_ref(),
+            true,
+        );
         Self {
             _click: click,
             _focus: focus,
             _key: key,
+            _input: input,
+            _scroll: scroll,
         }
     }
 }
@@ -528,15 +614,37 @@ fn write_bounds(element: &web_sys::HtmlElement, from: Rect, to: Rect) {
     }
 }
 
-/// Returns whether the node has a new element, without a place yet.
+#[derive(Default)]
+struct Applied {
+    /// The node has a new element, without a place yet.
+    created: bool,
+    /// What the node says now, if it said something else before.
+    reworded: Option<String>,
+}
+
 fn apply_node(
     document: &web_sys::Document,
     window: WindowId,
     semantics: &mut WindowSemantics,
     node: &MobileAccessibilityNode,
-) -> bool {
+) -> Applied {
     let semantic = &node.semantic;
-    let (tag, role) = element_kind(semantic.role, semantic.label.is_some());
+    let (mut tag, mut role) = element_kind(semantic.role, semantic.label.is_some());
+    let slides = semantic.role == Role::Slider
+        && node.children.is_empty()
+        && (semantic.supports_action(SemanticActionKind::Increment)
+            || semantic.supports_action(SemanticActionKind::Decrement));
+    let href = semantic
+        .state
+        .link_url
+        .as_deref()
+        .filter(|url| semantic.role == Role::Link && crate::semantic_values::is_safe_link(url));
+    // The elements have these roles by themselves.
+    if slides {
+        (tag, role) = ("input", None);
+    } else if href.is_some() {
+        (tag, role) = ("a", None);
+    }
     let bounds = semantic.bounds;
     let accepts_pointer_events =
         semantic.state.hit_test_behavior == SemanticsHitTestBehavior::Opaque;
@@ -555,7 +663,7 @@ fn apply_node(
         Some(pair) => pair,
         None => {
             let Some(element) = create_node_element(document, window, node.native_id, tag) else {
-                return false;
+                return Applied::default();
             };
             // A node whose kind changed keeps its place and children.
             if let Some(old) = semantics.nodes.get(&node.native_id) {
@@ -576,7 +684,9 @@ fn apply_node(
         let _ = element.set_attribute(
             "style",
             &format!(
-                "{NODE_STYLE}left:{}px;top:{}px;width:{}px;height:{}px;pointer-events:{pointer_events};",
+                "{NODE_STYLE}{}left:{}px;top:{}px;width:{}px;height:{}px;pointer-events:{pointer_events};",
+                // Nothing hides the knob of a range input in every browser.
+                if slides { "opacity:0;" } else { "" },
                 bounds.origin.x,
                 bounds.origin.y,
                 bounds.size.width.max(0.0),
@@ -587,7 +697,8 @@ fn apply_node(
     // An element made for a changed kind took over the children of the last.
     let previous = semantics.nodes.remove(&node.native_id);
     let created = previous.is_none();
-    let children = previous.map_or_else(Vec::new, |old| old.children);
+    let (children, adjusted) =
+        previous.map_or_else(Default::default, |old| (old.children, old.adjusts));
     let state = &semantic.state;
     let role = role.or(state.platform_view_id.is_some().then_some("group"));
     set_or_remove(&element, "role", role);
@@ -605,14 +716,16 @@ fn apply_node(
         None
     };
     // Text content would replace child elements, so only leaves carry it.
+    let mut is_reworded = false;
     if node.children.is_empty() {
         let current = element.text_content().unwrap_or_default();
         let next = text.unwrap_or_default();
         if current != next {
             element.set_text_content(Some(next));
+            is_reworded = leaf_text;
         }
     }
-    set_or_remove(
+    is_reworded |= set_or_remove(
         &element,
         "aria-label",
         semantic.label.as_deref().filter(|_| !leaf_text),
@@ -683,7 +796,7 @@ fn apply_node(
     );
     set_flag(&element, "aria-invalid", state.is_invalid());
     set_flag(&element, "aria-busy", state.busy);
-    let number = |value: Option<f64>| value.map(|value| value.to_string());
+    let number = |value: Option<f64>| value.filter(|_| !slides).map(|value| value.to_string());
     set_or_remove(
         &element,
         "aria-valuenow",
@@ -749,7 +862,52 @@ fn apply_node(
             incular_accessibility::SemanticSortDirection::Descending => "descending",
         }),
     );
-    set_or_remove(&element, "tabindex", interactive.then_some("-1"));
+    set_or_remove(&element, "href", href);
+    set_or_remove(&element, "lang", language(semantic));
+    set_or_remove(&element, IDENTIFIER_ATTRIBUTE, state.identifier.as_deref());
+    // A status or an alert is a live region without being told.
+    set_flag(
+        &element,
+        LIVE_ATTRIBUTE,
+        state.live_region && !matches!(semantic.role, Role::Alert | Role::Status),
+    );
+    let adjusts = if slides {
+        Some(show_slider(&element, state))
+    } else {
+        show_scroll(document, &element, semantic, adjusted).map(Adjusts::Scroll)
+    };
+    // The browser would put range inputs, links and scroll containers among
+    // the stops of the Tab key, which belongs to the application.
+    set_or_remove(
+        &element,
+        "tabindex",
+        (interactive || adjusts.is_some() || href.is_some()).then_some("-1"),
+    );
+    match &state.identifier {
+        Some(identifier) => {
+            semantics
+                .identifiers
+                .insert(node.native_id, identifier.clone());
+        }
+        None => {
+            semantics.identifiers.remove(&node.native_id);
+        }
+    }
+    match &state.controls_nodes {
+        Some(nodes) => {
+            semantics.controllers.insert(node.native_id, nodes.clone());
+        }
+        None => {
+            if semantics.controllers.remove(&node.native_id).is_some() {
+                set_or_remove(&element, "aria-controls", None);
+            }
+        }
+    }
+    if matches!(semantic.role, Role::Dialog | Role::AlertDialog) {
+        semantics.dialogs.insert(node.native_id);
+    } else if semantics.dialogs.remove(&node.native_id) {
+        set_or_remove(&element, "aria-modal", None);
+    }
     if state.traversal_links.is_some() {
         semantics.named_nodes.insert(node.native_id);
     } else {
@@ -776,9 +934,17 @@ fn apply_node(
             traversal_links: state.traversal_links.clone(),
             platform_view_id: state.platform_view_id,
             children,
+            adjusts,
+            says_something: semantic.label.is_some()
+                || semantic.value.is_some()
+                || interactive && !semantic.actions.contains(&SemanticActionKind::Dismiss),
+            edited: state.focused && is_text_input(semantic.role),
         },
     );
-    created
+    Applied {
+        created,
+        reworded: semantic.label.as_ref().filter(|_| is_reworded).cloned(),
+    }
 }
 
 fn create_node_element(
@@ -794,6 +960,9 @@ fn create_node_element(
         .ok()?;
     let _ = element.set_attribute(OWNER_ATTRIBUTE, &native_id.to_string());
     let _ = element.set_attribute("id", &semantic_dom_id(window, native_id));
+    if tag == "input" {
+        let _ = element.set_attribute("type", "range");
+    }
     Some(element)
 }
 
@@ -824,6 +993,316 @@ fn announce_innermost_text_inputs(host: &web_sys::HtmlElement) {
             let _ = input.set_attribute("role", &role);
         }
     }
+}
+
+/// Names what each node controls, where it is in the page.
+fn refresh_controls(window: WindowId, semantics: &WindowSemantics) {
+    for (id, names) in &semantics.controllers {
+        let Some(node) = semantics.nodes.get(id) else {
+            continue;
+        };
+        let mut controlled = String::new();
+        for name in names.iter() {
+            let target = semantics
+                .identifiers
+                .iter()
+                .filter(|(_, identifier)| *identifier == name)
+                .map(|(target, _)| *target)
+                .min();
+            if let Some(target) = target {
+                if !controlled.is_empty() {
+                    controlled.push(' ');
+                }
+                controlled.push_str(&semantic_dom_id(window, target));
+            }
+        }
+        set_or_remove(
+            &node.element,
+            "aria-controls",
+            Some(controlled.as_str()).filter(|ids| !ids.is_empty()),
+        );
+    }
+}
+
+/// Marks a dialog as modal if the application has taken everything else away
+/// from readers. A reader never leaves a modal dialog, so a page that is
+/// still there must stay within reach.
+fn refresh_modality(semantics: &WindowSemantics) {
+    for id in &semantics.dialogs {
+        let Some(dialog) = semantics.nodes.get(id) else {
+            continue;
+        };
+        let alone = semantics.nodes.values().all(|node| {
+            !node.says_something
+                || dialog.element.contains(Some(&node.element))
+                || node.element.contains(Some(&dialog.element))
+        });
+        set_flag(&dialog.element, "aria-modal", alone);
+    }
+}
+
+/// The element of the field that is being edited, and its name: its own, or
+/// that of a field around it.
+fn edited_field(semantics: &WindowSemantics) -> Option<crate::text_input::EditedField> {
+    let field = semantics.nodes.values().find(|node| node.edited)?;
+    let label = field
+        .element
+        .closest(&format!(
+            "[{OWNER_ATTRIBUTE}=\"{}\"][aria-label],[{TEXT_INPUT_ATTRIBUTE}][aria-label]",
+            field.element.get_attribute(OWNER_ATTRIBUTE)?,
+        ))
+        .ok()
+        .flatten();
+    let attributes = [
+        "aria-description",
+        "aria-required",
+        "aria-invalid",
+        "aria-multiline",
+        "lang",
+    ]
+    .map(|name| (name, field.element.get_attribute(name)));
+    Some(crate::text_input::EditedField {
+        label: label.and_then(|element| element.get_attribute("aria-label")),
+        attributes,
+    })
+}
+
+/// What changed in live regions, in the order of the page. A region that is
+/// new says nothing yet: the reader comes across it.
+fn live_news(
+    semantics: &WindowSemantics,
+    created: &HashSet<u64>,
+    reworded: &[(u64, String)],
+) -> String {
+    let selector = format!("[{LIVE_ATTRIBUTE}]");
+    let mut news: Vec<(&web_sys::HtmlElement, &str)> = reworded
+        .iter()
+        .filter_map(|(id, text)| {
+            let element = &semantics.nodes.get(id)?.element;
+            let region = element.closest(&selector).ok()??;
+            let region = region.get_attribute(OWNER_ATTRIBUTE)?.parse::<u64>().ok()?;
+            (!created.contains(&region)).then_some((element, text.as_str()))
+        })
+        .collect();
+    news.sort_by(|(left, _), (right, _)| {
+        let following = web_sys::Node::DOCUMENT_POSITION_FOLLOWING;
+        if left.compare_document_position(right) & following != 0 {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        }
+    });
+    let texts: Vec<_> = news.into_iter().map(|(_, text)| text).collect();
+    texts.join(" ")
+}
+
+/// The language of a node, or of its whole label.
+fn language(node: &SemanticNode) -> Option<&str> {
+    if let Some(attributes) = &node.state.text_attributes
+        && let [StringAttribute::Locale { range, locale }] = attributes.label.as_slice()
+        && node
+            .label
+            .as_ref()
+            .is_some_and(|label| *range == (0..label.len()))
+    {
+        return Some(locale);
+    }
+    node.state.locale.as_deref()
+}
+
+/// Shows the value of a slider in its range input.
+fn show_slider(element: &web_sys::HtmlElement, state: &SemanticState) -> Adjusts {
+    let range = crate::semantic_values::SliderRange::new(
+        state.numeric_value,
+        state.numeric_min,
+        state.numeric_max,
+        state.numeric_step,
+    );
+    for (name, value) in [
+        ("min", range.minimum.to_string()),
+        ("max", range.maximum.to_string()),
+        (
+            "step",
+            range
+                .step
+                .map_or_else(|| "any".to_owned(), |step| step.to_string()),
+        ),
+    ] {
+        set_or_remove(element, name, Some(&value));
+    }
+    let input = element.unchecked_ref::<web_sys::HtmlInputElement>();
+    input.set_value(&range.value.to_string());
+    // The browser rounds to a step.
+    Adjusts::Slider(input.value_as_number())
+}
+
+/// Asks the application for what a reader did to a range input, which goes
+/// back to the application's value until that changes.
+fn adjust_slider(window: WindowId, native_id: u64) {
+    let action = PAGE.with_borrow(|page| {
+        let node = page.windows.get(&window)?.nodes.get(&native_id)?;
+        let Some(Adjusts::Slider(shown)) = node.adjusts else {
+            return None;
+        };
+        let input = node.element.unchecked_ref::<web_sys::HtmlInputElement>();
+        let value = input.value_as_number();
+        input.set_value_as_number(shown);
+        if value > shown {
+            Some(SemanticAction::Increment)
+        } else if value < shown {
+            Some(SemanticAction::Decrement)
+        } else {
+            None
+        }
+    });
+    if let Some(action) = action {
+        request(window, native_id, action);
+    }
+}
+
+/// Makes the element of a scrollable node scroll as far as the node does.
+fn show_scroll(
+    document: &web_sys::Document,
+    element: &web_sys::HtmlElement,
+    semantic: &SemanticNode,
+    previous: Option<Adjusts>,
+) -> Option<Scroller> {
+    let previous = match previous {
+        Some(Adjusts::Scroll(scroller)) => Some(scroller),
+        _ => None,
+    };
+    let metrics = semantic
+        .state
+        .scroll_metrics
+        .filter(|metrics| metrics.maximum > metrics.minimum && metrics.maximum.is_finite())
+        .filter(|_| {
+            [
+                SemanticActionKind::ScrollToOffset,
+                SemanticActionKind::ScrollUp,
+                SemanticActionKind::ScrollDown,
+                SemanticActionKind::ScrollLeft,
+                SemanticActionKind::ScrollRight,
+            ]
+            .iter()
+            .any(|&action| semantic.supports_action(action))
+        });
+    let Some(metrics) = metrics else {
+        if let Some(previous) = previous {
+            previous.spacer.remove();
+            let _ = element.style().set_property("overflow", "hidden");
+        }
+        return None;
+    };
+    let mut scroller = match previous.filter(|previous| previous.axis == metrics.axis) {
+        Some(previous) => previous,
+        None => {
+            let spacer = document
+                .create_element("div")
+                .ok()?
+                .dyn_into::<web_sys::HtmlElement>()
+                .ok()?;
+            let _ = spacer.set_attribute("aria-hidden", "true");
+            element
+                .insert_before(&spacer, element.first_child().as_ref())
+                .ok()?;
+            Scroller {
+                axis: metrics.axis,
+                minimum: metrics.minimum,
+                shown: 0.,
+                spacer,
+                extent: 0.,
+            }
+        }
+    };
+    let style = element.style();
+    let _ = style.set_property("overflow", "auto");
+    let _ = style.set_property("scrollbar-width", "none");
+    let viewport = match metrics.axis {
+        SemanticScrollAxis::Horizontal => semantic.bounds.size.width,
+        SemanticScrollAxis::Vertical => semantic.bounds.size.height,
+    };
+    let extent = f64::from(viewport.max(0.)) + metrics.maximum - metrics.minimum;
+    if scroller.extent != extent {
+        let (width, height) = match metrics.axis {
+            SemanticScrollAxis::Horizontal => (extent, 1.),
+            SemanticScrollAxis::Vertical => (1., extent),
+        };
+        let _ = scroller.spacer.set_attribute(
+            "style",
+            &format!("position:absolute;left:0;top:0;width:{width}px;height:{height}px;"),
+        );
+        scroller.extent = extent;
+    }
+    scroller.minimum = metrics.minimum;
+    let offset = (metrics.offset.clamp(metrics.minimum, metrics.maximum) - metrics.minimum).round();
+    if scroller.shown != offset {
+        scroller.shown = offset;
+        scroller.scroll_to_shown(element);
+    }
+    Some(scroller)
+}
+
+impl Scroller {
+    fn scroll_to_shown(&self, element: &web_sys::HtmlElement) {
+        match self.axis {
+            SemanticScrollAxis::Horizontal => element.set_scroll_left(self.shown as i32),
+            SemanticScrollAxis::Vertical => element.set_scroll_top(self.shown as i32),
+        }
+    }
+}
+
+/// Asks the application to scroll to where a reader scrolled an element.
+fn adjust_scroll(window: WindowId, native_id: u64) {
+    let action = PAGE.with_borrow_mut(|page| {
+        let node = page.windows.get_mut(&window)?.nodes.get_mut(&native_id)?;
+        let jumps = node.actions.contains(&SemanticActionKind::ScrollToOffset);
+        let Some(Adjusts::Scroll(scroller)) = &mut node.adjusts else {
+            return None;
+        };
+        let offset = f64::from(match scroller.axis {
+            SemanticScrollAxis::Horizontal => node.element.scroll_left(),
+            SemanticScrollAxis::Vertical => node.element.scroll_top(),
+        });
+        let moved = offset - scroller.shown;
+        // The element tells of the scrolling done here too, and a browser
+        // may round that.
+        if moved.abs() <= 1. {
+            return None;
+        }
+        if jumps {
+            scroller.shown = offset;
+            let offset = scroller.minimum + offset;
+            return Some(match scroller.axis {
+                SemanticScrollAxis::Horizontal => {
+                    SemanticAction::ScrollToOffset { x: offset, y: 0. }
+                }
+                SemanticScrollAxis::Vertical => SemanticAction::ScrollToOffset { x: 0., y: offset },
+            });
+        }
+        // Semantic actions name the way the contents go.
+        let action = match (scroller.axis, moved > 0.) {
+            (SemanticScrollAxis::Horizontal, true) => SemanticAction::ScrollLeft,
+            (SemanticScrollAxis::Horizontal, false) => SemanticAction::ScrollRight,
+            (SemanticScrollAxis::Vertical, true) => SemanticAction::ScrollUp,
+            (SemanticScrollAxis::Vertical, false) => SemanticAction::ScrollDown,
+        };
+        scroller.scroll_to_shown(&node.element);
+        Some(action)
+    });
+    if let Some(action) = action {
+        request(window, native_id, action);
+    }
+}
+
+/// Whether a click on a link asks for another tab or window.
+fn opens_elsewhere(event: &web_sys::Event) -> bool {
+    let on_link = event
+        .target()
+        .is_some_and(|target| target.dyn_ref::<web_sys::HtmlAnchorElement>().is_some());
+    on_link
+        && event
+            .dyn_ref::<web_sys::MouseEvent>()
+            .is_some_and(|click| click.ctrl_key() || click.meta_key() || click.shift_key())
 }
 
 /// Requests `action` on the node, or on its first descendant that offers it
@@ -979,15 +1458,19 @@ fn is_text_input(role: Role) -> bool {
     matches!(role, Role::TextField | Role::TextArea | Role::SearchField)
 }
 
-fn set_or_remove(element: &web_sys::HtmlElement, name: &str, value: Option<&str>) {
+/// Returns whether the attribute had another value.
+fn set_or_remove(element: &web_sys::HtmlElement, name: &str, value: Option<&str>) -> bool {
     match value {
         Some(value) => {
-            if element.get_attribute(name).as_deref() != Some(value) {
+            let differs = element.get_attribute(name).as_deref() != Some(value);
+            if differs {
                 let _ = element.set_attribute(name, value);
             }
+            differs
         }
         None => {
             let _ = element.remove_attribute(name);
+            false
         }
     }
 }
