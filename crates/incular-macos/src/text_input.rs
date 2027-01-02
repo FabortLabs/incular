@@ -139,18 +139,21 @@ pub(crate) fn needs_client(window: &Window, editor: WindowId) -> bool {
     })
 }
 
-/// The Winit fallback is only for unowned (including password) clients.
-/// A background or withdrawn document-aware attachment must not send
-/// ownerless IME packets through Winit's old callbacks.
+/// Only a live private connection uses Winit's original IME callbacks.
+/// Its setMarkedText emits unscoped preedit even when ime_allowed is false,
+/// so Clear, Hide, focus loss and reset must silence late callbacks. Ordinary
+/// keyDown still forwards directly to Winit independently of this gate.
 fn use_winit(view: &AnyObject) -> bool {
+    let active = client::active(view);
     VIEWS.with_borrow(|views| {
-        views.get(&address(view)).is_none_or(|host| {
-            !host.discarding
-                && !host.needs_discard
-                && host
-                    .attachment
+        views.get(&address(view)).is_some_and(|host| {
+            state::forward_private_ime(
+                active,
+                host.discarding || host.needs_discard,
+                host.attachment
                     .as_ref()
-                    .is_none_or(|attachment| attachment.snapshot.is_none())
+                    .map(|attachment| (attachment.shown, attachment.private_input)),
+            )
         })
     })
 }

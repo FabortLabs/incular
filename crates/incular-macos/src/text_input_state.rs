@@ -135,6 +135,17 @@ pub(crate) fn direct_plain_text(text: &str) -> bool {
     text.chars().next().is_some_and(|ch| !ch.is_control())
 }
 
+/// The inherited Winit IME callbacks must only see the still-active
+/// private editor. A cleared attachment or a hidden/private transition
+/// cannot emit an ownerless preedit into a subsequent editor.
+pub(crate) fn forward_private_ime(
+    active: bool,
+    resetting: bool,
+    attachment: Option<(bool, bool)>,
+) -> bool {
+    active && !resetting && attachment.is_some_and(|(shown, private)| shown && private)
+}
+
 /// Private editors can take a plain native insertion without disclosing
 /// their document. Winit already handles key presses and marked commits;
 /// explicit ranges cannot be safely applied without the surrounding text.

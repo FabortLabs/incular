@@ -157,3 +157,19 @@ fn direct_text_is_not_a_control_command_and_long_press_replaces_the_letter() {
     let (_, next) = edit(&state("teh", (2, 2), None), Some((1, 2)), "é".into(), None).unwrap();
     assert_eq!(&*next.text, "téh");
 }
+
+
+#[test]
+fn inherited_ime_callbacks_stop_after_hide_clear_focus_loss_and_reset() {
+    // The original Winit setMarkedText queues preedit even with ime_allowed
+    // disabled. Only the live, shown private connection may reach it.
+    let private = Some((true, true));
+    assert!(forward_private_ime(true, false, private));
+    assert!(!forward_private_ime(true, false, Some((false, true))));
+    assert!(!forward_private_ime(true, false, None));
+    assert!(!forward_private_ime(false, false, private));
+    assert!(!forward_private_ime(true, true, private));
+    assert!(!forward_private_ime(true, false, Some((true, false))));
+    // A newly opened private client can still compose through Winit.
+    assert!(forward_private_ime(true, false, private));
+}

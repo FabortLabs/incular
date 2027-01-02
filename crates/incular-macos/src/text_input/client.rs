@@ -61,7 +61,7 @@ fn original(_view: &AnyObject) -> &'static AnyClass {
         .expect("text input view has Winit superclass")
 }
 
-fn active(view: &AnyObject) -> bool {
+pub(super) fn active(view: &AnyObject) -> bool {
     let Some(view) = view.downcast_ref::<NSView>() else {
         return false;
     };
