@@ -320,15 +320,41 @@ impl<V: RetainedBytes> LayoutPool<V> {
             return;
         }
         let hash = key_hash(&key);
-        let capacity = self.capacity;
-        let entries = self.entries.get_or_insert_with(|| growing_lru(capacity));
-        self.bytes += bytes;
         let entry = Entry {
             key: key.into_owned(),
             value,
             bytes,
             window: self.window,
         };
+        self.insert(hash, entry);
+    }
+
+    /// Whether the key is retained. Unlike a lookup, this is no use of it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn contains(&self, key: &LayoutKey<'_>) -> bool {
+        self.entries
+            .as_ref()
+            .and_then(|entries| entries.peek(&key_hash(key)))
+            .is_some_and(|entry| entry.key == *key)
+    }
+
+    /// Takes over the entries of another engine's pool, the least recently
+    /// used first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn absorb(&mut self, other: Self) {
+        let Some(mut entries) = other.entries else {
+            return;
+        };
+        while let Some((hash, entry)) = entries.pop_lru() {
+            let window = self.window;
+            self.insert(hash, Entry { window, ..entry });
+        }
+    }
+
+    fn insert(&mut self, hash: u64, entry: Entry<V>) {
+        let capacity = self.capacity;
+        let entries = self.entries.get_or_insert_with(|| growing_lru(capacity));
+        self.bytes += entry.bytes;
         if let Some((evicted, entry)) = entries.push(hash, entry) {
             self.bytes -= entry.bytes;
             // A replaced key is still cached; only a capacity eviction proves
