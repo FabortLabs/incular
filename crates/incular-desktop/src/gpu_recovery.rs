@@ -113,6 +113,7 @@ impl DesktopHost {
             self.transient_context().destroy_transient_host(popup);
         }
         for state in self.windows.values_mut() {
+            state.frame_pacer.reset();
             state.surface.detach();
             state.scene_beside_popups = incular_rendering::DisplayList::default();
             #[cfg(feature = "devtools")]

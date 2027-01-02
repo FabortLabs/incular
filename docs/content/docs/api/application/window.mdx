@@ -42,6 +42,44 @@ fn main() {
 instead of roots; `cx.window_opener()` hands a retainable opener to
 callbacks.
 
+## Animation frame rate
+
+Set the window's preferred animation cadence before opening it, or change
+it later with `WindowHandle::set_frame_rate`.
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let mut options = WindowOptions::new("Power-conscious window");
+    options.frame_rate = FrameRatePreference::AtMost(FrameRate::new(30).expect("valid fps"));
+    let app = Application::new_with_options(options, |_| {
+        Widget::box_(Size::new(100.0, 100.0), Color::WHITE)
+    }).expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+`Automatic` (the default) preserves the system's cadence. `AtMost` caps
+scheduled animation work; urgent input, layout, explicit redraw, resizing,
+capture and GPU recovery are exempt. There is no timer for idle windows.
+Each window has its own preference; changing it does not change the display
+mode globally. A capped desktop window does not replay autonomous
+timed scenes outside its UI cadence.
+
+`Exactly(FrameRate::new(60)?)` also caps scheduled work and asks a native
+display scheduler for that preference (not a guarantee). Android 11+ uses Surface.setFrameRate while
+animating or touched, and iOS 15+ uses CADisplayLink's preferred frame-rate
+range. Other platforms return `PlatformOperationErrorKind::Unsupported`;
+an unsupported initial preference leaves Automatic and records a window
+platform diagnostic. A device may deliver fewer frames because of OS power
+policy, refresh mode or rendering load. Native hints reset when idle or
+hidden. To change a setting at runtime, use the result-bearing request:
+`handle.set_frame_rate(FrameRatePreference::Automatic)?` and await it to
+observe the host acknowledgement. Rejected requests leave the prior setting
+unchanged. Check `handle.capabilities().window.exact_frame_rate` before asking
+for a native exact-rate preference.
+
 ## Dialogs, satellites, popups and tooltips
 
 `WindowOptions::kind` says what a window is for, `parent` which window it

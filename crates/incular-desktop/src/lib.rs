@@ -1295,6 +1295,18 @@ impl DesktopHost {
             .align_resizes(&window, surface.present_gate());
         self.opened_window = true;
         self.native_ids.insert(id, native_id);
+        let frame_rate = if options.frame_rate.supported(false) {
+            options.frame_rate
+        } else {
+            let _ = self.application.record_platform_operation_error(
+                id,
+                PlatformOperationError::with_context(
+                    incular_platform::PlatformOperationErrorKind::Unsupported,
+                    "this host cannot request an exact display frame rate",
+                ),
+            );
+            incular_platform::FrameRatePreference::Automatic
+        };
         self.windows.insert(
             native_id,
             NativeWindowState {
@@ -1305,6 +1317,7 @@ impl DesktopHost {
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
+                frame_pacer: incular_host::FramePacer::new(frame_rate),
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -1550,6 +1563,14 @@ impl DesktopHost {
                             .set_cursor_position(LogicalPosition::new(position.x(), position.y()))
                             .map_err(map_external_error);
                     }
+                    WindowOperation::SetFrameRate(preference) => {
+                        state.frame_pacer.set_preference(preference);
+                        // Timed-scene replay would otherwise compete with the
+                        // explicitly capped UI frame stream. Revoke its lease.
+                        if matches!(preference, incular_platform::FrameRatePreference::AtMost(_)) {
+                            state.surface.suspend_animations(true);
+                        }
+                    }
                     WindowOperation::SetContentSensitivity(sensitivity) => {
                         operation_result = match state.content_sensitivity.apply(sensitivity) {
                             ContentSensitivityOutcome::Applied { .. }
@@ -1571,7 +1592,10 @@ impl DesktopHost {
                     WindowOperation::RequestFocus => {
                         bring_to_front(&state.window);
                     }
-                    WindowOperation::RequestRedraw => state.window.request_redraw(),
+                    WindowOperation::RequestRedraw => {
+                        state.frame_pacer.reset();
+                        state.window.request_redraw();
+                    }
                     // Desktops have neither rotations nor system bars.
                     WindowOperation::SetPreferredOrientations(_)
                     | WindowOperation::SetSystemUiMode(_)
@@ -1659,24 +1683,47 @@ impl DesktopHost {
 
     fn request_frame_if_needed(&mut self, id: IncularWindowId) {
         self.apply_editing_commands(id);
+        let demand = self.application.frame_requested(id);
+        let Some(native_id) = self.native_ids.get(&id) else {
+            return;
+        };
+        let Some(state) = self.windows.get_mut(native_id) else {
+            return;
+        };
+        if !demand || state.environment.is_occluded() || !state.presentation_visible {
+            state.frame_pacer.reset();
+        }
+        if !demand
+            || (!state.presentation_visible
+                && matches!(
+                    state.frame_pacer.preference(),
+                    incular_platform::FrameRatePreference::AtMost(_)
+                ))
+        {
+            return;
+        }
+        let now = Instant::now();
+        // In the browser requestAnimationFrame is itself the clock.
+        // Check admission there, not through a timeout followed by a
+        // second rAF (which would unnecessarily lose another refresh).
+        if !cfg!(target_arch = "wasm32")
+            && state.frame_pacer.wait_until(now, demand, false).is_some()
+            && !self.application.window_has_urgent_frame_work(id, now)
+        {
+            return;
+        }
         // Ordinary demand funnels through the same retry gate as paced
         // retries: demand during backoff waits for the armed deadline
         // instead of bypassing it, and dormant windows wait for recovery
         // events. The armed deadline (or the recovery repaint) still
         // carries the demand promptly.
-        if self.application.frame_requested(id)
-            && let Some(native_id) = self.native_ids.get(&id).copied()
-            && let Some(state) = self.windows.get(&native_id)
-            // The runtime skips zero-size frames but keeps their demand, so
-            // requesting one would spin (a browser canvas has no size until
-            // the page lays it out). `Resized` re-requests the frame.
-            && !state.surface.metrics().physical_size.is_zero()
+        // The runtime skips zero-size frames but keeps their demand, so
+        // requesting one would spin (a browser canvas has no size until
+        // the page lays it out). Resized re-requests the frame.
+        if !state.surface.metrics().physical_size.is_zero()
             && !state.environment.is_occluded()
-            && state
-                .window
-                .is_minimized()
-                .is_none_or(|minimized| !minimized)
-            && state.surface.retry().attempt_due(incular_core::time::Instant::now())
+            && state.window.is_minimized().is_none_or(|minimized| !minimized)
+            && state.surface.retry().attempt_due(now)
             // An animation wants its next frame while earlier ones still
             // wait for the display. Asking now would only be turned away and
             // asked again, turning the loop without rest; settling a frame
@@ -1722,6 +1769,7 @@ impl DesktopHost {
                 ));
         }
         if resized.redraw {
+            state.frame_pacer.reset();
             self.application.note_frame_requested(id);
         }
         if resized.metrics_changed && size.is_zero() {
@@ -1823,9 +1871,15 @@ impl DesktopHost {
                     .window
                     .is_minimized()
                     .is_some_and(|minimized| minimized);
-            state
-                .surface
-                .suspend_animations(suppressed || self.suspended || !state.presentation_visible);
+            state.surface.suspend_animations(
+                suppressed
+                    || self.suspended
+                    || !state.presentation_visible
+                    || matches!(
+                        state.frame_pacer.preference(),
+                        incular_platform::FrameRatePreference::AtMost(_)
+                    ),
+            );
             if suppressed {
                 // Preserve Runtime::frame_requested while native presentation is
                 // suppressed. The first unoccluded/restored event-loop turn will
@@ -1864,6 +1918,24 @@ impl DesktopHost {
             return false;
         };
         let started = Instant::now();
+        if let Some(state) = self.windows.get_mut(&native_id) {
+            // On web a skipped rAF does no frame work. The existing
+            // about_to_wait pass asks for the next callback, only on demand.
+            if cfg!(target_arch = "wasm32")
+                && matches!(
+                    state.frame_pacer.preference(),
+                    incular_platform::FrameRatePreference::AtMost(_)
+                )
+                && state
+                    .frame_pacer
+                    .wait_until(started, self.application.frame_requested(id), false)
+                    .is_some()
+                && !self.application.window_has_urgent_frame_work(id, started)
+            {
+                return false;
+            }
+            state.frame_pacer.admitted(started);
+        }
         self.windows[&native_id].surface.begin_visible_work();
         if self.application.simulation_capture_pending(id)
             && let Some(state) = self.windows.get_mut(&native_id)
@@ -2168,6 +2240,9 @@ impl DesktopHost {
     }
 
     fn note_window_input(&mut self, id: NativeWindowId, kind: InputKind) {
+        if let Some(state) = self.windows.get_mut(&id) {
+            state.frame_pacer.reset();
+        }
         host_environment::note_input(&mut self.application, &mut self.windows, id, kind);
     }
 
@@ -2629,6 +2704,10 @@ fn operation_support(
         WindowOperation::SetCursorVisible(_) => capabilities.advanced_input.cursor_visibility,
         WindowOperation::SetCursorPosition(_) => capabilities.advanced_input.cursor_position,
         WindowOperation::SetContentSensitivity(_) => capabilities.window.content_sensitivity,
+        WindowOperation::SetFrameRate(preference) => CapabilitySupport::from_supported(
+            preference.supported(capabilities.window.exact_frame_rate.is_supported()),
+        ),
+
         WindowOperation::SetParent(_) | WindowOperation::SetPlacement(_) => {
             capabilities.display.set_window_position
         }
@@ -3005,6 +3084,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     // windows (occlusion parks without deadlines), so clear
                     // any parking/backoff and repaint explicitly instead of
                     // waiting for demand.
+                    state.frame_pacer.reset();
                     state.surface.retry_mut().note_recovered();
                     // The platform may have dropped the hidden window's
                     // pixels: present the scene again even if unchanged.
@@ -3124,11 +3204,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             take_wake(state.reveal_deadline.filter(|deadline| *deadline > now));
             let runnable = !state.environment.is_occluded() && !minimized;
             if !runnable {
+                state.frame_pacer.reset();
                 state.surface.suspend_animations(true);
             }
             let (dispatch, wake) = state.surface.retry_mut().poll(now, runnable);
             take_wake(wake);
             if dispatch {
+                state.frame_pacer.reset();
                 state.window.request_redraw();
             }
             // A window that stopped rendering gives back what only its next
@@ -3169,19 +3251,39 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             {
                 self.redraw_window(target, id);
             }
-            if self
+            if let Some(state) = self
                 .native_ids
                 .get(&id)
                 .and_then(|native_id| self.windows.get(native_id))
-                .is_some_and(|state| {
-                    !state.surface.metrics().physical_size.is_zero()
-                        && !state.environment.is_occluded()
-                        && state
-                            .window
-                            .is_minimized()
-                            .is_none_or(|minimized| !minimized)
-                })
+                && !state.surface.metrics().physical_size.is_zero()
+                && !state.environment.is_occluded()
+                && (state.presentation_visible
+                    || !matches!(
+                        state.frame_pacer.preference(),
+                        incular_platform::FrameRatePreference::AtMost(_)
+                    ))
+                && state
+                    .window
+                    .is_minimized()
+                    .is_none_or(|minimized| !minimized)
             {
+                if !cfg!(target_arch = "wasm32")
+                    && matches!(
+                        state.frame_pacer.preference(),
+                        incular_platform::FrameRatePreference::AtMost(_)
+                    )
+                    && state.surface.ready_for_frame()
+                    && state.surface.is_attached()
+                    && state.surface.retry().attempt_due(now)
+                    && let Some(at) = state.frame_pacer.wait_until(
+                        now,
+                        self.application.frame_requested(id),
+                        false,
+                    )
+                    && !self.application.window_has_urgent_frame_work(id, now)
+                {
+                    take_wake(Some(at));
+                }
                 take_wake(
                     self.application
                         .frame_deadline(id)

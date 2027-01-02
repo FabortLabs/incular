@@ -22,10 +22,12 @@ mod apple_notifications;
 mod apple_permissions;
 #[cfg(not(target_arch = "wasm32"))]
 mod compositor;
+mod frame_rate;
 #[cfg(feature = "media")]
 mod media;
 mod platform_views;
 mod retry;
+pub use frame_rate::FramePacer;
 mod surface;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
