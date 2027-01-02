@@ -73,6 +73,9 @@ pub enum Command {
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
+    /// Print the signatures most screens need, for a coding agent to read
+    /// instead of the documentation.
+    Api,
     /// List the components in the registry.
     Search(SearchArgs),
     /// List the registry's icon libraries, or the icons in them.

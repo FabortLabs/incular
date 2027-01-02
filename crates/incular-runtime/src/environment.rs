@@ -556,10 +556,19 @@ impl<T> Dependency for SignalInner<T> {
 ///     alias.set(short);
 /// }
 /// ```
-#[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,
 }
+
+/// Another handle to the same value, which itself need not be `Clone`.
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
 #[cfg(feature = "devtools")]
 type DevSummarizer<T> = Box<dyn Fn(&T) -> String>;
 

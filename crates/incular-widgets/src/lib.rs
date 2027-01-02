@@ -76,6 +76,7 @@ mod status_transition;
 mod system_context_menu;
 mod text_selection_gestures;
 mod text_selection_handles;
+pub use dx::compose::{WidgetListItem, local};
 pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;

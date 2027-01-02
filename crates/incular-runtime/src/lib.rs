@@ -54,6 +54,7 @@ mod semantics_activation;
 mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
+mod signal_widgets;
 mod simulation;
 mod store;
 mod system_assets;

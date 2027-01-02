@@ -438,6 +438,7 @@ pub mod prelude {
     };
     pub use incular_widgets::{RadioClient, RadioGroupRegistry, RawRadioState};
     pub use incular_widgets::{RedoTextIntent, SelectAllTextIntent, UndoTextIntent};
+    pub use incular_widgets::{local, widgets};
     // Developer-experience layers: chainable modifiers, effect chains and
     // responsive breakpoints.
     pub use incular_widgets::extensions::{
@@ -609,21 +610,27 @@ pub mod prelude {
     };
 }
 
-/// Opt-in Controls convenience imports. Controls stay separate from the base
+/// Opt-in Controls convenience imports, with the base [`prelude`]. Controls stay separate from the base
 /// prelude so applications without the optional `controls` feature keep the
 /// renderer-neutral API surface.
 #[cfg(feature = "controls")]
 pub mod controls_prelude {
+    pub use crate::prelude::*;
     pub use incular_controls::prelude::*;
 }
 
-/// Opt-in Material convenience imports. Material is intentionally not part of
+/// Opt-in Material convenience imports, with the base [`prelude`]. Material is intentionally not part of
 /// [`prelude`] so a base Widgets application cannot accidentally depend on a
 /// design system. Enable the `material` feature and import this module when
 /// using Material components.
 #[cfg(feature = "material")]
 pub mod material_prelude {
+    pub use crate::prelude::*;
     pub use incular_material::prelude::*;
+    // Material's own types win over the neutral ones of the same name.
+    pub use incular_material::prelude::{
+        Dialog, MenuController, RadioGroup, TextInputAction, TextInputType, TooltipTriggerMode,
+    };
 }
 
 pub use incular_core::app_build_version;
