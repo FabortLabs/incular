@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Opening or pasting a long text shapes its paragraphs on up to eight threads,
+  so a paste of 1 MB takes 0.2 s instead of 0.55 s on four cores. The layout is
+  the same, and is complete in the same frame. A short text, a text of one
+  paragraph and the web use one thread as before.
 - Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.
 
 - Capture painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.

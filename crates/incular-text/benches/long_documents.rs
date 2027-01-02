@@ -58,6 +58,50 @@ fn layouts(c: &mut Criterion) {
             )
         });
     }
+    // No line is like another, so every one is shaped.
+    for lines in [100, 1_000, 10_000] {
+        let text = (0..lines)
+            .map(|index| format!("Line {index} of an office log that shapes each of its words\n"))
+            .collect::<String>();
+        group.throughput(Throughput::Bytes(text.len() as u64));
+        group.bench_function(BenchmarkId::new("distinct", lines), |b| {
+            b.iter_batched(
+                || {
+                    let mut engine = TextEngine::new();
+                    engine.layout_paragraphs("warm", &style, options);
+                    engine
+                },
+                |mut engine| {
+                    let layout = engine.layout_paragraphs(&text, &style, options);
+                    (engine, layout)
+                },
+                BatchSize::PerIteration,
+            )
+        });
+    }
+    // A log with a few new lines before the one it repeats.
+    let log = (0..120)
+        .map(|line| format!("line {line}: {}\n", "unique words ".repeat(8)))
+        .chain(std::iter::repeat_n(
+            "common repeated log line\n".to_owned(),
+            100_000,
+        ))
+        .collect::<String>();
+    group.throughput(Throughput::Bytes(log.len() as u64));
+    group.bench_function("repeated_log", |b| {
+        b.iter_batched(
+            || {
+                let mut engine = TextEngine::new();
+                engine.layout_paragraphs("warm", &style, options);
+                engine
+            },
+            |mut engine| {
+                let layout = engine.layout_paragraphs(&log, &style, options);
+                (engine, layout)
+            },
+            BatchSize::PerIteration,
+        )
+    });
     for lines in [20, 1_000, 100_000] {
         let line = "some words that wrap over two or more lines in here\n";
         let editor = TextEditingController::with_text(line.repeat(lines));

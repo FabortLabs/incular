@@ -55,6 +55,11 @@ it changes, so typing near the top of a file of thousands of lines costs about
 as much as typing at its end. Use it for source files, logs and other long
 documents; `TextArea` keeps Flutter's whole-text layout, which suits short text.
 
+Opening or pasting a long text lays all of it out before the next frame, in
+both of them. Its lines share the processor's cores for that, except on the
+web, which has one thread. A single line can't be shared: a file of 1 MB without
+a line break takes about half a second for each edit.
+
 ```rust
 use incular::controls_prelude::DocumentEditor;
 use incular::prelude::*;

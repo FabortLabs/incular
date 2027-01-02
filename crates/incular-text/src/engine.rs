@@ -22,6 +22,7 @@ use parley::{
     InlineBox, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
 };
 use std::ops::Range;
+mod ahead;
 mod document;
 mod inline;
 mod pool;
@@ -1463,6 +1464,8 @@ pub struct TextEngine {
     /// Recent document layouts, most recent first; see `layout_paragraphs`.
     retained_documents: Vec<document::RetainedDocument>,
     diagnostics: TextDiagnostics,
+    /// Text handed to Parley so far; see [`ahead`].
+    shaped_bytes: u64,
     /// The widths at which the paragraph `shape_raw` broke last breaks the
     /// same way, if they are known.
     same_breaks: Option<Range<f32>>,
@@ -1604,6 +1607,7 @@ impl TextEngine {
             documents: Vec::new(),
             retained_documents: Vec::new(),
             diagnostics: TextDiagnostics::default(),
+            shaped_bytes: 0,
             same_breaks: None,
             placeholders: Vec::new(),
         }
@@ -2307,6 +2311,30 @@ impl TextEngine {
         layout
     }
 
+    /// Whether [`Self::document_paragraph`] can lay out `paragraph` without
+    /// shaping it, unless it was retained for widths it doesn't fit now.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn retains(&self, paragraph: &str, style: &TextStyle, options: TextLayoutOptions) -> bool {
+        let key = LayoutKey::new(paragraph, style, options, self.generation);
+        let any_width = LayoutKey {
+            width: None,
+            ..key.clone()
+        };
+        let kept = if may_keep_breaks(options) {
+            &any_width
+        } else {
+            &key
+        };
+        self.cache.contains(kept)
+            || (may_be_width_independent(options) && self.unwrapped.contains(&any_width))
+            || self.shaped.contains(&self.shaping_key(
+                paragraph,
+                style,
+                options.wrap_width().is_some(),
+                options.text_direction,
+            ))
+    }
+
     /// Grows the retained pool so `paragraphs` fit beside the base pool. A
     /// cyclic scan longer than an LRU's capacity evicts every entry before its
     /// reuse, which made each layout of a long file reshape all of it.
@@ -2394,6 +2422,7 @@ impl TextEngine {
         let mut height = state.height;
         let mut line_height = state.line_height;
         let mut overflowed = state.overflowed;
+        let mut ahead = ahead::Ahead::new(self);
         for paragraph in text[byte_start..].split('\n') {
             let paragraph_start = byte_start;
             self.diagnostics.paragraphs_considered += 1;
@@ -2407,7 +2436,21 @@ impl TextEngine {
                 line_height,
                 overflowed,
             });
-            let paragraph_layout = self.document_paragraph(paragraph, style, paragraph_options);
+            let paragraph_layout = self.next_paragraph(
+                &mut ahead,
+                (byte_start, paragraph),
+                style,
+                paragraph_options,
+                || {
+                    let mut next = byte_start + paragraph.len() + 1;
+                    let rest = text.get(next..).map(|rest| rest.split('\n'));
+                    rest.into_iter().flatten().map(move |paragraph| {
+                        let start = next;
+                        next += paragraph.len() + 1;
+                        (start, Cow::Borrowed(paragraph))
+                    })
+                },
+            );
             if let Some(carets) = &mut document_carets {
                 let line_start = lines.len();
                 let paragraph_carets = paragraph_layout
@@ -2970,6 +3013,7 @@ impl TextEngine {
         }
 
         builder.build_into(layout, text);
+        self.shaped_bytes += text.len() as u64;
     }
 
     /// Shapes, breaks and translates `text`. Lines beyond the line limit may

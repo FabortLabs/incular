@@ -98,6 +98,8 @@ mod rewrap_widths;
 mod rich_runs;
 #[path = "selection_spans.rs"]
 mod selection_spans;
+#[path = "shared_shaping.rs"]
+mod shared_shaping;
 #[path = "spans.rs"]
 mod spans;
 #[path = "style.rs"]

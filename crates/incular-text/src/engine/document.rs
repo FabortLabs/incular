@@ -1,5 +1,6 @@
 //! Documents laid out paragraph by paragraph, for editors of long text.
 
+use super::ahead::Ahead;
 use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions};
 
 use crate::geometry::paragraphs::{ParagraphBuilder, ParagraphRef, ParagraphSlot, Paragraphs};
@@ -339,6 +340,11 @@ impl TextEngine {
             }
         }
         let mut lines = Lines::new(&snapshot);
+        let mut ahead = Ahead::new(self);
+        // The paragraphs from here on are carried.
+        let end = suffix
+            .as_ref()
+            .map_or(text.len() + 1, |(_, _, start)| *start);
         loop {
             if let Some((previous, first, start)) = &suffix
                 && *start == byte_start
@@ -351,7 +357,21 @@ impl TextEngine {
             let paragraph = fragment.as_ref();
             let paragraph_end = byte_start + paragraph.len();
             self.diagnostics.paragraphs_considered += 1;
-            let layout = self.document_paragraph(paragraph, style, paragraph_options);
+            let layout = self.next_paragraph(
+                &mut ahead,
+                (byte_start, paragraph),
+                style,
+                paragraph_options,
+                || {
+                    let (mut lines, mut next) = (Lines::new(&snapshot), paragraph_end + 1);
+                    std::iter::from_fn(move || {
+                        let start = next;
+                        let paragraph = (start < end).then(|| lines.from(start))?;
+                        next += paragraph.len() + 1;
+                        Some((start, paragraph))
+                    })
+                },
+            );
             let (y, first_line) = (height, line_count);
             height += layout.metrics.size.height;
             line_count += layout.lines.len();
