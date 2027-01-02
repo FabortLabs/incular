@@ -85,6 +85,7 @@ plans and audits are input, not authority.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
 - `incular-audio`: Microphones, and sound that the app makes as it plays.
 - `incular-sensors`: Motion, heading, ambient pressure and step streams with hardware availability and app visibility.
+- `incular-webview`: Embedded web content and its portable controller, with platform-native hosts.
 - `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
 - `incular-camera`: The device's cameras: preview, photos and frames.

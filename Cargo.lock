@@ -2340,6 +2340,7 @@ dependencies = [
  "incular-updater",
  "incular-video",
  "incular-web",
+ "incular-webview",
  "incular-wgpu",
  "incular-widgets",
  "incular-windows",
@@ -3821,6 +3822,7 @@ dependencies = [
  "incular-updater",
  "incular-video",
  "incular-web",
+ "incular-webview",
  "incular-wgpu",
  "incular-widgets",
  "incular-windows",
@@ -4007,6 +4009,38 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "winit",
+]
+
+[[package]]
+name = "incular-webview"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "incular-android",
+ "incular-ios",
+ "incular-macos",
+ "incular-platform",
+ "incular-web",
+ "incular-widgets",
+ "jni",
+ "js-sys",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
+ "objc2-web-kit",
+ "serde",
+ "serde_json",
+ "url",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "incular-webview-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -5506,6 +5540,20 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
+]
+
+[[package]]
+name = "objc2-web-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
+dependencies = [
+ "bitflags 2.13.1",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

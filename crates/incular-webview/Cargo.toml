@@ -1,0 +1,53 @@
+[package]
+name = "incular-webview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Opt-in native and browser web views for Incular"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-webview"
+categories = ["gui"]
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+incular-platform = { workspace = true }
+incular-widgets = { workspace = true }
+url = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+jni = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+incular-macos = { workspace = true }
+objc2-app-kit = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+incular-ios = { workspace = true }
+objc2-ui-kit = { workspace = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSURL", "NSURLRequest", "NSError", "NSValue", "NSString", "NSProcessInfo"] }
+block2 = { workspace = true }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "WKHTTPCookieStore", "WKNavigationResponse", "WKUIDelegate", "WKOpenPanelParameters", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKFrameInfo", "WKSecurityOrigin", "WKUserContentController", "WKScriptMessage", "WKScriptMessageHandler"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+incular-web = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Document", "HtmlElement", "HtmlIFrameElement", "Element", "EventTarget", "Event", "MessageEvent", "Location", "Node", "MutationObserver", "MutationObserverInit"] }
+
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
+dependencies = ["androidx.webkit:webkit:1.14.0"]
+permissions = ["android.permission.INTERNET"]

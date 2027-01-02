@@ -66,6 +66,10 @@ pub use incular_biometrics as biometrics;
 #[doc(inline)]
 pub use incular_audio as audio;
 
+/// Opt-in native and browser embedded web content.
+#[cfg(feature = "webview")]
+pub use incular_webview as webview;
+
 /// Motion and environmental sensors.
 #[cfg(feature = "sensors")]
 #[doc(inline)]
