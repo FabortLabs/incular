@@ -40,6 +40,7 @@ cargo incular package               # an installer: MSIX, DMG, AppImage or Flatp
 cargo incular release keygen        # the key that signs the app's updates, once
 cargo incular release sign FILE…    # the signed feed that offers packages to installed copies
 cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
+cargo incular symbolize crash.txt   # resolve an exact archived build locally
 cargo incular doctor                # what each platform still needs
 ```
 
@@ -89,6 +90,87 @@ cargo run -p incular-cli -- run android -p incular-counter-example --abi x86_64
 cargo run -p incular-cli -- run ios -p incular-counter-example --screenshot shots/counter.png
 cargo run -p incular-cli -- run web -p incular-counter-example --release
 ```
+
+## Readable release crashes
+
+Distribution builds (`--dist`), desktop installers (`cargo incular package`)
+and release Android App Bundles keep symbols for the **same linked image**,
+not a second build guessed to have the same addresses. Plain `build --release`
+and `run --release` retain the normal Cargo profile, with no extra debug
+information or symbol archive. Capture uses `line-tables-only` for native
+functions, inlined frames, files and lines, rather than full variable/type
+debug information. The tool prints the build
+ID and the local archive directory. Native symbols go under
+`target/incular/.symbols/<app-id>/<target>-<hash>/<version>/<build-id>/`.
+The Cargo artifact stays unstripped in its build cache; the native distributable
+has the original executable name with debug information removed, in the generated
+app output (distribution builds also strip ordinary symbols where supported).
+Debug builds and ordinary `cargo run`/hot reload are unchanged.
+
+- Linux and Android: GNU build ID and split ELF debug data using
+  `llvm-objcopy` (Android uses the selected NDK). A release app bundle uses
+  Gradle's `ndk.debugSymbolLevel = "FULL"` with the unstripped native library,
+  and the tool checks that the finished AAB contains a stripped native
+  library and matching line-information Play metadata for each ABI. APKs use the
+  stripped copy. [Android native symbols](https://developer.android.com/build/include-native-symbols)
+- macOS and iOS: Mach-O UUID and `dsymutil`'s matching dSYM, with stripped
+  binaries signed as before.
+- Windows (MSVC): matching CodeView PDB GUID and age read directly from the
+  PDB, and a local PE/PDB pair; the installed executable keeps its CodeView
+  identity. No external PDB inspection tool is needed. GNU Windows images
+  without a PDB cannot be archived.
+- Web: preserve function names in the actual post-bindgen published Wasm
+  module; the local archive hashes that exact module, not raw Cargo Wasm
+  with different function indices. `incular-build.json` in the generated
+  site gives its version and full build ID. Keep this file with the relevant
+  deployment's crash report.
+
+The optional native archive tools are LLVM objcopy/strip
+(`rustup component add llvm-tools-preview`) and Apple `dsymutil`
+(Xcode command-line tools). If one is unavailable, the build warns once
+and keeps its normal Cargo profile and stripping. An executable without a
+usable build identity cannot be archived either; the normal stripped build
+is retained. A mismatched identity or a broken AAB still fails the build.
+For local decoding install `llvm-symbolizer`; its executable may be set with
+`INCULAR_LLVM_SYMBOLIZER`, or objcopy with `INCULAR_LLVM_OBJCOPY`.
+`symbolize` remains strict: missing tools, missing or mismatched symbols are
+errors, never success with guessed names.
+Set `INCULAR_SYMBOLS=0` on a build to retain the prior build/strip workflow
+without archiving. Back up archives before `cargo clean` or
+`cargo incular clean --all` (ordinary per-app clean does not remove archives).
+The debug data can include private source paths; it stays local and is
+never uploaded by the tool. AAB Play metadata is the intentional packaging
+exception.
+
+Run from the original app directory (or select it with `--app`):
+
+```sh
+cargo incular build --dist
+cargo incular symbolize crash.txt
+```
+
+A small normalized crash report looks like the following. Use the actual
+printed build ID and faulting image-relative PC(s), not the illustrated values:
+
+```text
+version 1.2.3
+build-id elf-0123456789abcdef0123456789abcdef01234567
+pc 0x142a
+pc 0x1820
+```
+
+For an Apple image use `macho-<32 hex UUID digits>`; for Windows use
+`pdb-<32 hex GUID digits>-<decimal age>`. PCs are offsets from the image's
+load base (for a Windows debugger, the module RVA); subtract the base for
+absolute ASLR process addresses. Android tombstone entries with `pc` and
+`BuildId:` and Apple `.ips` JSON with `usedImages`/image offsets can also
+be read directly. A browser stack needs the exact `wasm-<64 hex SHA256>`
+ID from its deployment; put `build-id ...` above `wasm-function[42]`
+stack entries, or `wasm-function 42` lines. Unknown images stay explicitly
+unresolved. An ordinary backtrace with no identity, a binary minidump, or
+a wrong version is not guessed at. If identical IDs exist under several
+versions, provide the version. No network symbol server is contacted.
+
 
 ## Incular.toml
 

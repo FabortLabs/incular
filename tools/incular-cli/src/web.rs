@@ -92,6 +92,9 @@ pub fn build(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
+    if crate::symbols::enabled(profile, false) {
+        crate::symbols::configure(&mut command, profile, true);
+    }
     process::run(&mut command)?;
     package(project, profile, &bindgen, purpose.directory())
 }
@@ -172,9 +175,18 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
         .args(["--out-name", &script, "--out-dir"])
         .arg(staging);
     if profile != Profile::Debug {
-        command.args(["--remove-name-section", "--remove-producers-section"]);
+        command.arg("--remove-producers-section");
+        if !crate::symbols::enabled(profile, false) {
+            command.arg("--remove-name-section");
+        }
     }
     process::run(command.arg(&module))?;
+    crate::symbols::web_artifact(
+        project,
+        profile,
+        &staging.join(format!("{script}_bg.wasm")),
+        staging,
+    )?;
 
     let custom = overlay.join("index.html");
     let template = match std::fs::read_to_string(&custom) {

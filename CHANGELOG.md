@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- CLI: archive release symbols by exact build identity and version; symbolize
+  Linux/Android ELF, Apple dSYM, Windows PDB and browser Wasm reports locally.
+  Android release AABs include and verify full native Play symbols.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
