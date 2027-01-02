@@ -54,6 +54,12 @@ fn crash_fixture_child() {
         drop(guard);
         std::process::exit(78);
     }
+    if std::env::var_os("INCULAR_TEST_GPU_WAIT_FOR_KILL").is_some() {
+        // Keep the lease alive until the parent kills this process.
+        loop {
+            std::thread::park();
+        }
+    }
     std::process::exit(77);
 }
 
@@ -109,4 +115,39 @@ fn malformed_records_and_symlinks_do_not_downgrade_or_modify_other_data() {
     std::os::unix::fs::symlink(&other, journal.marker()).unwrap();
     assert!(!journal.take_interrupted());
     assert_eq!(fs::read(&other).unwrap(), b"unrelated");
+}
+
+#[test]
+fn abrupt_kill_after_publishing_the_marker_is_detected_without_durable_flush() {
+    let cache = TestCache::new();
+    let journal = Journal::new(cache.0.clone(), 456).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "gpu_startup::tests::crash_fixture_child",
+            "--test-threads=1",
+        ])
+        .env("INCULAR_TEST_GPU_CRASH_DIR", &cache.0)
+        .env("INCULAR_TEST_GPU_WAIT_FOR_KILL", "1")
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !journal.marker().is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let published = journal.marker().is_file();
+    let live_process_was_not_a_crash = published && !journal.take_interrupted();
+    // Unix Child::kill sends SIGKILL; destructors do not run. Always reap the
+    // child even if the marker wasn't published before the test deadline.
+    let killed = child.kill();
+    let status = child.wait().unwrap();
+    assert!(published);
+    assert!(live_process_was_not_a_crash);
+    killed.unwrap();
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(9)
+    );
+    assert!(journal.take_interrupted());
+    assert!(!journal.take_interrupted());
 }

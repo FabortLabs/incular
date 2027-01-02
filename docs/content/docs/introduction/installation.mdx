@@ -107,8 +107,10 @@ When GLES is available, the next automatic launch consumes the hint and uses
 GLES for that launch. Normal returned errors, cancellation and unwinding clear
 it; a simultaneously running app holding the marker lock is not a crash.
 This is an interruption hint, not proof of a driver crash, and does not detect
-crashes outside those GPU operations. The hint is never transmitted. The
-following launch may try Vulkan again.
+crashes outside those GPU operations. Atomic rename publishes the complete
+record without forcing a disk flush on the startup path. It survives a process
+crash, not necessarily a kernel crash or power loss. The hint is never
+transmitted. The following launch may try Vulkan again.
 
 For a small Linux test from the checkout, force a compiled backend or leave
 the choice automatic:

@@ -104,17 +104,15 @@ impl Journal {
             .create_new(true)
             .open(&temp)
             .ok()?;
-        let published = file.write_all(&self.bytes()).is_ok()
-            && file.sync_all().is_ok()
-            && fs::rename(&temp, &path).is_ok();
+        // A recovery hint only needs to survive termination of this
+        // process. A complete write followed by atomic rename leaves a
+        // coherent record in the kernel cache without forcing the disk to
+        // flush on the startup/UI path. Power loss or a kernel crash may
+        // lose the hint; that is intentionally not a durability promise.
+        let published = file.write_all(&self.bytes()).is_ok() && fs::rename(&temp, &path).is_ok();
         if !published {
             let _ = fs::remove_file(&temp);
             return None;
-        }
-        // Atomic rename is sufficient to protect against partial records;
-        // best-effort directory flush also makes a host reset less ambiguous.
-        if let Ok(dir) = File::open(&self.dir) {
-            let _ = dir.sync_all();
         }
         Some(Guard {
             marker: path,
