@@ -62,6 +62,7 @@ fn cargo_incular(app: &TempDir, arguments: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-incular"))
         .args(arguments)
         .current_dir(app.path())
+        .env_remove("CARGO_TARGET_DIR")
         .output()
         .unwrap();
     let text = if output.status.success() {

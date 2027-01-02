@@ -110,16 +110,17 @@ says so when it asks for it.
 | `cargo incular build` | A directory in `target/incular` with the program and `incular_assets/`; keep them together |
 | `cargo incular build android` | In the APK or app bundle; fonts are mapped from it, not copied |
 | `cargo incular build ios` | In the `.app` bundle |
-| Web | See below |
+| `cargo incular build web` | In the site, in a directory named after their contents, so that a browser never mixes two versions |
+| `cargo incular package` | In the [installer](/docs/api/platform/packaging) and the app it installs |
 
 A program that Cargo built has no files when it is started without Cargo, as
 `./target/release/app`. Start it with `cargo run`, or start the copy that
 `cargo incular build` makes.
 
-An installer can also put `incular_assets/` in `Contents/Resources` of a macOS
-app bundle, or in `share/<program>` beside a Linux `bin`.
-
-For the web, copy the files next to the page and name their directory in it:
+An installer you make yourself can also put `incular_assets/` in
+`Contents/Resources` of a macOS app bundle, or in `share/<program>` beside a
+Linux `bin`. For a page you make without `cargo incular build web`, copy the
+files next to it and name their directory:
 
 ```text
 cargo incular assets --out dist
@@ -129,9 +130,10 @@ cargo incular assets --out dist
 <meta name="incular-assets" content="incular_assets/">
 ```
 
-The app starts when the files under `preload` and its fonts are there. For fonts
-it waits three seconds at most, and uses a family that takes longer once it has
-arrived. The other files load when the app asks for them.
+A web app starts when the files under `preload` and its fonts are there. For
+fonts it waits three seconds at most, and uses a family that takes longer once
+it has arrived. The other files load when the app asks for them. `cargo incular
+hot-run web` reloads the page when a file changes or a new one appears.
 
 Related: [Image providers](/docs/api/content/image-providers),
 [Fonts](/docs/api/content/fonts), [Web](/docs/api/platform/web).

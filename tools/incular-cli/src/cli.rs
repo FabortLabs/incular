@@ -90,7 +90,7 @@ pub enum Command {
     /// the package resolve.
     Info(InfoArgs),
     /// List the files and fonts the app ships with, or copy them for a web
-    /// page.
+    /// page of your own.
     Assets(AssetsArgs),
     /// List the Android devices and emulators, the iOS simulators and the
     /// browser an app can run in.

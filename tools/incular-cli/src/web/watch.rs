@@ -25,8 +25,8 @@ pub struct Inputs {
     /// The directories of the app and its local crates. What a failed build
     /// lacked may appear anywhere in them.
     pub crates: BTreeSet<PathBuf>,
-    /// A directory where every file counts.
-    pub overlay: PathBuf,
+    /// Directories where every file counts.
+    pub whole: BTreeSet<PathBuf>,
     /// Never looked into: Cargo's target directory.
     pub ignored: PathBuf,
 }
@@ -35,36 +35,44 @@ impl Inputs {
     /// Whether [`Self::look`] would find `file`, or miss it.
     fn covers(&self, file: &Path) -> bool {
         self.files.contains(file)
-            || file.starts_with(&self.overlay)
+            || is_in(file, &self.whole)
             || is_in(file, &self.sources)
             || is_in(file, &self.crates)
     }
 
     /// Every file, whether it counts or not, as it is now.
     fn look(&self) -> BTreeMap<PathBuf, Stamp> {
-        // A directory comes before those in it, which it covers.
-        let mut roots: Vec<&Path> = Vec::new();
-        for directory in self.sources.union(&self.crates) {
-            if !roots.iter().any(|root| directory.starts_with(root)) {
-                roots.push(directory);
-            }
-        }
-        let sources = roots.into_iter().flat_map(|root| {
+        let sources = outermost(self.sources.union(&self.crates));
+        let sources = sources.into_iter().flat_map(|root| {
             files(root, |directory| {
                 directory == self.ignored || (directory != root && is_private(directory))
             })
         });
+        let whole = outermost(&self.whole);
+        let whole = whole.into_iter().flat_map(|root| files(root, |_| false));
         self.files
             .iter()
             .cloned()
             .chain(sources)
-            .chain(files(&self.overlay, |_| false))
+            .chain(whole)
             .map(|file| {
                 let stamp = stamp(&file);
                 (file, stamp)
             })
             .collect()
     }
+}
+
+/// Those of `directories`, which are in order, that are not in another of them.
+fn outermost<'a>(directories: impl IntoIterator<Item = &'a PathBuf>) -> Vec<&'a Path> {
+    // A directory comes before those in it.
+    let mut roots: Vec<&Path> = Vec::new();
+    for directory in directories {
+        if !roots.iter().any(|root| directory.starts_with(root)) {
+            roots.push(directory);
+        }
+    }
+    roots
 }
 
 fn is_in(file: &Path, directories: &BTreeSet<PathBuf>) -> bool {
@@ -129,7 +137,7 @@ impl Watch {
             }
             let is_source = file.extension().is_some_and(|extension| extension == "rs");
             changed |= self.inputs.files.contains(file)
-                || file.starts_with(&self.inputs.overlay)
+                || is_in(file, &self.inputs.whole)
                 || self.added.contains(file)
                 || is_source && (self.failed || is_in(file, &self.inputs.sources));
         }

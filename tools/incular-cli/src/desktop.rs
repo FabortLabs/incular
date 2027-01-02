@@ -32,7 +32,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let mut executable = compile(project, profile, &features)?.executable;
+    let mut executable = compile(project, profile, &features, profile == Profile::Dist)?.executable;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(
@@ -72,16 +72,21 @@ pub struct Compiled {
 }
 
 /// Compiles the app. Cargo says where the executable is: a target in its
-/// settings puts it in a directory of its own.
-fn compile(project: &Project, profile: Profile, features: &[String]) -> Result<Compiled> {
+/// settings puts it in a directory of its own. A `packaged` one leaves out the
+/// code that finds the files of an app in development.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: &[String],
+    packaged: bool,
+) -> Result<Compiled> {
     let mut command = cargo(project, "build");
     command
         .args(profile.cargo_args())
         // Warnings and errors still go to the terminal.
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped());
-    if profile == Profile::Dist {
-        // Leaves out the code that finds the files of an app in development.
+    if packaged {
         command.env("INCULAR_PACKAGED", "1");
     }
     add_features(&mut command, features);
@@ -142,7 +147,7 @@ pub(crate) fn compile_for_package(
     if cfg!(target_os = "macos") {
         features.extend(project.permission_features());
     }
-    compile(project, profile, &features)
+    compile(project, profile, &features, true)
 }
 
 /// Puts `executable` and the app's files in one directory, which runs on any
@@ -172,9 +177,7 @@ pub fn bundle(
     dir: &Path,
 ) -> Result<PathBuf> {
     let app = dir.join(format!("{name}.app"));
-    write_bundle(&app, name, executable, info_plist(config, name))?;
-    let resources = app.join("Contents").join("Resources");
-    assets::package(files, &resources, &[AssetManifestFormat::Binary])?;
+    write_bundle(&app, files, name, executable, info_plist(config, name))?;
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
@@ -184,14 +187,22 @@ pub fn bundle(
 }
 
 /// Writes the bundle `app` anew, without a signature.
-pub(crate) fn write_bundle(app: &Path, name: &str, executable: &Path, plist: String) -> Result<()> {
+pub(crate) fn write_bundle(
+    app: &Path,
+    files: &AppFiles,
+    name: &str,
+    executable: &Path,
+    plist: String,
+) -> Result<()> {
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
         std::fs::remove_dir_all(app).with_context(|| format!("cannot clear {}", app.display()))?;
     }
     let contents = app.join("Contents");
     process::copy_if_changed(executable, &contents.join("MacOS").join(name))?;
-    process::write_if_changed(&contents.join("Info.plist"), plist)
+    process::write_if_changed(&contents.join("Info.plist"), plist)?;
+    let resources = contents.join("Resources");
+    assets::package(files, &resources, &[AssetManifestFormat::Binary])
 }
 
 /// The macOS bundle's `Info.plist`.

@@ -39,9 +39,9 @@ as it is.
 WebAssembly module. Any static web server can host the directory. `run` and
 `hot-run` write to other directories, so this one always holds what `build web`
 made last. Ship `--dist`, which is the smallest, and turn on compression in the
-server. The script and the module get a new name
-with every version: let browsers keep them for good, and ask again only for
-`index.html`.
+server. The script and the module get a new name with every version, and so does
+the directory with the [app's files](/docs/api/content/app-files): let browsers
+keep them for good, and ask again only for `index.html`.
 
 ### Test
 
@@ -118,10 +118,11 @@ callbacks.
 | `runner` | Shared by `desktop-host` and `web-host`, so one source runs in both |
 | `default-font` (on by default in `incular-web`) | Bundles Inter Regular and Bold; browsers expose no system fonts |
 
-## The app's files
+#### The app's files
 
 `cargo incular assets --out dist` copies the files and fonts that ship with the
-app into `dist/incular_assets`. The page names the directory, relative to itself:
+app into `dist/incular_assets`. Your page names the directory, relative to
+itself:
 
 ```html
 <meta name="incular-assets" content="incular_assets/">
