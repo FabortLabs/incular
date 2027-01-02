@@ -281,6 +281,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         if (IncularNative.surface === holder) {
             IncularNative.nativeSurfaceChanged(size.width(), size.height(), density)
         } else {
+            IncularNative.setFrameRateHint(0)
             IncularNative.surface = holder
             IncularNative.nativeSurfaceCreated(holder.surface, size.width(), size.height(), density)
         }
@@ -292,6 +293,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
      */
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         if (IncularNative.surface !== holder) return
+        IncularNative.setFrameRateHint(0)
         IncularNative.surface = null
         IncularNative.nativeSurfaceDestroyed()
     }

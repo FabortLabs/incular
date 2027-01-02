@@ -2919,6 +2919,28 @@ impl Application {
             .is_some_and(|record| record.runtime.frame_requested())
     }
 
+    /// Frame work which must not be deferred by an animation cadence cap.
+    #[must_use]
+    pub fn window_has_urgent_frame_work(&self, window_id: WindowId, now: Instant) -> bool {
+        self.registry
+            .borrow()
+            .slots
+            .get(window_id.index() as usize)
+            .filter(|slot| slot.generation == window_id.generation())
+            .and_then(|slot| slot.record.as_ref())
+            .is_some_and(|record| {
+                record.runtime.has_unshown_changes()
+                    || record.warm_up_requested
+                    || incular_animation::scheduler::has_forced_frame_request()
+                    || incular_animation::scheduler::has_ready_scheduled_task()
+                    || record
+                        .runtime
+                        .next_frame_deadline()
+                        .is_some_and(|at| at <= now)
+            })
+            || self.simulation_capture_pending(window_id)
+    }
+
     /// Configures optional touch sampling for this window. A zero or
     /// omitted lookbehind disables sampling and flushes pending input.
     pub fn set_window_touch_resampling_delay(
@@ -3855,6 +3877,7 @@ impl Application {
                             WindowOperation::SetCursorGrab(_)
                             | WindowOperation::SetCursorVisible(_)
                             | WindowOperation::SetCursorPosition(_) => {}
+                            WindowOperation::SetFrameRate(_) => {}
                             WindowOperation::SetContentSensitivity(sensitivity) => {
                                 let scoped = record.runtime.tree().calculated_content_sensitivity();
                                 if record.manages_content_sensitivity() {
