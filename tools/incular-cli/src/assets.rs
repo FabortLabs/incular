@@ -10,8 +10,14 @@ use std::{collections::HashSet, fs, path::Path};
 
 /// Finds the files the app ships with.
 pub fn collect(project: &Project) -> Result<AppFiles> {
-    AppFiles::collect(&project.dir, &project.config.assets, &project.config.fonts)
-        .with_context(|| format!("in {}", project.dir.join(FILE_NAME).display()))
+    let files = AppFiles::collect(&project.dir, &project.config.assets, &project.config.fonts)
+        .with_context(|| format!("in {}", project.dir.join(FILE_NAME).display()))?;
+    if !project.build_environment_files().is_empty() {
+        for key in files.keys() {
+            project.check_asset(&files.path(key))?;
+        }
+    }
+    Ok(files)
 }
 
 /// Makes `directory/incular_assets` hold the app's files and nothing else,

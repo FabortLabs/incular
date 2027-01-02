@@ -326,6 +326,77 @@ The generated projects live under `target/incular/<binary>/{android,ios,web,desk
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
+### Build flavors and build-only variables
+
+Keep production settings in the base `Incular.toml`, then override only the
+differences in a named flavor:
+
+```toml
+[app]
+name = "Notes"
+id = "com.example.notes"
+version = "1.2"
+build = 7
+
+[flavors.staging.app]
+name = "Notes Staging"
+id = "com.example.notes.staging"
+build = 11
+
+[flavors.staging.web]
+base = "/staging/"
+```
+
+```sh
+cargo incular run android --flavor staging
+cargo incular build web --flavor staging --build-number 42
+cargo incular package --flavor staging --env-file local-build.env
+cargo incular info --flavor staging
+```
+
+Tables merge recursively, arrays and scalar values replace the base value.
+No flavor is implicit. Names are lowercase, begin with a letter, use letters,
+digits, underscores or hyphens (1–48 characters; Windows device names are
+reserved). Select a different app ID in each flavor when installed variants
+should coexist. Paths are still relative to the same app's config.
+`--build-number` overrides `INCULAR_BUILD_NUMBER`, then the flavor, then the
+base. `INCULAR_BUILD_NAME` overrides the resolved version as before. Both
+the real app package and `app_build_version!()` receive that resolved version.
+
+Flavor builds use their own Cargo target and build directory:
+`<target>/incular-flavors/<flavor>/`, with generated projects and installers
+under its `incular/<binary>/`. The base build is untouched; separate dependency
+caches can increase disk use. Use `cargo incular clean --flavor staging` to
+remove that flavor's generated projects, not Rust's cached build artifacts.
+Flavor desktop runs use the resolved packaged asset list (not the base
+source asset loader). Web hot-run watches the selected env files; desktop
+hot-run using the external dx tool cannot guarantee isolated assets or
+build-only variables and reports an error for those options. Use normal
+build/run instead. The ordinary `cargo incular test` remains a Cargo test
+command, not a named app-flavor build.
+
+Optional `--env KEY=VALUE` and repeatable `--env-file FILE` supply literal
+variables to the app compiler/build scripts. Read files relative to where
+you invoke the CLI, even with `--app`. Each UTF-8 file is at most 1 MiB;
+the combined input is at most 1 MiB and 256 variables. Blank/comment lines
+are ignored; split at the first equals sign, retain the value verbatim
+(including spaces, quotes, `=` and `#`), no shell expansion or execution.
+Keys are ASCII identifiers. Duplicate names within the supplied files
+or within CLI entries are errors (case-insensitive on every OS); CLI
+entries deliberately override a file's key. Compiler and CLI control
+variables such as `CARGO_*`, `RUST*`, `INCULAR_*` and `PATH` are reserved.
+The process environment itself retains the existing behavior.
+
+The CLI does not write these values to app config, manifests or web assets,
+and does not forward them into a normal app launch. It rejects explicitly
+supplied env files (including exact copies and aliases) among the app's
+assets/fonts and platform resource overlays. Keep env files outside those
+directories and out of source control. Do not pass secrets at the command
+line, where the OS may expose them to other processes. Build scripts and app
+source are trusted code: they can deliberately print values or embed them
+into compiled binaries or browser code. Never treat client-side data as a
+secret; use build variables only for their intended build-time purpose.
+
 ### App icon and launch branding
 
 Set one image in `Incular.toml`:

@@ -230,6 +230,7 @@ fn write_site(
     for file in watch::files(&overlay, |_| false) {
         // A link to a directory is neither.
         if file.is_file() {
+            project.check_asset(&file)?;
             let name = file.strip_prefix(&overlay).expect("found under it");
             process::copy_if_changed(&file, &staging.join(name))?;
         }
@@ -394,7 +395,7 @@ fn inputs(project: &Project) -> Inputs {
         // Relative names are relative to where Cargo ran.
         .map(|file| project.dir.join(file))
         // Build scripts write theirs during the build.
-        .filter(|file| !file.starts_with(&project.target_dir))
+        .filter(|file| !file.starts_with(project.all_target_dir()))
         .chain([project.main_source().to_path_buf()])
         .collect();
     let directories: BTreeSet<PathBuf> = files
@@ -412,6 +413,7 @@ fn inputs(project: &Project) -> Inputs {
     files.extend(manifests);
     files.insert(project.manifest.clone());
     files.insert(project.dir.join(crate::config::FILE_NAME));
+    files.extend(project.build_environment_files().iter().cloned());
     let mut whole = BTreeSet::from([overlay(project), project.dir.join("assets")]);
     let included = project.config.assets.include.iter().flatten();
     let included = included.map(|path| project.dir.join(path));
@@ -429,7 +431,7 @@ fn inputs(project: &Project) -> Inputs {
         sources: directories,
         crates: project.local_crates(),
         whole,
-        ignored: project.target_dir.clone(),
+        ignored: project.all_target_dir().to_path_buf(),
     }
 }
 
