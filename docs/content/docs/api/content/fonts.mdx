@@ -92,6 +92,9 @@ above.
 Related: [`TextStyle`](/docs/api/content/text-style),
 [`TextDecoration`](/docs/api/content/text-decoration).
 
+To ship a font with the app, list it under `[fonts]` in `Incular.toml`; see
+[Files & Fonts](/docs/api/content/app-files).
+
 For a bundled font with a package-specific name, use
 `FontFamily::packaged("my-package", "Body")`. Register its bytes with
 `incular::text::register_application_font_as(family.name(), bytes)` before

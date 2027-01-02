@@ -45,7 +45,8 @@ fn main() {
 ```
 
 [`ListenerCallbacks`](/docs/api/input/raw-input) holds all six `Option<Rc<dyn Fn(RawPointerEvent)>>`
-plus trackpad.
+plus trackpad. `RawPointerEvent::modifiers` holds the Shift, Ctrl, Alt and Command
+keys that were down, for a Shift+click or a Ctrl+drag.
 
 ### Pen input
 

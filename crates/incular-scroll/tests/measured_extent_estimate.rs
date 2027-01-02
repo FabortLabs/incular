@@ -513,3 +513,87 @@ fn inserting_more_than_a_chunk_inside_one_keeps_the_rows_after_it_in_order() {
         assert_eq!(index.total_extent(), edge);
     }
 }
+
+/// Edits in a fixed pseudorandom order against a plain list of rows. Most rows
+/// are never measured, as in a feed whose start the reader looks at.
+#[test]
+fn repeated_prepends_and_edits_match_a_plain_list() {
+    let mut random = 7_u32;
+    let mut below = |limit: usize| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (random >> 8) as usize % limit
+    };
+    // Whole chunks of rows that nobody measured are shared, also between
+    // indexes: an edit of one must not show in the other.
+    let untouched = MeasuredExtentIndex::new(2_048, 24.);
+    let index = MeasuredExtentIndex::new(2_048, 24.);
+    let mut rows = vec![None; 2_048];
+    for step in 0..600 {
+        match below(8) {
+            0..4 => {
+                index.insert(0, 1);
+                rows.insert(0, None);
+            }
+            4 => {
+                let (at, count) = (below(rows.len()), 1 + below(300));
+                index.insert(at, count);
+                rows.splice(at..at, vec![None; count]);
+            }
+            5 => {
+                let start = below(rows.len());
+                let end = (start + 1 + below(300)).min(rows.len());
+                index.remove(start..end);
+                rows.drain(start..end);
+            }
+            6 => {
+                let (from, to) = (below(rows.len()), below(rows.len()));
+                assert_eq!(index.move_item(from, to), from != to);
+                let moved = rows.remove(from);
+                rows.insert(to, moved);
+            }
+            _ => {
+                let at = below(rows.len());
+                index.invalidate_extent(at);
+                rows[at] = None;
+            }
+        }
+        for row in 0..12.min(rows.len()) {
+            let extent = 20. + ((row + step) % 9) as f32 * 0.25;
+            index.set_measured_extent(row, extent);
+            rows[row] = Some(extent);
+        }
+        assert_eq!(index.len(), rows.len());
+        assert_eq!(index.measured_count(), rows.iter().flatten().count());
+        let mut edge = 0_f64;
+        for (row, &extent) in rows.iter().enumerate() {
+            assert_eq!(index.measured_extent(row), extent);
+            if row % 37 == 0 {
+                assert_eq!(index.offset_for_index(row), edge as f32);
+                assert_eq!(index.index_at_offset(edge as f32 + 1.), Some(row));
+            }
+            edge += f64::from(extent.unwrap_or(24.));
+        }
+        assert_eq!(index.total_extent(), edge as f32);
+    }
+    assert_eq!(untouched.measured_count(), 0);
+    assert_eq!(untouched.total_extent(), 2_048. * 24.);
+}
+
+#[test]
+fn rows_nobody_measured_take_little_memory() {
+    use incular_tests::alloc::LIVE;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    const ROWS: isize = 1_000_000;
+    let before = LIVE.load(Relaxed);
+    let index = MeasuredExtentIndex::new(ROWS as usize, 24.);
+    let unmeasured = LIVE.load(Relaxed) - before;
+    // One slot per row took four bytes.
+    assert!(unmeasured < ROWS / 2, "{unmeasured} bytes");
+    for row in 500_000..500_020 {
+        index.set_measured_extent(row, 30.);
+    }
+    let measured = LIVE.load(Relaxed) - before - unmeasured;
+    assert!(measured < 4_096, "{measured} bytes for twenty rows");
+    assert_eq!(index.offset_for_index(500_020), 500_000. * 24. + 600.);
+}

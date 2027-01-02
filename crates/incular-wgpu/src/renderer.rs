@@ -42,6 +42,8 @@ use picture_cache::PictureBatches;
 mod rendering;
 mod resource_prefetch;
 mod resources;
+#[cfg(not(incular_d3d11))]
+mod scroll_reuse;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 mod shader_warm_up;
 mod slots;
