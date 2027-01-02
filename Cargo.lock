@@ -2810,12 +2810,20 @@ dependencies = [
  "incular-assets",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "jpeg-decoder",
+ "js-sys",
  "lru",
  "png",
+ "sha2",
  "smart-default",
  "thiserror 2.0.20",
  "tokio",
+ "ureq",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

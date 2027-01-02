@@ -1184,6 +1184,8 @@ mod mouse_region_enter_order;
 mod navigation_platform_scopes;
 #[path = "navigation_scopes.rs"]
 mod navigation_scopes;
+#[path = "network_image.rs"]
+mod network_image;
 #[path = "neutral_defaults.rs"]
 mod neutral_defaults;
 #[path = "notification_retention.rs"]

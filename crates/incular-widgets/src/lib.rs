@@ -399,11 +399,11 @@ pub use incular_image::{
     ImageResizeOptions, ImageStream, ImageStreamCompleter, MemoryImage, ResizeImage,
     ResizeImageKey, ResizeImagePolicy,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use incular_image::{
-    NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader, NetworkImageRequest,
-    NetworkImageResponse,
+    NetworkImage, NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
 pub use incular_layout::position_dependent_box;
 pub use incular_platform::autofill::AutofillContextAction;
 pub use incular_platform::{
