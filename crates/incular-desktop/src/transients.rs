@@ -1,6 +1,7 @@
 //! Native transient presentation hosts for the shared desktop event loop.
 
 use crate::DesktopPlatformServices;
+use crate::content_protection::ContentProtection;
 use crate::input::WindowInputState;
 use crate::pointer::{NativeCursorCoordinator, PointerDeviceRegistry};
 use crate::transient_input::offset_transient_platform_event;
@@ -70,6 +71,7 @@ pub(super) struct NativeTransientState {
     requested_position: Option<PhysicalPosition<i32>>,
     visible: bool,
     occluded: bool,
+    pub(crate) protection: ContentProtection,
     /// The renderer also owns this window through its surface target. Keeping
     /// the host reference last preserves renderer-before-window teardown.
     window: Arc<Window>,
@@ -85,6 +87,10 @@ impl NativeTransientState {
         now: incular_core::time::Instant,
     ) -> (bool, Option<incular_core::time::Instant>) {
         self.retry.poll(now, true)
+    }
+
+    pub(crate) const fn owner(&self) -> IncularWindowId {
+        self.key.owner
     }
 
     /// Dispatches an owed paced retry redraw.
@@ -406,7 +412,10 @@ impl TransientContext<'_> {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                incular_core::console_error!("Incular transient window error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient window error: {error}"),
+                );
                 return false;
             }
         };
@@ -436,16 +445,18 @@ impl TransientContext<'_> {
             )) {
                 Ok(renderer) => (renderer, true),
                 Err(error) => {
-                    incular_core::console_error!(
-                        "Incular transient renderer initialization failed: {error}"
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-desktop",
+                        format!("Incular transient renderer initialization failed: {error}"),
                     );
                     self.track_native_window_drop(native_id);
                     return false;
                 }
             },
             Err(error) => {
-                incular_core::console_error!(
-                    "Incular transient renderer initialization failed: {error}"
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient renderer initialization failed: {error}"),
                 );
                 self.track_native_window_drop(native_id);
                 return false;
@@ -455,11 +466,25 @@ impl TransientContext<'_> {
             self.track_native_window_drop(native_id);
             return false;
         };
+        let mut protection =
+            ContentProtection::new(self.platform_services.content_sensitivity_backend(&window));
+        let of_owner = parent.protection.applied();
+        if of_owner != protection.applied()
+            && let Err(error) = protection.settle(of_owner)
+        {
+            // Inside the window it stays hidden.
+            incular_core::console_error!("Incular transient protection failed: {error}");
+            self.track_native_window_drop(native_id);
+            return false;
+        }
         if let Err(error) =
             self.platform_services
                 .attach_transient(system, &parent.window, &window, snapshot.role)
         {
-            incular_core::console_error!("Incular transient attachment failed: {error}");
+            incular_core::FlutterError::report_unhandled(
+                "incular-desktop",
+                format!("Incular transient attachment failed: {error}"),
+            );
             self.track_native_window_drop(native_id);
             return false;
         }
@@ -484,6 +509,7 @@ impl TransientContext<'_> {
                 requested_position: Some(position),
                 visible: false,
                 occluded: false,
+                protection,
             },
         );
         true
@@ -646,7 +672,10 @@ impl TransientContext<'_> {
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             Err(error) => {
-                incular_core::console_error!("Incular transient renderer error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient renderer error: {error}"),
+                );
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
         };
@@ -655,7 +684,10 @@ impl TransientContext<'_> {
                 self.platform_services
                     .show_transient(system, &state.window, state.snapshot.role)
             {
-                incular_core::console_error!("Incular transient show failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular transient show failed: {error}"),
+                );
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             state.visible = true;
@@ -709,8 +741,9 @@ impl TransientContext<'_> {
                             ) {
                                 Ok(()) => state.visible = true,
                                 Err(error) => {
-                                    incular_core::console_error!(
-                                        "Incular transient show failed: {error}"
+                                    incular_core::FlutterError::report_unhandled(
+                                        "incular-desktop",
+                                        format!("Incular transient show failed: {error}"),
                                     );
                                     failed = Some((
                                         state.key,
@@ -732,7 +765,10 @@ impl TransientContext<'_> {
                         ));
                     }
                     Err(error) => {
-                        incular_core::console_error!("Incular transient renderer error: {error}");
+                        incular_core::FlutterError::report_unhandled(
+                            "incular-desktop",
+                            format!("Incular transient renderer error: {error}"),
+                        );
                         failed = Some((
                             state.key,
                             state.snapshot.role,

@@ -27,6 +27,9 @@ use super::*;
 use crate::render_passes::EffectFootprint;
 use incular_core::fast_hash::{FastHashSet, FastHasher};
 
+mod index;
+use index::{Contributor, SourceIndex};
+
 /// Device pixels added around a draw's computed bounds: the analytic edge
 /// ramp of a rounded rectangle and float rounding both stay inside it.
 const BOUNDS_PAD: f32 = 3.;
@@ -74,12 +77,45 @@ impl WgpuRenderer {
         height: u32,
         clear: wgpu::Color,
     ) -> Vec<BackdropPlan> {
-        if !batches
-            .iter()
-            .any(|batch| matches!(batch, DrawBatch::Backdrop { .. }))
-        {
+        self.plan_backdrops_inner(batches, scale, width, height, clear, true)
+    }
+
+    fn plan_backdrops_inner(
+        &self,
+        batches: &[DrawBatch],
+        scale: f32,
+        width: u32,
+        height: u32,
+        clear: wgpu::Color,
+        allow_index: bool,
+    ) -> Vec<BackdropPlan> {
+        let mut readers = 0;
+        let mut last_reader = 0;
+        for (i, b) in batches.iter().enumerate() {
+            if matches!(b, DrawBatch::Backdrop { .. }) {
+                readers += 1;
+                last_reader = i;
+            }
+        }
+        if readers == 0 {
             return Vec::new();
         }
+        let source_index = allow_index
+            .then(|| SourceIndex::build(&batches[..last_reader], scale, width, height, readers))
+            .flatten();
+        let mut candidates = Vec::new();
+        // Isolated groups are few: retain their original prefix ordinals
+        // once instead of re-scanning every source batch for every reader.
+        let source_groups: Vec<_> = batches[..last_reader]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match b {
+                DrawBatch::Backdrop {
+                    group: Some(group), ..
+                } => Some((i, &group.bounds)),
+                _ => None,
+            })
+            .collect();
         let glyph_generations = self.glyph_page_generations(batches);
         // Soft clip indices are local to this lowering. Include the table
         // once by digest for draws using it: identical scissors can hide
@@ -161,15 +197,20 @@ impl WgpuRenderer {
                 signatures: &signatures,
                 glyph_generations: &glyph_generations,
             };
-            let space = self.collect_footprint(&mut hasher, &batches[..end], &source, &mut draws);
+            let selected = source_index
+                .as_ref()
+                .is_some_and(|index| index.candidates(region.input, end, &mut candidates))
+                .then_some(candidates.as_slice());
+            let space =
+                self.collect_footprint(&mut hasher, &batches[..end], &source, &mut draws, selected);
             let signature = hasher.finish();
             // Isolated backdrop groups repaint their texture during execution.
             // A later reader must not reuse a signature computed from its
             // previous-frame texture revision.
-            let reads_source_group = batches[..end].iter().any(|earlier| {
-                matches!(earlier, DrawBatch::Backdrop { group: Some(group), .. }
-                    if group.bounds.touches(region.input))
-            });
+            let reads_source_group = source_groups
+                .iter()
+                .take_while(|(i, _)| *i < end)
+                .any(|(_, bounds)| bounds.touches(region.input));
             let reuse = !reads_source_group
                 && self.effect_cache.get(layer).is_some_and(|entry| {
                     entry.backdrop_signature == Some(signature)
@@ -267,7 +308,7 @@ impl WgpuRenderer {
             glyph_generations: &self.glyph_page_generations(batches),
         };
         let mut draws = Vec::new();
-        self.collect_footprint(&mut hash, batches, &source, &mut draws)
+        self.collect_footprint(&mut hash, batches, &source, &mut draws, None)
             .map(|space| EffectFootprint::new(space, &draws))
     }
 
@@ -280,20 +321,36 @@ impl WgpuRenderer {
         batches: &[DrawBatch],
         source: &BackdropSource<'_>,
         draws: &mut Vec<(u64, PixelRect)>,
+        selected: Option<&[Contributor]>,
     ) -> Option<u64> {
         let space = hash.finish();
         draws.clear();
         let mut fits = true;
-        for batch in batches {
-            self.hash_backdrop_source(batch, source, |signature, bounds| {
-                signature.hash(hash);
-                // Stop retaining individual stamps for very large pictures.
-                // Their complete signature still drives whole-panel reuse.
-                fits &= draws.len() < 4096;
-                if fits {
-                    draws.push((signature, bounds));
-                }
-            });
+        let mut record = |signature: u64, bounds| {
+            signature.hash(hash);
+            // Stop retaining individual stamps for very large pictures.
+            // Their complete signature still drives whole-panel reuse.
+            fits &= draws.len() < 4096;
+            if fits {
+                draws.push((signature, bounds));
+            }
+        };
+        if let Some(mut selected) = selected {
+            while let Some(first) = selected.first().copied() {
+                let n = selected.partition_point(|c| c.batch == first.batch);
+                let (group, rest) = selected.split_at(n);
+                self.hash_backdrop_source(
+                    &batches[first.batch as usize],
+                    source,
+                    (!first.whole()).then_some(group),
+                    &mut record,
+                );
+                selected = rest;
+            }
+        } else {
+            for batch in batches {
+                self.hash_backdrop_source(batch, source, None, &mut record);
+            }
         }
         fits.then_some(space)
     }
@@ -302,6 +359,7 @@ impl WgpuRenderer {
         &self,
         batch: &DrawBatch,
         source: &BackdropSource<'_>,
+        rects: Option<&[Contributor]>,
         mut record: impl FnMut(u64, PixelRect),
     ) {
         let hasher = &mut FastHasher::default();
@@ -363,24 +421,38 @@ impl WgpuRenderer {
                 clip, instances, ..
             } if visible(*clip) => {
                 let mut header = batch_header(0, *clip);
-                for instance in instances {
-                    let rect = instance.rect;
-                    let bounds = [
-                        rect.origin.x * source.scale,
-                        rect.origin.y * source.scale,
-                        (rect.origin.x + rect.size.width) * source.scale,
-                        (rect.origin.y + rect.size.height) * source.scale,
-                    ];
-                    if bounds_touch(bounds, region) {
-                        header.write(hasher);
-                        let mut draw = hasher.clone();
-                        draw.write(bytemuck::bytes_of(&logical_instance(
-                            *instance,
-                            source.width as f32,
-                            source.height as f32,
-                            source.scale,
-                        )));
-                        emit(&draw, *clip, Some(bounds));
+                // Keep the old streaming iterator for dense/small fallback:
+                // no selection branch or bounds-check index per rectangle.
+                macro_rules! hash_rectangle {
+                    ($instance:expr) => {{
+                        let instance = $instance;
+                        let rect = instance.rect;
+                        let bounds = [
+                            rect.origin.x * source.scale,
+                            rect.origin.y * source.scale,
+                            (rect.origin.x + rect.size.width) * source.scale,
+                            (rect.origin.y + rect.size.height) * source.scale,
+                        ];
+                        if bounds_touch(bounds, region) {
+                            header.write(hasher);
+                            let mut draw = hasher.clone();
+                            draw.write(bytemuck::bytes_of(&logical_instance(
+                                *instance,
+                                source.width as f32,
+                                source.height as f32,
+                                source.scale,
+                            )));
+                            emit(&draw, *clip, Some(bounds));
+                        }
+                    }};
+                }
+                if let Some(rects) = rects {
+                    for key in rects {
+                        hash_rectangle!(&instances[key.instance()]);
+                    }
+                } else {
+                    for instance in instances {
+                        hash_rectangle!(instance);
                     }
                 }
             }
@@ -806,7 +878,7 @@ impl EffectFootprint {
 
     /// Compare the last successfully filtered input, not the last scene
     /// submitted by the UI. Include old pixels for moves and removals.
-    pub(super) fn damage(&self, previous: &Self) -> Option<PixelRect> {
+    pub(super) fn damage(&self, previous: &Self) -> Option<super::effect_damage::DamageRegions> {
         if self.space != previous.space {
             return None;
         }
@@ -826,12 +898,12 @@ impl EffectFootprint {
                     return None;
                 }
             }
-            return a
-                .iter()
-                .zip(b)
-                .filter(|(a, b)| a != b)
-                .map(|(a, b)| a.1.union(b.1))
-                .reduce(PixelRect::union);
+            return super::effect_damage::DamageRegions::collect(
+                a.iter()
+                    .zip(b)
+                    .filter(|(a, b)| a != b)
+                    .flat_map(|(a, b)| [a.1, b.1]),
+            );
         }
         let prefix = a.iter().zip(b).take_while(|(a, b)| a == b).count();
         let (a, b) = (&a[prefix..], &b[prefix..]);
@@ -841,10 +913,15 @@ impl EffectFootprint {
             .zip(b.iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        a[..a.len() - suffix]
-            .iter()
-            .chain(&b[..b.len() - suffix])
-            .map(|item| item.1)
-            .reduce(PixelRect::union)
+        super::effect_damage::DamageRegions::collect(
+            a[..a.len() - suffix]
+                .iter()
+                .chain(&b[..b.len() - suffix])
+                .map(|item| item.1),
+        )
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/backdrop_index_cost.rs"]
+mod tests;

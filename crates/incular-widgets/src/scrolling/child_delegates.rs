@@ -1,7 +1,7 @@
 //! Flutter's `SliverChildDelegate`s (`widgets/scroll_delegate.dart`): how a
 //! lazy sliver gets its children and what each child is wrapped in.
 
-use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use crate::{IndexedSemantics, RepaintBoundary, Widget, tree::Key};
 
@@ -245,11 +245,38 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
     }
 }
 
+/// The places of the keys among the first `scanned` children. Like Flutter,
+/// a lookup reads on only up to the child it is for.
+#[derive(Default)]
+struct KeyIndices {
+    found: HashMap<Key, usize>,
+    scanned: usize,
+}
+
+impl KeyIndices {
+    fn find(&mut self, children: &[Widget], key: &Key) -> Option<usize> {
+        if let Some(&index) = self.found.get(key) {
+            return Some(index);
+        }
+        for (index, child) in children.iter().enumerate().skip(self.scanned) {
+            self.scanned = index + 1;
+            if let Some(next) = child.key() {
+                // Of children that wrongly share a key, the first has it.
+                self.found.entry(next.clone()).or_insert(index);
+                if next == key {
+                    return Some(index);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Flutter's `SliverChildListDelegate`: an explicit list of children.
 #[derive(Clone)]
 pub struct SliverChildListDelegate {
     children: Rc<[Widget]>,
-    key_indices: Rc<OnceCell<HashMap<Key, usize>>>,
+    key_indices: Rc<RefCell<KeyIndices>>,
     wrapping: ChildWrapping,
 }
 
@@ -258,7 +285,7 @@ impl SliverChildListDelegate {
     pub fn new(children: impl IntoIterator<Item = Widget>) -> Self {
         Self {
             children: children.into_iter().collect(),
-            key_indices: Rc::new(OnceCell::new()),
+            key_indices: Rc::default(),
             wrapping: ChildWrapping::default(),
         }
     }
@@ -278,16 +305,7 @@ impl SliverChildDelegate for SliverChildListDelegate {
     }
 
     fn find_index_by_key(&self, key: &Key) -> Option<usize> {
-        self.key_indices
-            .get_or_init(|| {
-                self.children
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, child)| Some((child.key()?.clone(), index)))
-                    .collect()
-            })
-            .get(key)
-            .copied()
+        self.key_indices.borrow_mut().find(&self.children, key)
     }
 
     fn has_explicit_children(&self) -> bool {

@@ -317,6 +317,33 @@ impl NetworkImageRequest {
         f64::from_bits(self.scale_bits)
     }
 
+    fn get_observed(
+        &self,
+        client: &dyn NetworkImageHttpClient,
+    ) -> Result<NetworkImageResponse, ImageError> {
+        let mut trace = incular_core::http_diagnostics::HttpTrace::begin_adapter(
+            "GET",
+            &self.uri,
+            self.headers.iter().flatten().map(|(name, _)| name.as_str()),
+        );
+        if !trace.is_recording() {
+            return client.get(self);
+        }
+        let mut response = match client.get(self) {
+            Ok(response) => response,
+            Err(error) => {
+                trace.finish(false);
+                return Err(error);
+            }
+        };
+        trace.response(response.status, []);
+        response.body = Box::new(ObservedBody {
+            body: response.body,
+            trace: Some(trace),
+        });
+        Ok(response)
+    }
+
     /// Reads a response using the chosen blocking client. Hosts should call
     /// this on their I/O executor, not their UI thread. A status other than
     /// 200 is drained and released before the typed error is returned.
@@ -420,7 +447,7 @@ impl NetworkImageRequest {
         limits: Limits,
         mut progress: impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
     ) -> Result<ImageHandle, ImageError> {
-        let mut response = client.get(self)?;
+        let mut response = self.get_observed(client)?;
         loop {
             let settle = response.settle.take();
             let error = match self.receive(response, resize, limits, &mut progress) {
@@ -576,5 +603,30 @@ impl NetworkImageResponse {
             body: Box::new(body),
             settle: None,
         }
+    }
+}
+
+/// Record actual bytes consumed, not an advertised Content-Length. An early
+/// body drop is a cancellation, a failed iterator is a transport failure.
+struct ObservedBody {
+    body: Box<dyn Iterator<Item = Result<Vec<u8>, ImageError>> + Send>,
+    trace: Option<incular_core::http_diagnostics::HttpTrace>,
+}
+
+impl Iterator for ObservedBody {
+    type Item = Result<Vec<u8>, ImageError>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let next = self.body.next();
+        if let Some(trace) = &mut self.trace {
+            match &next {
+                Some(Ok(chunk)) => trace.received(chunk.len() as u64),
+                _ => {
+                    if let Some(trace) = self.trace.take() {
+                        trace.finish(next.is_none());
+                    }
+                }
+            }
+        }
+        next
     }
 }

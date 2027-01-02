@@ -293,6 +293,24 @@ pub trait RenderSliver {
     #[doc(hidden)]
     fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
 
+    /// The scroll extents of a sliver's items by index, for slivers that an
+    /// [`ItemScrollController`](incular_scroll::ItemScrollController) can
+    /// address.
+    #[doc(hidden)]
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        None
+    }
+
+    /// Visits the slivers below this one that an `ItemScrollController`
+    /// drives. Wrappers and groups forward it.
+    #[doc(hidden)]
+    fn visit_item_slivers(
+        &self,
+        _place: super::ItemSliverPlace,
+        _visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+    }
+
     /// Whether mounted children are inserted backwards before a retained
     /// leading child, independently of the final layout order.
     #[doc(hidden)]
@@ -434,8 +452,8 @@ pub trait RenderSliver {
         false
     }
 
-    /// Receives the ambient reduced-motion policy. The owning viewport pushes
-    /// it before ticking; wrappers forward it to their inner sliver. The
+    /// Receives whether the environment disables animations. The owning viewport
+    /// pushes it before ticking; wrappers forward it to their inner sliver. The
     /// default ignores it so slivers without motion policy keep existing
     /// behavior exactly.
     fn set_reduced_motion(&mut self, _reduced: bool) {}
@@ -572,6 +590,15 @@ pub(crate) trait SliverViewportDelegate {
     /// Regular grid paths, identities and packing widths in scope-path order.
     fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
 
+    /// Visits the slivers an `ItemScrollController` drives, with what the
+    /// viewport of extent `viewport` adds to their place.
+    fn visit_item_slivers(
+        &self,
+        _viewport: f32,
+        _visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+    }
+
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         false
     }
@@ -677,7 +704,7 @@ pub(crate) trait SliverViewportDelegate {
         false
     }
 
-    /// Pushes the ambient reduced-motion policy toward snap-capable
+    /// Pushes whether the environment disables animations toward snap-capable
     /// descendants. The default ignores it; sequence delegates override it to
     /// reach headers nested behind transparent wrappers.
     fn set_reduced_motion(&self, _reduced: bool) {}

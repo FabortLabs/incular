@@ -6,7 +6,7 @@ use crate::{
 use accesskit_winit::Adapter as AccessKitAdapter;
 use incular_accessibility::{AccessKitProjection, MobileAccessibilityProjection};
 use incular_host::HostSurface;
-use incular_platform::{NoopContentSensitivityBackend, WindowId};
+use incular_platform::WindowId;
 use incular_runtime::{Application, SemanticsHandle};
 use std::sync::Arc;
 use winit::window::Window;
@@ -54,6 +54,9 @@ pub(crate) struct NativeWindowState {
     /// a move, a resize or a change of the displays asks again.
     pub(crate) transient_bounds_published: bool,
     pub(crate) surface: HostSurface,
+    /// When this window, out of sight, gives back its GPU caches.
+    pub(crate) hidden_trim: incular_host::HiddenTrim,
+    pub(crate) frame_pacer: incular_host::FramePacer,
     /// The error of the last frame, when it failed; it is reported once.
     pub(crate) last_frame_error: Option<String>,
     /// With `background_color`, what the next renderer needs to know if this
@@ -68,7 +71,7 @@ pub(crate) struct NativeWindowState {
     pub(crate) environment: DesktopEnvironmentProvider,
     pub(crate) external_file_drag: ExternalFileDragState,
     pub(crate) accessibility: NativeAccessibilityState,
-    pub(crate) content_sensitivity: NoopContentSensitivityBackend,
+    pub(crate) protection: crate::content_protection::ContentProtection,
     /// Runtime stats of frames queued on the compositor thread, oldest
     /// first, recorded to DevTools as each one settles.
     #[cfg(feature = "devtools")]

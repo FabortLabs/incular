@@ -6,6 +6,7 @@ use incular_cli::{
     desktop,
     ios::{self, Destination},
     project::{AndroidPlugin, AndroidService, Profile},
+    shortcuts,
 };
 use std::{
     collections::BTreeSet,
@@ -113,6 +114,7 @@ fn gradle_project_uses_the_config() {
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
+    assert!(app.contains("assets.srcDirs(\"assets\")"), "{app}");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }
@@ -411,8 +413,9 @@ fn permission<'a>(manifest: &'a str, name: &str) -> &'a str {
 #[test]
 fn an_app_that_declares_nothing_asks_for_nothing() {
     let manifest = manifest("");
-    assert_eq!(manifest.matches("<uses-permission").count(), 1);
+    assert_eq!(manifest.matches("<uses-permission").count(), 2);
     assert_eq!(permission(&manifest, "INTERNET"), "");
+    assert_eq!(permission(&manifest, "ACCESS_NETWORK_STATE"), "");
     assert!(!manifest.contains("uses-feature"), "{manifest}");
     assert!(!manifest.contains("BROWSABLE"), "{manifest}");
     let config = config(APP);
@@ -600,6 +603,68 @@ fn links_reach_apple_and_linux() {
     assert!(entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"));
 }
 
+const SHORTCUTS: &str = "[[shortcuts]]\ntitle = \"New \\\"note\\\" & more\"\nlink = \"notes://new?a=1&b=100%25\"\n\
+                         [[shortcuts]]\ntitle = \"@home's\"\nlink = \"notes-beta:home\"\n";
+
+#[test]
+fn shortcuts_reach_every_system() {
+    let config = config(&format!("{APP}{LINKS}{SHORTCUTS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let activity =
+        "android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\"";
+    assert!(file(&files, MANIFEST).contains(activity));
+    let list = file(&files, "app/src/main/res/xml/incular_shortcuts.xml");
+    assert!(
+        list.contains("android:data=\"notes://new?a=1&amp;b=100%25\" />"),
+        "{list}"
+    );
+    assert!(list.contains("android:targetPackage=\"com.example.app\""));
+    let strings = file(&files, "app/src/main/res/values/incular_shortcuts.xml");
+    assert!(
+        strings.contains(">&quot;New \\&quot;note\\&quot; &amp; more&quot;</string>"),
+        "{strings}"
+    );
+    assert!(
+        strings.contains(">&quot;@home\\&apos;s&quot;</string>"),
+        "{strings}"
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>UIApplicationShortcutItemType</key><string>notes-beta:home</string>\
+         <key>UIApplicationShortcutItemTitle</key><string>@home&apos;s</string></dict></array>"
+    ));
+    let entry = desktop::desktop_entry(&config, Path::new("/a b"), "a");
+    assert!(entry.contains("\nActions=shortcut0;shortcut1;\n"));
+    assert!(
+        entry.ends_with(
+            "\n[Desktop Action shortcut0]\nName=New \"note\" & more\n\
+             Exec=\"/a b\" \"notes://new?a=1&b=100%%25\"\n\
+             \n[Desktop Action shortcut1]\nName=@home's\nExec=\"/a b\" \"notes-beta:home\"\n"
+        ),
+        "{entry}"
+    );
+    assert_eq!(
+        shortcuts::shortcuts_variable(&config).as_deref(),
+        Some("notes://new?a=1&b=100%25 New \"note\" & more\nnotes-beta:home @home's")
+    );
+}
+
+#[test]
+fn an_app_without_shortcuts_gets_none() {
+    let config = config(&format!("{APP}{LINKS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    assert!(!file(&files, MANIFEST).contains("shortcuts"));
+    assert!(
+        !files
+            .iter()
+            .any(|(path, _)| path.ends_with("incular_shortcuts.xml"))
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(!plist.contains("UIApplicationShortcutItem"));
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("Action"));
+    assert_eq!(shortcuts::shortcuts_variable(&config), None);
+}
+
 /// macOS's own tools accept the bundle, and the system starts it.
 #[cfg(target_os = "macos")]
 #[test]
@@ -611,13 +676,24 @@ fn a_mac_app_bundle_is_signed_and_runs() {
     ));
     let dir = tempfile::tempdir().unwrap();
     let executable = std::env::current_exe().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("Incular.toml"), "").unwrap();
+    std::fs::create_dir(source.path().join("assets")).unwrap();
+    std::fs::write(source.path().join("assets/a.txt"), "a").unwrap();
+    let files = incular_assets::AppFiles::read(source.path())
+        .unwrap()
+        .unwrap();
     // Twice: the second build replaces a signed bundle.
     for _ in 0..2 {
-        let app = desktop::bundle(&config, "demo", &executable, dir.path()).unwrap();
+        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path()).unwrap();
         ok(Command::new("plutil")
             .arg("-lint")
             .arg(app.join("Contents/Info.plist")));
         ok(Command::new("codesign").arg("--verify").arg(&app));
+        assert!(
+            app.join("Contents/Resources/incular_assets/assets/a.txt")
+                .is_file()
+        );
         ok(Command::new(app.join("Contents/MacOS/demo")).arg("--list"));
     }
     for (name, plist) in [
