@@ -11,6 +11,11 @@
 //! Every entry point returns immediately on `wasm32`: the page owns the event
 //! loop and the application keeps running in browser callbacks.
 
+// The CLI enables this only for a local debug run; do not accidentally ship
+// a browser agent even if someone explicitly turns the feature on in release.
+#[cfg(all(feature = "devtools", target_arch = "wasm32", not(debug_assertions)))]
+compile_error!("Browser DevTools requires a debug build");
+
 #[cfg(target_arch = "wasm32")]
 mod announcements;
 #[cfg(target_arch = "wasm32")]

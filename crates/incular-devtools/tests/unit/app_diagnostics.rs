@@ -216,6 +216,7 @@ fn http_transport_debug_dumps_never_become_local_console_text() {
             inner: sender,
             dropped: Arc::new(AtomicU64::new(0)),
             payload_bytes: Arc::new(AtomicUsize::new(0)),
+            automation_errors: Arc::default(),
         };
         let _capture = Capture::start(&queue, local);
         let subscriber = tracing_subscriber::registry().with(DiagnosticsTracingLayer);

@@ -24,7 +24,7 @@ mod apple_notifications;
 mod apple_permissions;
 #[cfg(not(target_arch = "wasm32"))]
 mod compositor;
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
 pub mod devtools;
 mod frame_rate;
 #[cfg(feature = "media")]

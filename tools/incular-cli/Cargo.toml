@@ -30,7 +30,7 @@ doc = false
 test = false
 
 [dependencies]
-incular-devtools-protocol = { workspace = true }
+incular-devtools-protocol = { workspace = true, features = ["local-discovery"] }
 directories = { workspace = true }
 getrandom = { workspace = true }
 tungstenite = { workspace = true }

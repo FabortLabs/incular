@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular run web --devtools` connects the debug browser app to the ordinary authenticated DevTools UI through a bounded localhost relay.
+
 - Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.
 
 - Capture painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.

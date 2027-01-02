@@ -27,6 +27,34 @@ The agent is intended for local development and diagnostics, not production
 remote control. See the repository README and `examples/` for application
 integration examples.
 
+## Inspect an app running in a browser
+
+From the repository, run:
+
+```text
+cargo run -p incular-cli -- run web -p incular-counter-example --devtools
+cargo run -p incular-devtools-ui
+```
+
+The debug site's top-level localhost page opens an outbound WebSocket to the
+CLI's IPv4 loopback relay. Choose that app in the ordinary DevTools session
+picker. The CLI registers its own process ID, not the browser's, and removes
+the registration when the page disconnects. A new page replaces the old page
+and ends its sessions; ordinary single-client authentication, busy errors,
+takeover and telemetry limits apply. No token appears in the page URL, HTML
+or console: the page obtains fresh per-run credentials via a same-origin POST,
+and the relay checks both the matching origin and its random subprotocol token.
+This is local development, not a public remote inspector. The release browser
+build rejects the DevTools feature.
+
+Inspector, frame/diagnostics, screen summaries and the redacted error history
+use the existing target protocol. Browser automation operations that require
+a synchronous simulation loop or screenshot capture return `Unsupported`
+rather than block the browser event loop. As on native, only authenticated
+local DevTools can negotiate richer diagnostics; automation remains strict.
+Stop the CLI to close the relay. This flag currently applies to `run web`,
+not `hot-run web`; mobile simulator transport is separate work.
+
 ## Widget previews in a browser
 
 Build the preview command with the `preview-discovery` feature. From a Cargo

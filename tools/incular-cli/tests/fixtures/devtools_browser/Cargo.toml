@@ -1,0 +1,35 @@
+[package]
+name = "incular-devtools-browser-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "target.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "relay-server"
+path = "server.rs"
+required-features = ["server"]
+
+[features]
+server = []
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+incular-devtools = { path = "../../../../../crates/incular-devtools" }
+incular-devtools-protocol = { path = "../../../../../crates/incular-devtools-protocol" }
+wasm-bindgen = "=0.2.126"
+wasm-bindgen-futures = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+incular-devtools-protocol = { path = "../../../../../crates/incular-devtools-protocol", features = ["local-discovery"] }
+anyhow = "1"
+getrandom = "0.3"
+serde_json = "1"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+
+[patch.crates-io]
+parley_engine = { path = "../../../../../vendor/parley_engine" }

@@ -1,19 +1,24 @@
 //! WebSocket session: handshake, request routing, telemetry streaming.
 
 use crate::commands;
-use futures_util::{FutureExt, SinkExt, StreamExt, stream::FuturesUnordered};
+use futures_util::FutureExt;
+use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use incular_devtools_protocol::{
     ErrorCode, Hello, Message, PROTOCOL_VERSION, PeerKind, ResponsePayload, TargetEvent,
-    TargetInfo, check_hello,
+    check_hello,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
-const INCOMING_REQUEST_LIMIT: usize = 64 * 1024;
-const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const INCOMING_REQUEST_LIMIT: usize =
+    incular_devtools_protocol::relay::MAX_REQUEST_BYTES;
+pub(crate) const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+#[cfg(not(target_arch = "wasm32"))]
 #[expect(
     clippy::result_large_err,
     reason = "Tungstenite's handshake callback requires an unboxed HTTP error response"
@@ -36,50 +41,23 @@ pub struct SessionConfig {
     pub app_name: String,
 }
 
-/// Transport state passed from the platform runner to the DevTools accept loop.
-pub(crate) struct ServeArgs {
-    /// OS-generated session token required during the WebSocket handshake.
-    pub token: String,
-    /// Bound localhost listener transferred to the async accept loop.
-    pub listener: std::net::TcpListener,
-    /// Bounded UI command queue populated by connected DevTools clients.
+pub(crate) struct SessionState {
     pub command_sender: std::sync::mpsc::SyncSender<commands::UiCommand>,
     pub command_payload_bytes: Arc<AtomicUsize>,
     pub response_payload_bytes: Arc<AtomicUsize>,
-    /// Wakes the native event loop when new DevTools work becomes pending.
-    pub command_wake: std::sync::Arc<dyn Fn() + Send + Sync>,
-    /// Coalesces native event-loop wakes across queued commands.
-    pub wake_pending: std::sync::Arc<AtomicBool>,
-    /// Bounded telemetry queue produced by the application runtime.
+    pub command_wake: Arc<dyn Fn() + Send + Sync>,
+    pub wake_pending: Arc<AtomicBool>,
     pub telemetry_receiver: tokio::sync::mpsc::Receiver<crate::BudgetedTelemetry>,
-    /// Number of telemetry messages dropped because the queue was full.
     pub dropped: Arc<AtomicU64>,
-    /// Set by the platform runner to stop the accept loop.
     pub shutdown: Arc<AtomicBool>,
     pub shutdown_notify: Arc<tokio::sync::Notify>,
     pub session_cleanup_pending: Arc<AtomicBool>,
-    pub stopped: Arc<AtomicBool>,
-    pub stopped_notify: Arc<tokio::sync::Notify>,
     pub diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
 }
 
-struct SessionState {
-    command_sender: std::sync::mpsc::SyncSender<commands::UiCommand>,
-    command_payload_bytes: Arc<AtomicUsize>,
-    response_payload_bytes: Arc<AtomicUsize>,
-    command_wake: std::sync::Arc<dyn Fn() + Send + Sync>,
-    wake_pending: std::sync::Arc<AtomicBool>,
-    telemetry_receiver: tokio::sync::mpsc::Receiver<crate::BudgetedTelemetry>,
-    dropped: Arc<AtomicU64>,
-    shutdown: Arc<AtomicBool>,
-    shutdown_notify: Arc<tokio::sync::Notify>,
-    session_cleanup_pending: Arc<AtomicBool>,
-    diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
-}
-
-struct StopCompletion {
-    stopped: Arc<AtomicBool>,
-    notify: Arc<tokio::sync::Notify>,
+pub(crate) struct StopCompletion {
+    pub stopped: Arc<AtomicBool>,
+    pub notify: Arc<tokio::sync::Notify>,
 }
 
 impl Drop for StopCompletion {
@@ -94,6 +72,7 @@ impl Drop for StopCompletion {
 /// from other local processes that can reach the discovery endpoint.
 /// Returns `None` when the platform cannot provide OS-backed entropy.
 #[must_use]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn generate_token() -> Option<String> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0u8; 16];
@@ -118,67 +97,45 @@ pub fn validate(
     check_hello(hello, PeerKind::Devtools, Some(expected_token))
 }
 
-const MAX_PENDING_HANDSHAKES: usize = 8;
-const BUSY_MESSAGE: &str = "This application is already being inspected by another DevTools window";
-const TAKEN_OVER_MESSAGE: &str = "Another DevTools window took over this session";
+pub(crate) const MAX_PENDING_HANDSHAKES: usize = 8;
+pub(crate) const BUSY_MESSAGE: &str =
+    "This application is already being inspected by another DevTools window";
+pub(crate) const TAKEN_OVER_MESSAGE: &str = "Another DevTools window took over this session";
 
+#[cfg(not(target_arch = "wasm32"))]
 type Websocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
 /// A connection that finished the HTTP upgrade and authenticated Hello.
+#[cfg(not(target_arch = "wasm32"))]
 struct Authenticated {
     websocket: Websocket,
     take_over: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type SessionFuture = std::pin::Pin<Box<dyn std::future::Future<Output = SessionState> + Send>>;
 
 /// Accept loop. One DevTools session is active at a time, but new clients are
 /// always upgraded and authenticated concurrently so a second window receives
 /// an immediate [`ErrorCode::SessionBusy`] rejection (or takes the session over)
 /// instead of hanging until a timeout.
-pub(crate) async fn serve(args: ServeArgs) {
-    let ServeArgs {
-        listener,
-        token,
-        command_sender,
-        command_payload_bytes,
-        response_payload_bytes,
-        command_wake,
-        wake_pending,
-        telemetry_receiver,
-        dropped,
-        shutdown,
-        shutdown_notify,
-        session_cleanup_pending,
-        stopped,
-        stopped_notify,
-        diagnostics,
-    } = args;
-    let _completion = StopCompletion {
-        stopped,
-        notify: stopped_notify,
-    };
-    // Convert the blocking socket now that a Tokio reactor exists.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn serve(
+    listener: std::net::TcpListener,
+    token: String,
+    state: SessionState,
+    _completion: StopCompletion,
+) {
+    let shutdown = state.shutdown.clone();
+    let shutdown_notify = state.shutdown_notify.clone();
     if listener.set_nonblocking(true).is_err() {
         return;
     }
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
         return;
     };
-    let mut idle_state = Some(SessionState {
-        command_sender,
-        command_payload_bytes,
-        response_payload_bytes,
-        command_wake,
-        wake_pending,
-        telemetry_receiver,
-        dropped,
-        shutdown: shutdown.clone(),
-        shutdown_notify: shutdown_notify.clone(),
-        session_cleanup_pending,
-        diagnostics,
-    });
-    let takeover = Arc::new(tokio::sync::Notify::new());
+    let mut idle_state = Some(state);
+    let mut takeover = Arc::new(tokio::sync::Notify::new());
     let mut active: Option<SessionFuture> = None;
     let mut handshakes = FuturesUnordered::new();
 
@@ -233,7 +190,7 @@ pub(crate) async fn serve(args: ServeArgs) {
                             idle_state = Some(finish_session(state));
                         }
                     } else {
-                        let _ = send_message(&mut client.websocket, &Message::Rejection {
+                        let _ = native_send_message(&mut client.websocket, &Message::Rejection {
                             code: ErrorCode::SessionBusy,
                             message: BUSY_MESSAGE.into(),
                         }).await;
@@ -242,6 +199,7 @@ pub(crate) async fn serve(args: ServeArgs) {
                     }
                 }
                 if let Some(state) = idle_state.take() {
+                    takeover = Arc::new(tokio::sync::Notify::new());
                     active = Some(Box::pin(run_session_owned(
                         client.websocket,
                         state,
@@ -255,7 +213,8 @@ pub(crate) async fn serve(args: ServeArgs) {
 
 /// Signals the application thread that the previous client's retained
 /// DevTools state (inspect mode, overlays, subscriptions) must be reset.
-fn finish_session(state: SessionState) -> SessionState {
+pub(crate) fn finish_session(state: SessionState) -> SessionState {
+    state.diagnostics.set_local(false);
     state.session_cleanup_pending.store(true, Ordering::Release);
     if !state.wake_pending.swap(true, Ordering::AcqRel) {
         (state.command_wake)();
@@ -263,12 +222,22 @@ fn finish_session(state: SessionState) -> SessionState {
     state
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn run_session_owned(
     websocket: Websocket,
     mut state: SessionState,
     takeover: Arc<tokio::sync::Notify>,
 ) -> SessionState {
-    let _ = run_session(websocket, &mut state, &takeover).await;
+    let (sink, source) = websocket.split();
+    let sink = sink
+        .sink_map_err(|_| ())
+        .with(|text: String| futures_util::future::ready(Ok::<_, ()>(WsMessage::Text(text))));
+    let source = source.map(|frame| match frame {
+        Ok(WsMessage::Text(text)) => Ok(Some(text)),
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    });
+    let _ = run_session(sink, source, &mut state, &takeover).await;
     // A disconnected or superseded UI must not leave local-detail capture
     // enabled for the next authenticated (possibly automation) client.
     state.diagnostics.set_local(false);
@@ -278,6 +247,7 @@ async fn run_session_owned(
 /// Performs the WebSocket upgrade and authenticated Hello exchange. Failures
 /// (timeouts, malformed or unauthorized Hellos) are answered where possible and
 /// dropped; the caller never sees an unauthenticated connection.
+#[cfg(not(target_arch = "wasm32"))]
 async fn authenticate(
     stream: tokio::net::TcpStream,
     token: &str,
@@ -312,16 +282,27 @@ async fn authenticate(
             }
         }
     };
-    let Ok(hello) = serde_json::from_str::<Hello>(&first) else {
-        let _ = send_message(
-            &mut websocket,
-            &Message::Rejection {
-                code: ErrorCode::InvalidRequest,
-                message: "handshake must be Hello".into(),
-            },
-        )
-        .await;
-        return None;
+    let take_over = match authenticate_hello(&first, token) {
+        Ok(take_over) => take_over,
+        Err(rejection) => {
+            let _ = native_send_message(&mut websocket, &rejection).await;
+            return None;
+        }
+    };
+    Some(Authenticated {
+        websocket,
+        take_over,
+    })
+}
+
+/// Shared authenticated first frame. Never includes the received token or
+/// malformed text in a rejection.
+pub(crate) fn authenticate_hello(text: &str, token: &str) -> Result<bool, Box<Message>> {
+    let Ok(hello) = serde_json::from_str::<Hello>(text) else {
+        return Err(Box::new(Message::Rejection {
+            code: ErrorCode::InvalidRequest,
+            message: "handshake must be Hello".into(),
+        }));
     };
     if let Err(code) = validate(&hello, token) {
         let message = if code == ErrorCode::ProtocolVersionMismatch {
@@ -333,18 +314,15 @@ async fn authenticate(
         } else {
             "DevTools handshake rejected".into()
         };
-        let _ = send_message(&mut websocket, &Message::Rejection { code, message }).await;
-        return None;
+        return Err(Box::new(Message::Rejection { code, message }));
     }
-    Some(Authenticated {
-        websocket,
-        take_over: hello.take_over,
-    })
+    Ok(hello.take_over)
 }
 
-async fn send_message<S>(sink: &mut S, message: &Message) -> Result<(), ()>
+#[cfg(not(target_arch = "wasm32"))]
+async fn native_send_message<S>(sink: &mut S, message: &Message) -> Result<(), ()>
 where
-    S: SinkExt<WsMessage> + std::marker::Unpin,
+    S: SinkExt<WsMessage> + Unpin,
 {
     let text = serde_json::to_string(message).map_err(|_| ())?;
     tokio::time::timeout(SEND_TIMEOUT, sink.send(WsMessage::Text(text)))
@@ -353,18 +331,39 @@ where
         .map_err(|_| ())
 }
 
-async fn run_session<S>(
-    websocket: tokio_tungstenite::WebSocketStream<S>,
+pub(crate) async fn send_message<S>(sink: &mut S, message: &Message) -> Result<(), ()>
+where
+    S: SinkExt<String> + Unpin,
+{
+    let text = serde_json::to_string(message).map_err(|_| ())?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        tokio::time::timeout(SEND_TIMEOUT, sink.send(text))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        tokio::select! {
+            result = sink.send(text) => result.map_err(|_| ()),
+            _ = incular_runtime::sleep(SEND_TIMEOUT) => Err(()),
+        }
+    }
+}
+
+pub(crate) async fn run_session<S, R>(
+    mut sink: S,
+    mut source: R,
     state: &mut SessionState,
     takeover: &tokio::sync::Notify,
 ) -> Result<(), ()>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    S: SinkExt<String> + Unpin,
+    R: StreamExt<Item = Result<Option<String>, ()>> + Unpin,
 {
-    let (mut sink, mut source) = websocket.split();
-    // A take-over requested before this session started belongs to the
-    // previous session; discard any stored permit.
-    while takeover.notified().now_or_never().is_some() {}
+    // This Notify belongs only to this session, including if a takeover
+    // arrives before its future is first polled. Never discard that permit.
 
     // Telemetry is session-scoped. Do not replay frames or deltas from a
     // previous client into a newly authenticated model; the client's first
@@ -372,20 +371,7 @@ where
     while state.telemetry_receiver.try_recv().is_ok() {}
 
     // Handshake ack doubles as TargetInfo delivery.
-    let info = TargetInfo {
-        protocol_version: PROTOCOL_VERSION,
-        framework_version: env!("CARGO_PKG_VERSION").to_owned(),
-        pid: std::process::id(),
-        executable: std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_default(),
-        platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        windows: Vec::new(),
-    };
+    let info = crate::target_info(env!("CARGO_PKG_VERSION"), Vec::new());
     send_message(
         &mut sink,
         &Message::Response {
@@ -416,7 +402,7 @@ where
             }
             incoming = source.next() => {
                 match incoming {
-                    Some(Ok(WsMessage::Text(text))) => {
+                    Some(Ok(Some(text))) => {
                         match serde_json::from_str::<Message>(&text) {
                             Ok(Message::Request { request_id, body }) => {
                                 if request_id == 0 || outstanding.contains(&request_id) {
@@ -590,7 +576,7 @@ async fn reject_internal<S>(
     request: &incular_devtools_protocol::RequestMethod,
     reason: &str,
 ) where
-    S: SinkExt<WsMessage> + std::marker::Unpin,
+    S: SinkExt<String> + Unpin,
 {
     let kind = request_kind(request);
     eprintln!("DevTools target rejected request {request_id} ({kind}): {reason}");
@@ -635,3 +621,7 @@ fn request_kind(request: &incular_devtools_protocol::RequestMethod) -> &'static 
         RequestMethod::HighlightRect { .. } => "HighlightRect",
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/session.rs"]
+mod tests;

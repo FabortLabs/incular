@@ -2787,6 +2787,7 @@ dependencies = [
  "incular-devtools-protocol",
  "incular-runtime",
  "incular-widgets",
+ "js-sys",
  "notify",
  "proc-macro2",
  "serde_json",
@@ -2799,6 +2800,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows-sys 0.52.0",
 ]
 
@@ -2815,7 +2819,10 @@ dependencies = [
 name = "incular-devtools-protocol"
 version = "0.1.6"
 dependencies = [
+ "directories",
  "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

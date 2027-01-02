@@ -103,7 +103,7 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use std::{path::PathBuf, process::Command};
 use winit::{
     application::ApplicationHandler,
@@ -280,7 +280,7 @@ pub fn devtools_launch_mode_from(
     }
 }
 
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 fn devtools_launch_mode() -> DevToolsLaunchMode {
     devtools_launch_mode_from(
         std::env::args_os(),
@@ -288,7 +288,7 @@ fn devtools_launch_mode() -> DevToolsLaunchMode {
     )
 }
 
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub fn devtools_ui_candidates(current_exe: Option<PathBuf>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let ui_binary = if cfg!(windows) {
@@ -314,7 +314,7 @@ pub fn devtools_ui_candidates(current_exe: Option<PathBuf>) -> Vec<PathBuf> {
     candidates
 }
 
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 fn launch_devtools_ui() {
     let pid = std::process::id().to_string();
     let candidates = devtools_ui_candidates(std::env::current_exe().ok());
@@ -514,9 +514,9 @@ pub fn run_application_with_services(
         .start_application_shell_watch(Arc::new(move |event| {
             let _ = shell_proxy.send_event(RuntimeWakeEvent::ApplicationShell(event));
         }));
-    #[cfg(feature = "devtools")]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     let devtools_mode = devtools_launch_mode();
-    #[cfg(feature = "devtools")]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     let devtools_agent = if devtools_mode != DevToolsLaunchMode::Disabled {
         let config = incular_devtools::session::SessionConfig {
             app_name: std::env::current_exe()
@@ -545,10 +545,24 @@ pub fn run_application_with_services(
     } else {
         None
     };
-    #[cfg(feature = "devtools")]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     if devtools_agent.is_some() && devtools_mode == DevToolsLaunchMode::OpenUi {
         launch_devtools_ui();
     }
+    #[cfg(all(feature = "devtools", target_arch = "wasm32"))]
+    let devtools_agent = {
+        let devtools_proxy = proxy.clone();
+        let agent = incular_devtools::relay::spawn_browser(Arc::new(move || {
+            let _ = devtools_proxy.send_event(RuntimeWakeEvent::DevTools);
+        }));
+        if agent.is_some() {
+            let log_proxy = proxy.clone();
+            incular_runtime::set_log_wake(Arc::new(move || {
+                let _ = log_proxy.send_event(RuntimeWakeEvent::DevTools);
+            }));
+        }
+        agent
+    };
     // Patched code is only resolved in builds with debug assertions, so a
     // release build has nothing to listen for.
     #[cfg(feature = "hot-reload")]
