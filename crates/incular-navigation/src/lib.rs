@@ -76,6 +76,6 @@ pub use transition_delegate::{
 pub use route_lifecycle::{RouteLifecycle, RoutePresentationCompletion};
 pub use route_restoration_id::RouteRestorationId;
 pub use route_result::RouteResult;
-pub use typed_routes::{AppRouter, RouteError, RouteParam, Routes};
+pub use typed_routes::{AppRouter, RouteError, RouteParam, RouterTabs, Routes};
 #[doc(hidden)]
 pub use typed_routes::{RouteReader, RouteWriter};

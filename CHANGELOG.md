@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `AppRouter::shell` puts tabs around the pages. Each keeps its pages and their
+  state while another one shows, and after a restart.
 - `AppRouter` shows its pages with a `Navigator`: they move in and out as on
   Android and iOS, or as `transition(|from, to| ..)` says, follow the predictive
   Back gesture, and keep the dialogs they open and share heroes.

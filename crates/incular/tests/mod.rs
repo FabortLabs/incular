@@ -220,6 +220,8 @@ mod theme_invalidation;
 mod typed_form;
 #[path = "typed_router_pages.rs"]
 mod typed_router_pages;
+#[path = "typed_router_tabs.rs"]
+mod typed_router_tabs;
 #[path = "typed_routes.rs"]
 mod typed_routes;
 #[path = "widgets_api.rs"]

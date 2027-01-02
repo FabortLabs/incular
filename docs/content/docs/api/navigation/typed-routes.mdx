@@ -136,6 +136,7 @@ lets APIs that take a location take a route.
 | `pop_with(value)` | The same, and gives `value` to who opened the page or the dialog |
 | `current()`, `stack()`, `can_pop()` | What is open. A builder that reads them follows them |
 | `transition(f)` | How a page moves in over another one |
+| `shell(tabs, tab_of, build)` | [Tabs](#tabs) that keep their pages |
 | `redirect(f)` | Asks `f` before each route. It does not follow signals: call `refresh()` when its answers change |
 | `restoration_id(key)` | Saves the open pages in the surrounding [restoration](/docs/api/application/restoration) scope |
 | `provider(provider)` | Another source of addresses, such as paths instead of `#` in a browser |
@@ -149,8 +150,8 @@ saved pages, then `first`. `#/` names the route `/`, an address without `#` name
 none. With real paths, `/` counts as none.
 
 One router has the browser's address: the first in the tree. Another `AppRouter`
-in one of its pages, for tabs, keeps its routes to itself. Put a router in the
-tree once: two open pages can't show the same one.
+in one of its pages keeps its routes to itself. Put a router in the tree once:
+two open pages can't show the same one.
 
 A link that no route fits is ignored, and reported in debug builds. End the enum
 with `#[route("/{..path}")]` to show a page for it.
@@ -202,6 +203,73 @@ fn main() {
 
 `RouteTransition` has `fade`, `fade_upwards`, `open_upwards` and
 `slide_from_end`, and takes your own with `Animated`.
+
+### Tabs
+
+A shell shows a bar around the pages, and each tab keeps its own pages and their
+state while another one shows:
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/notes")]
+    Notes,
+    #[route("/notes/{id}")]
+    Note { id: u64 },
+    #[route("/settings")]
+    Settings,
+    #[route("/sign-in")]
+    SignIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tab {
+    Notes,
+    Settings,
+}
+
+fn main() {
+    let router = AppRouter::new(AppRoute::Notes, |route, _context| {
+        Text::new(route.to_path()).into()
+    })
+    .shell(
+        // Each tab with its first page.
+        [
+            (Tab::Notes, AppRoute::Notes),
+            (Tab::Settings, AppRoute::Settings),
+        ],
+        |route| match route {
+            AppRoute::Notes | AppRoute::Note { .. } => Some(Tab::Notes),
+            AppRoute::Settings => Some(Tab::Settings),
+            AppRoute::SignIn => None,
+        },
+        |tabs, _context| {
+            let bar = [Tab::Notes, Tab::Settings].map(|tab| -> Widget {
+                let marked = if tabs.current() == tab { "•" } else { "" };
+                let tabs = tabs.clone();
+                GestureDetector::new(Text::new(format!("{marked}{tab:?}")))
+                    .on_tap(move || tabs.go(&tab))
+                    .into()
+            });
+            let pages = Widget::from(Expanded::new(tabs.pages()));
+            Column::new([pages, Row::new(bar).into()]).into()
+        },
+    );
+    router.go(AppRoute::Note { id: 3 });
+}
+```
+
+- `tabs.go(&tab)` shows the pages that were open in a tab. For the tab on show, it
+  goes back to the first page.
+- `go` shows the tab of its route, and `push` stays in the tab on show. Back
+  closes the pages of that tab.
+- A route without a tab covers the shell, bar included.
+- A tab mounts when it is first shown. Hidden ones don't animate, take input or
+  focus, or speak to a screen reader.
+- `restoration_id` saves the pages of all tabs. Once a redirect closes the shell,
+  such as after signing out, its tabs start over.
 
 ### Results
 

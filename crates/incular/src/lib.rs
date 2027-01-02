@@ -286,7 +286,7 @@ pub mod prelude {
         RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteBarrierBuilder,
         RouteBarrierDetails, RouteError, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
         RouteParam, RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult,
-        RouteScopeKey, RouteScopeKeyError, RouteSettings, RouteTransition, Routes,
+        RouteScopeKey, RouteScopeKeyError, RouteSettings, RouteTransition, RouterTabs, Routes,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(

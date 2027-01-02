@@ -4,9 +4,11 @@
 mod pages;
 mod path;
 mod router;
+mod shell;
 
 pub use path::{RouteReader, RouteWriter};
 pub use router::AppRouter;
+pub use shell::RouterTabs;
 
 use incular_core::{FlutterError, FlutterErrorDetails};
 use incular_widgets::RouteInformation;

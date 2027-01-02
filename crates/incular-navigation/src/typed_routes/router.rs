@@ -2,10 +2,11 @@
 
 use super::{
     Routes,
-    pages::{Listener, Pages, Value, Waiter, waiter},
+    pages::{Content, Pages, Shared, Value, Waiter, waiter},
     parents, report,
+    shell::{RouterTabs, Shell, Tabs},
 };
-use crate::{PageKey, PopDecision, PopResult, RouteId, RouteTransition};
+use crate::{Navigator, PopResult, RouteTransition};
 use incular_core::{RestorationKey, hot_reload, reactivity::DependencySource};
 use incular_widgets::{
     BuildContext, HostRouteInformationProvider, RouteInformation, RouteInformationListener,
@@ -13,7 +14,7 @@ use incular_widgets::{
     RouteInformationSubscription, Router, RouterConfig, RouterDelegate, RouterDelegateListener,
     RouterDelegateSubscription, RouterError, Widget, internal::shared_environment_scope,
 };
-use serde_json::json;
+use serde_json::{Value as Json, json};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
@@ -27,6 +28,10 @@ const REDIRECTS: usize = 8;
 
 /// Where a saved route keeps the ones below it, if they are not its parents.
 const BELOW: &str = "below";
+
+/// Where a saved route keeps the pages of tabs that are not on show, by the
+/// path that each tab starts with.
+const TABS: &str = "tabs";
 
 /// Shows the page of a route, over the pages Back returns to.
 ///
@@ -58,7 +63,13 @@ struct State<R: Routes> {
     redirect: RefCell<Option<Redirect<R>>>,
     address: Address,
     restoration_id: RefCell<Option<RestorationKey>>,
-    pages: Pages<R>,
+    shared: Rc<Shared<R>>,
+    /// The pages around the shell, and the shell itself. All pages without one.
+    pages: Rc<Pages<R>>,
+    shell: RefCell<Option<Rc<Shell<R>>>>,
+    tabs: RefCell<Option<Rc<Tabs<R>>>>,
+    /// Saved pages of tabs, for the next shell that opens.
+    saved: RefCell<Parked<R>>,
     changes: DependencySource,
     listeners: RefCell<Vec<Weak<dyn Fn()>>>,
 }
@@ -167,25 +178,32 @@ impl<R: Routes> AppRouter<R> {
         let build = move |route: &R, context: &BuildContext<'_>| {
             hot_reload::call(&mut || page(route, context))
         };
+        let shared = Shared::new(Rc::new(build));
         let state = Rc::new(State {
             redirect: RefCell::default(),
             address: Address::new(),
             restoration_id: RefCell::default(),
-            pages: Pages::new(Rc::new(build)),
+            pages: Pages::new(&shared),
+            shared,
+            shell: RefCell::default(),
+            tabs: RefCell::default(),
+            saved: RefCell::default(),
             changes: DependencySource::default(),
             listeners: RefCell::default(),
         });
+        // The navigator closes a page first.
         let weak = Rc::downgrade(&state);
-        state.pages.listen(Rc::new(weak.clone()));
-        state.pages.navigator().set_pop_guard(move |route| {
-            let state = weak.upgrade();
-            if state.is_none_or(|state| state.can_close(route.id)) {
-                PopDecision::Allow
-            } else {
-                PopDecision::Deny
+        let closed = move || {
+            if let Some(state) = weak.upgrade() {
+                if state.pages.shell().is_none() {
+                    state.close_shell();
+                }
+                state.address.moved(RouteInformationReportingType::None);
+                state.changed();
             }
-        });
-        state.show(with_parents(initial), None);
+        };
+        *state.shared.closed.borrow_mut() = Some(Rc::new(closed));
+        state.show(state.with_parents(initial), None);
         Self {
             state,
             view: Rc::default(),
@@ -220,9 +238,43 @@ impl<R: Routes> AppRouter<R> {
     /// the router is in the tree.
     #[must_use]
     pub fn transition(self, transition: impl Fn(&R, &R) -> RouteTransition + 'static) -> Self {
-        let pages = &self.state.pages;
-        *pages.transition.borrow_mut() = Some(Rc::new(transition));
-        pages.choose_transitions();
+        *self.state.shared.transition.borrow_mut() = Some(Rc::new(transition));
+        self.state.reopen(self.state.routes());
+        self
+    }
+
+    /// Puts the routes of `tabs` in a shell, such as a bar with the tabs, where
+    /// each tab keeps its pages while another one shows. Every tab has the route
+    /// that it starts with.
+    ///
+    /// `tab_of` says where a route belongs. A route without a tab covers the
+    /// shell. `shell` builds the shell around [`RouterTabs::pages`].
+    ///
+    /// ```ignore
+    /// router.shell(
+    ///     [(Tab::Notes, AppRoute::Notes), (Tab::Settings, AppRoute::Settings)],
+    ///     |route| match route {
+    ///         AppRoute::Notes | AppRoute::Note { .. } => Some(Tab::Notes),
+    ///         AppRoute::Settings => Some(Tab::Settings),
+    ///         AppRoute::SignIn => None,
+    ///     },
+    ///     |tabs, context| Column::new([tabs.pages(), bar(tabs, context)]).into(),
+    /// )
+    /// ```
+    ///
+    /// [`Self::go`] shows the tab of its route, [`Self::push`] stays in the
+    /// one on show. Call it before the router is in the tree.
+    #[must_use]
+    pub fn shell<T: Clone + PartialEq + 'static>(
+        self,
+        tabs: impl IntoIterator<Item = (T, R)>,
+        tab_of: impl Fn(&R) -> Option<T> + 'static,
+        shell: impl Fn(&RouterTabs<R, T>, &BuildContext<'_>) -> Widget + 'static,
+    ) -> Self {
+        let shell = Shell::new(tabs, tab_of, shell);
+        *self.state.shell.borrow_mut() = Some(Rc::new(shell));
+        let route = self.state.current();
+        self.state.reopen(self.state.with_parents(route));
         self
     }
 
@@ -268,8 +320,9 @@ impl<R: Routes> AppRouter<R> {
     /// `/` and `/notes` for `/notes/3`. Pages that are open there already keep
     /// their state.
     pub fn go(&self, route: R) {
+        let stack = self.state.with_parents(route);
         self.state
-            .navigate(with_parents(route), RouteInformationReportingType::None);
+            .navigate(stack, RouteInformationReportingType::None);
     }
 
     /// Opens `route` over the current page, to which Back returns.
@@ -296,7 +349,7 @@ impl<R: Routes> AppRouter<R> {
     /// Shows `route` in place of the current page. In a browser it takes over
     /// the history entry too.
     pub fn replace(&self, route: R) {
-        let mut stack = self.state.pages.routes();
+        let mut stack = self.state.routes();
         stack.pop();
         stack.push(route);
         self.state
@@ -321,45 +374,180 @@ impl<R: Routes> AppRouter<R> {
         self.state.pop(Some(Box::new(value)))
     }
 
-    /// Asks the redirect again, for example after signing out.
+    /// Asks the redirect again, for example after signing out. In tabs that are
+    /// not on show, pages that it would redirect close.
     pub fn refresh(&self) {
-        let stack = self.state.pages.routes();
-        self.state
-            .navigate(stack, RouteInformationReportingType::None);
+        self.state.refresh();
     }
 
     /// The route on show. Builders that read it build again when it changes.
     #[must_use]
     pub fn current(&self) -> R {
-        let _ = self.state.changes.track();
-        self.state.pages.current()
+        self.track();
+        self.state.current()
     }
 
     /// The open routes, the one on show last. Tracked like [`Self::current`].
     #[must_use]
     pub fn stack(&self) -> Vec<R> {
-        let _ = self.state.changes.track();
-        self.state.pages.routes()
+        self.track();
+        self.state.routes()
     }
 
     /// Whether [`Self::pop`] would close a page. Tracked like [`Self::current`].
     #[must_use]
     pub fn can_pop(&self) -> bool {
+        self.track();
+        self.state.len() > 1
+    }
+
+    /// Lets a builder follow what is open.
+    pub(super) fn track(&self) {
         let _ = self.state.changes.track();
-        self.state.pages.len() > 1
+    }
+
+    /// For [`RouterTabs::go`].
+    pub(super) fn go_tab(&self, tab: usize) {
+        let state = &self.state;
+        let shell = state.shell.borrow().clone();
+        let tabs = state.tabs.borrow().clone();
+        let (Some(shell), Some(tabs)) = (shell, tabs) else {
+            return;
+        };
+        let parked = tabs.parked().into_iter().find(|(parked, _)| *parked == tab);
+        let routes = parked.map_or_else(|| vec![shell.first(tab)], |(_, routes)| routes);
+        let mut stack = state.routes();
+        if let Some((start, ..)) = shell.part_of(&stack) {
+            stack.truncate(start);
+        }
+        stack.extend(routes);
+        state.navigate(stack, RouteInformationReportingType::None);
     }
 }
 
-fn with_parents<R: Routes>(route: R) -> Vec<R> {
-    let mut stack = parents(&route);
-    stack.push(route);
-    stack
-}
-
 impl<R: Routes> State<R> {
-    /// Shows `stack` for the app.
-    fn navigate(&self, stack: Vec<R>, step: RouteInformationReportingType) {
-        self.navigate_for(stack, step, None);
+    /// The open routes from the bottom up.
+    fn routes(&self) -> Vec<R> {
+        let mut routes = self.pages.routes();
+        if let (Some(place), Some(tabs)) = (self.pages.shell(), &*self.tabs.borrow()) {
+            routes.splice(place..place, tabs.current().routes());
+        }
+        routes
+    }
+
+    fn len(&self) -> usize {
+        let shell = self.pages.shell().and(self.tabs.borrow().clone());
+        let in_shell = shell.map(|tabs| tabs.current().len());
+        self.pages.len() - usize::from(in_shell.is_some()) + in_shell.unwrap_or_default()
+    }
+
+    fn current(&self) -> R {
+        self.top(Pages::current).expect("a page is always open")
+    }
+
+    /// The pages that hold the one on show.
+    fn top<T>(&self, act: impl FnOnce(&Pages<R>) -> T) -> T {
+        let tabs = self.tabs.borrow().clone();
+        match tabs.filter(|_| self.pages.shows_shell()) {
+            Some(tabs) => act(tabs.current()),
+            None => act(&self.pages),
+        }
+    }
+
+    /// The navigator with a dialog, or another route that is not the router's,
+    /// above the page on show.
+    fn covered(&self) -> Option<Navigator> {
+        let covered = |pages: &Pages<R>| pages.is_covered().then(|| pages.navigator().clone());
+        covered(&self.pages).or_else(|| self.top(covered))
+    }
+
+    /// `route` over those its path starts with. A shell has those of one tab.
+    fn with_parents(&self, route: R) -> Vec<R> {
+        let mut stack = parents(&route);
+        stack.push(route);
+        if let Some(shell) = &*self.shell.borrow()
+            && let Some(tab) = stack.iter().rev().find_map(|route| shell.tab_of(route))
+        {
+            stack.retain(|route| shell.tab_of(route).is_none_or(|other| other == tab));
+        }
+        stack
+    }
+
+    /// Shows `stack` with new pages, before they are in a tree.
+    fn reopen(&self, stack: Vec<R>) {
+        self.forget();
+        self.show(stack, None);
+    }
+
+    fn forget(&self) {
+        self.close_shell();
+        self.pages.show(Vec::new(), None);
+    }
+
+    /// Shows what a link or saved state starts with, or what is open already.
+    fn start(&self, stack: Option<Vec<R>>) {
+        let stack = stack.filter(|stack| !stack.is_empty());
+        if stack.is_some() && self.tabs.borrow().is_some() {
+            // Nobody has seen the first route, so its tab is not open.
+            self.forget();
+        }
+        self.follow(stack);
+    }
+
+    /// The shell on its way out keeps its pages, and a new one starts over.
+    fn close_shell(&self) {
+        let tabs = self.tabs.take();
+        if let Some(tabs) = tabs {
+            tabs.give_up();
+        }
+    }
+
+    /// Shows `stack` in the shell and around it. Returns whether that is a
+    /// change. `waiter` waits for the page on top.
+    fn open(&self, mut stack: Vec<R>, waiter: Option<Waiter>) -> bool {
+        let saved = self.saved.take();
+        let shell = self.shell.borrow().clone();
+        let part = shell.and_then(|shell| Some((shell.part_of(&stack)?, shell)));
+        let Some(((start, end, tab), shell)) = part else {
+            self.close_shell();
+            return self
+                .pages
+                .show(stack.into_iter().map(Content::Route).collect(), waiter);
+        };
+        let above = stack.split_off(end);
+        let inside = stack.split_off(start);
+        let last = inside.last().expect("a route with a tab").clone();
+        let tabs = self.tabs.borrow().clone();
+        let tabs = tabs.unwrap_or_else(|| {
+            let tabs = shell.open(&self.shared);
+            *self.tabs.borrow_mut() = Some(tabs.clone());
+            tabs
+        });
+        let (inner, outer) = if above.is_empty() {
+            (waiter, None)
+        } else {
+            (None, waiter)
+        };
+        let mut changed = tabs.show(tab, inside, inner);
+        for (parked, mut routes) in saved {
+            routes.retain(|route| self.redirected(route).is_none());
+            changed |= parked != tab && !routes.is_empty() && tabs.fill(parked, routes, None);
+        }
+        let around = stack.into_iter().map(Content::Route);
+        let around = around.chain([Content::Shell(last, shell.widget(&tabs))]);
+        let around = around.chain(above.into_iter().map(Content::Route));
+        self.pages.show(around.collect(), outer) || changed
+    }
+
+    /// Where the redirect sends `route`, unless that is to itself.
+    fn redirected(&self, route: &R) -> Option<R> {
+        let redirect = self.redirect.borrow().clone()?;
+        redirect(route).filter(|target| target.to_path() != route.to_path())
+    }
+
+    /// Shows `stack` for the app. Returns whether that is a change.
+    fn navigate(&self, stack: Vec<R>, step: RouteInformationReportingType) -> bool {
+        self.navigate_for(stack, step, None)
     }
 
     /// [`Self::navigate`], with who waits for the page on top.
@@ -368,36 +556,56 @@ impl<R: Routes> State<R> {
         stack: Vec<R>,
         step: RouteInformationReportingType,
         waiter: Option<Waiter>,
-    ) {
+    ) -> bool {
         let before = self.address.step.get();
         self.address.moved(step);
-        if !self.show(stack, waiter) {
+        let changed = self.show(stack, waiter);
+        if !changed {
             self.address.step.set(before);
         }
+        changed
     }
 
     fn push(&self, route: R, waiter: Option<Waiter>) {
-        let mut stack = self.pages.routes();
+        let mut stack = self.routes();
         stack.push(route);
         self.navigate_for(stack, RouteInformationReportingType::Navigate, waiter);
     }
 
-    fn pop(&self, value: Option<Value>) -> bool {
-        let navigator = self.pages.navigator();
-        let top = navigator.with_routes(|routes| routes.next_back().map(|route| route.id));
-        top.is_some_and(|top| self.can_close(top))
-            && matches!(
+    fn pop(&self, mut value: Option<Value>) -> bool {
+        let covered = self.covered();
+        let closes = || self.top(|pages| pages.can_close().then(|| pages.navigator().clone()));
+        let navigator = covered.or_else(closes).or_else(|| {
+            // The last page in a shell goes with it.
+            (self.pages.shows_shell() && self.pages.can_close()).then(|| {
+                self.top(|pages| pages.give(value.take()));
+                self.pages.navigator().clone()
+            })
+        });
+        navigator.is_some_and(|navigator| {
+            matches!(
                 navigator.pop_with_any_result(value),
                 PopResult::Popped(_) | PopResult::HandledLocally
             )
+        })
     }
 
-    /// Whether the navigator can close something at its top route without
-    /// closing the only page.
-    fn can_close(&self, top: RouteId) -> bool {
-        self.pages.len() > 1
-            || self.pages.is_covered()
-            || self.pages.navigator().will_handle_pop_internally(top)
+    fn refresh(&self) {
+        let tabs = self.tabs.borrow().clone();
+        let mut closed = false;
+        if let Some(tabs) = tabs {
+            for (tab, mut routes) in tabs.parked() {
+                let before = routes.len();
+                routes.retain(|route| self.redirected(route).is_none());
+                closed |= routes.len() < before && tabs.fill(tab, routes, None);
+            }
+        }
+        let changed = self.navigate(self.routes(), RouteInformationReportingType::None);
+        if closed && !changed {
+            // Only what is saved with the history entry changes.
+            self.address.moved(RouteInformationReportingType::Neglect);
+            self.changed();
+        }
     }
 
     /// Shows `stack`, or what the redirect makes of it. Returns whether that is
@@ -411,26 +619,23 @@ impl<R: Routes> State<R> {
         } else {
             (None, waiter)
         };
-        self.pages.turn_away(turned_away);
-        let changed = self.pages.show(stack, waiter);
+        self.shared.turn_away(turned_away);
+        let changed = self.open(stack, waiter);
         if changed {
             self.changed();
         } else {
-            self.pages.answer();
+            self.shared.answer();
         }
         changed
     }
 
     fn admit(&self, mut stack: Vec<R>) -> Vec<R> {
-        let Some(redirect) = self.redirect.borrow().clone() else {
+        if self.redirect.borrow().is_none() {
             return stack;
-        };
-        // A route that leads to itself stays.
-        let target_of =
-            |route: &R| redirect(route).filter(|target| target.to_path() != route.to_path());
+        }
         let mut route = stack.pop().expect("a stack to show has a route");
         let mut redirected = 0;
-        while let Some(target) = target_of(&route) {
+        while let Some(target) = self.redirected(&route) {
             route = target;
             redirected += 1;
             if redirected == REDIRECTS {
@@ -442,7 +647,7 @@ impl<R: Routes> State<R> {
                 break;
             }
         }
-        stack.retain(|below| target_of(below).is_none());
+        stack.retain(|below| self.redirected(below).is_none());
         stack.push(route);
         stack
     }
@@ -450,7 +655,7 @@ impl<R: Routes> State<R> {
     fn changed(&self) {
         self.tell_router();
         self.changes.notify();
-        self.pages.answer();
+        self.shared.answer();
     }
 
     fn tell_router(&self) {
@@ -478,36 +683,13 @@ impl<R: Routes> State<R> {
     }
 }
 
-impl<R: Routes> Listener for Weak<State<R>> {
-    fn left(&self, page: &PageKey) -> bool {
-        let Some(state) = self.upgrade() else {
-            return false;
-        };
-        let Some(route) = state.pages.remove(page) else {
-            return false;
-        };
-        state.address.moved(RouteInformationReportingType::None);
-        if state.pages.len() == 0 {
-            // Something took the last page out of the navigator.
-            state.pages.show(vec![route], None);
-        }
-        true
-    }
-
-    fn closed(&self) {
-        if let Some(state) = self.upgrade() {
-            state.changed();
-        }
-    }
-}
-
 /// Gives the platform's routes to the router, and its own back.
 struct Delegate<R: Routes> {
     state: Rc<State<R>>,
     view: OnceCell<Widget>,
 }
 
-impl<R: Routes> RouterDelegate<Vec<R>> for Delegate<R> {
+impl<R: Routes> RouterDelegate<Open<R>> for Delegate<R> {
     fn build(&self) -> Widget {
         let view = self.view.get_or_init(|| {
             let state = self.state.clone();
@@ -521,33 +703,41 @@ impl<R: Routes> RouterDelegate<Vec<R>> for Delegate<R> {
         view.clone()
     }
 
-    fn current_configuration(&self) -> Option<Vec<R>> {
-        Some(self.state.pages.routes())
+    fn current_configuration(&self) -> Option<Open<R>> {
+        let tabs = self.state.tabs.borrow().clone();
+        Some(Open {
+            stack: self.state.routes(),
+            parked: tabs.map(|tabs| tabs.parked()).unwrap_or_default(),
+        })
     }
 
-    fn set_new_route_path(&self, stack: Vec<R>) -> Result<(), RouterError> {
+    fn set_new_route_path(&self, open: Open<R>) -> Result<(), RouterError> {
+        // The other tabs stay as they are, not as they were.
         self.state
-            .follow(Some(stack).filter(|stack| !stack.is_empty()));
+            .follow(Some(open.stack).filter(|stack| !stack.is_empty()));
         Ok(())
     }
 
-    fn set_initial_route_path(&self, stack: Vec<R>) -> Result<(), RouterError> {
+    fn set_initial_route_path(&self, open: Open<R>) -> Result<(), RouterError> {
         let address = &self.state.address;
         let is_linked = address.link().is_some();
         address.is_linked.set(address.is_linked.get() || is_linked);
-        self.state.follow(is_linked.then_some(stack));
+        self.state.start(is_linked.then_some(open.stack));
         Ok(())
     }
 
-    fn set_restored_route_path(&self, stack: Vec<R>) -> Result<(), RouterError> {
+    fn set_restored_route_path(&self, open: Open<R>) -> Result<(), RouterError> {
         let address = &self.state.address;
         let link = address.link();
         let link = link.and_then(|link| self.parser().parse_route_information(&link).ok());
         address
             .is_linked
             .set(address.is_linked.get() || link.is_some());
-        let stack = link.or_else(|| (!address.is_linked.get()).then_some(stack));
-        self.set_new_route_path(stack.unwrap_or_default())
+        let open = link.or_else(|| (!address.is_linked.get()).then_some(open));
+        let mut open = open.unwrap_or_default();
+        *self.state.saved.borrow_mut() = std::mem::take(&mut open.parked);
+        self.state.start(Some(open.stack));
+        Ok(())
     }
 
     fn pop_route(&self) -> bool {
@@ -569,47 +759,102 @@ impl<R: Routes> Delegate<R> {
     }
 }
 
+/// The routes of tabs that are not on show, by the tab's place.
+type Parked<R> = Vec<(usize, Vec<R>)>;
+
+/// What is open, with the routes up to the one on show. None of them stands for
+/// a start that names none.
+struct Open<R> {
+    stack: Vec<R>,
+    parked: Parked<R>,
+}
+
+impl<R> Default for Open<R> {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            parked: Vec::new(),
+        }
+    }
+}
+
 struct Parser<R: Routes>(Rc<State<R>>);
 
-/// A stack without routes stands for a start that names none.
-impl<R: Routes> RouteInformationParser<Vec<R>> for Parser<R> {
+/// A saved route may be gone from a newer version of the app.
+fn known_routes<R: Routes>(paths: &Json) -> Option<Vec<R>> {
+    let paths = paths.as_array()?.iter();
+    Some(
+        paths
+            .filter_map(|path| R::from_path(path.as_str()?).ok())
+            .collect(),
+    )
+}
+
+fn paths_of<R: Routes>(routes: &[R]) -> Vec<String> {
+    routes.iter().map(R::to_path).collect()
+}
+
+impl<R: Routes> RouteInformationParser<Open<R>> for Parser<R> {
     fn parse_route_information(
         &self,
         information: &RouteInformation,
-    ) -> Result<Vec<R>, RouterError> {
+    ) -> Result<Open<R>, RouterError> {
         let route = match R::from_information(information) {
             Ok(route) => route,
             Err(_)
                 if *information == RouteInformation::default()
                     && self.0.address.link().is_none() =>
             {
-                return Ok(Vec::new());
+                return Ok(Open::default());
             }
             Err(error) => {
                 report(format!("No route opens: {error}"));
                 return Err(RouterError::Parse(error.to_string()));
             }
         };
-        let below = information.state().and_then(|state| state.get(BELOW));
-        let Some(below) = below.and_then(serde_json::Value::as_array) else {
-            return Ok(with_parents(route));
+        let saved = |name| information.state().and_then(|state| state.get(name));
+        let stack = match saved(BELOW).and_then(known_routes) {
+            Some(mut stack) => {
+                stack.push(route);
+                stack
+            }
+            None => self.0.with_parents(route),
         };
-        // A saved route may be gone from a newer version of the app.
-        let mut stack: Vec<R> = below
-            .iter()
-            .filter_map(|path| R::from_path(path.as_str()?).ok())
-            .collect();
-        stack.push(route);
-        Ok(stack)
+        let shell = self.0.shell.borrow().clone();
+        let tabs = saved(TABS).and_then(Json::as_object);
+        let parked = shell.zip(tabs).map(|(shell, tabs)| {
+            let tabs = tabs.iter();
+            tabs.filter_map(|(path, routes)| Some((shell.tab_at(path)?, known_routes(routes)?)))
+                .collect()
+        });
+        Ok(Open {
+            stack,
+            parked: parked.unwrap_or_default(),
+        })
     }
 
-    fn restore_route_information(&self, stack: &Vec<R>) -> Result<RouteInformation, RouterError> {
-        let paths = |routes: &[R]| routes.iter().map(R::to_path).collect::<Vec<_>>();
-        let (route, below) = stack
+    fn restore_route_information(&self, open: &Open<R>) -> Result<RouteInformation, RouterError> {
+        let (route, below) = open
+            .stack
             .split_last()
             .ok_or_else(|| RouterError::Parse("there is no route".into()))?;
-        let below = paths(below);
-        let state = (below != paths(&parents(route))).then(|| json!({ BELOW: below }));
+        let mut state = serde_json::Map::new();
+        let mut parents = self.0.with_parents(route.clone());
+        parents.pop();
+        let below = paths_of(below);
+        if below != paths_of(&parents) {
+            state.insert(BELOW.into(), json!(below));
+        }
+        if let Some(shell) = &*self.0.shell.borrow()
+            && !open.parked.is_empty()
+        {
+            let parked = open.parked.iter();
+            let tabs: serde_json::Map<_, _> = parked
+                .map(|(tab, routes)| (shell.first(*tab).to_path(), json!(paths_of(routes))))
+                .collect();
+            state.insert(TABS.into(), tabs.into());
+        }
+        let state = (!state.is_empty()).then_some(Json::Object(state));
         Ok(RouteInformation::with_state(route.to_path(), state))
     }
 }
@@ -625,7 +870,7 @@ impl<R: Routes> Clone for AppRouter<R> {
 
 impl<R: Routes> fmt::Debug for AppRouter<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let stack = self.state.pages.routes();
+        let stack = self.state.routes();
         f.debug_tuple("AppRouter")
             .field(&stack.iter().map(R::to_path).collect::<Vec<_>>())
             .finish()
