@@ -1,4 +1,4 @@
-use incular_devtools_ui::logo::{BRAND_VIOLET, covered, rasterize};
+use incular_devtools_ui::logo::{covered, rasterize, tile};
 
 fn alpha(pixels: &[u8], size: u32, x: u32, y: u32) -> u8 {
     pixels[((y * size + x) * 4 + 3) as usize]
@@ -9,17 +9,13 @@ fn raster_is_non_empty_and_uses_the_requested_colour() {
     let pixels = rasterize(64, [128, 0, 255]);
     assert_eq!(pixels.len(), 64 * 64 * 4);
     let opaque = pixels.chunks(4).filter(|px| px[3] == 255).count();
-    // Two discs minus stripes and gaps still cover well over a third of the box.
+    // Two squares minus stripes and gaps still cover well over a third of the box.
     assert!(opaque > 64 * 64 / 3, "only {opaque} opaque pixels");
     assert!(
         pixels.chunks(4).any(|px| px[3] == 0),
         "corners must be clear"
     );
     assert!(pixels.chunks(4).all(|px| px[..3] == [128, 0, 255]));
-    assert_eq!(
-        [BRAND_VIOLET.red, BRAND_VIOLET.green, BRAND_VIOLET.blue],
-        [128, 0, 255]
-    );
 }
 
 #[test]
@@ -37,7 +33,6 @@ fn mark_bounds_are_symmetric_in_the_frame() {
             }
         }
     }
-    // The SVG view box leaves equal margins on every side of the mark.
     let (margin_left, margin_right) = (left, size - 1 - right);
     let (margin_top, margin_bottom) = (top, size - 1 - bottom);
     assert!(
@@ -55,15 +50,30 @@ fn mark_bounds_are_symmetric_in_the_frame() {
 }
 
 #[test]
-fn geometry_has_the_ring_gaps_and_stripe_cutouts() {
-    // Centres of both circles, offset off any stripe, are solid.
-    assert!(covered(258., 204.5 - 40.));
-    // The back circle's own outline ring is cut away (r = 134 from its centre).
-    assert!(!covered(258. + 134., 204.5));
-    // Outside both circles is empty.
-    assert!(!covered(125., 70.));
-    // A stripe passes through y = x + 8: a point on it inside the front circle is cut,
-    // a point just beside it is solid.
-    assert!(!covered(330., 338.));
-    assert!(covered(330., 338. + 12.));
+fn geometry_has_the_gap_and_the_stripes() {
+    // Each square, away from any cut.
+    assert!(covered(6., 6.));
+    assert!(covered(14., 27.));
+    // The gap between the squares, beside and above the front one.
+    assert!(!covered(10., 18.));
+    assert!(!covered(18., 10.));
+    // Outside both squares, and their rounded corners.
+    assert!(!covered(27., 5.));
+    assert!(!covered(2.5, 2.5));
+    assert!(!covered(29.5, 29.5));
+    // On each stripe, and just beside it.
+    for (x, y) in [(18., 23.), (20.5, 20.), (23., 17.)] {
+        assert!(!covered(x, y), "a stripe goes through {x}, {y}");
+        assert!(covered(x, y + 2.));
+        assert!(covered(x, y - 2.));
+    }
+}
+
+#[test]
+fn the_window_icon_can_be_seen_on_any_color() {
+    let pixels = tile(64);
+    assert_eq!(alpha(&pixels, 64, 0, 0), 0, "corners must be clear");
+    let has = |color: [u8; 4]| pixels.chunks(4).any(|pixel| pixel == color);
+    assert!(has([24, 24, 27, 255]), "no dark tile");
+    assert!(has([250, 250, 250, 255]), "no light mark");
 }

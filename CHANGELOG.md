@@ -103,6 +103,8 @@ a version and date when publishing.
   `src/ui/magicui/marquee.rs`. Icons come one at a time:
   `icons/lucide/house` is `HOUSE` in `src/ui/icons/lucide.rs`, and
   `cargo incular icons` finds them by name or lists the libraries by maker.
+- Incular has a new logo: two squares in black or white, in place of the two
+  violet circles. DevTools and the documentation use it.
 - Left and right arrow keys in long documents now locate the caret through
   the layout's line index, keeping the same position at soft wraps.
 - `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,

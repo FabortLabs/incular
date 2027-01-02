@@ -1,63 +1,53 @@
 //! The Incular brand mark, drawn natively at any size.
 //!
-//! The mark (`docs/public/incular.svg`) is two overlapping circles of
-//! radius 130 in a 364 x 361 view box. A thin ring gap (8 units, centred on
-//! radius 134) separates the circles wherever one outline crosses the other,
-//! and five 45 degree stripes (8.5 wide, 64 apart) are cut out of the front
-//! circle. [`covered`] describes that shape analytically; [`mark`] paints it
-//! with clip paths and [`rasterize`] samples it for window icons.
+//! The mark (`docs/public/incular.svg`) is two overlapping rounded squares in
+//! a 32 x 32 view box, with a gap of 1.8 where the front one covers the other
+//! and three 45 degree stripes cut out of the front one. It has no color of its
+//! own: it is black on light surfaces and white on dark ones. [`covered`]
+//! describes that shape analytically; [`mark`] and [`window_icon`] sample it.
 
 use incular::prelude::*;
 
-/// Brand violet of the mark (`#8000FF`).
-pub const BRAND_VIOLET: Color = Color::rgba(128, 0, 255, 255);
+/// The mark fills the view box from 2 to 30, in both directions.
+const VIEW_START: f32 = 2.;
+const VIEW_SIZE: f32 = 28.;
+const SIDE: f32 = 19.;
+const RADIUS: f32 = 5.;
+const BACK: f32 = 2.;
+const FRONT: f32 = 11.;
+/// Between the squares, and the width of a stripe.
+const GAP: f32 = 1.8;
+/// `y = x + c` intercepts of the three stripes.
+const STRIPES: [f32; 3] = [5., -0.5, -6.];
+/// The window icon's tile, and the mark on it.
+const TILE: [u8; 3] = [24, 24, 27];
+const ON_TILE: [u8; 3] = [250, 250, 250];
 
-const VIEW_X: f32 = 120.;
-const VIEW_Y: f32 = 66.5;
-const VIEW_WIDTH: f32 = 364.;
-const VIEW_HEIGHT: f32 = 361.;
-const BACK: (f32, f32) = (258., 204.5);
-const FRONT: (f32, f32) = (346., 289.5);
-const RADIUS: f32 = 130.;
-/// Ring gap around each circle outline: radii 130 to 138.
-const RING_OUTER: f32 = 138.;
-/// Stripes are clipped to a circle slightly larger than the front circle.
-const STRIPE_CLIP: f32 = 133.;
-const STRIPE_WIDTH: f32 = 8.5;
-/// `y = x + c` intercepts of the five stripes.
-const STRIPES: [f32; 5] = [-184., -120., -56., 8., 72.];
-
-fn distance(x: f32, y: f32, center: (f32, f32)) -> f32 {
-    ((x - center.0).powi(2) + (y - center.1).powi(2)).sqrt()
+/// Whether the point is in the square from `start` to `start + side`, in both
+/// directions, with rounded corners.
+fn in_square(x: f32, y: f32, start: f32, side: f32, radius: f32) -> bool {
+    let half = side / 2.;
+    let center = start + half;
+    let across = ((x - center).abs() - half + radius).max(0.);
+    let down = ((y - center).abs() - half + radius).max(0.);
+    (x - center).abs() <= half && (y - center).abs() <= half && across.hypot(down) <= radius
 }
 
 /// Whether the point `(x, y)`, in the SVG view box, is part of the mark.
 pub fn covered(x: f32, y: f32) -> bool {
-    let to_back = distance(x, y, BACK);
-    let to_front = distance(x, y, FRONT);
-    if to_back >= RADIUS && to_front >= RADIUS {
-        return false;
+    if in_square(x, y, FRONT, SIDE, RADIUS) {
+        let half = GAP / 2. * std::f32::consts::SQRT_2;
+        return STRIPES.iter().all(|c| (y - x - c).abs() > half);
     }
-    // Ring gaps cut through both circles, wherever either outline passes.
-    if (RADIUS..=RING_OUTER).contains(&to_back) || (RADIUS..=RING_OUTER).contains(&to_front) {
-        return false;
-    }
-    if to_front <= STRIPE_CLIP {
-        let half = STRIPE_WIDTH / 2. * std::f32::consts::SQRT_2;
-        if STRIPES.iter().any(|c| (y - x - c).abs() <= half) {
-            return false;
-        }
-    }
-    true
+    in_square(x, y, BACK, SIDE, RADIUS)
+        && !in_square(x, y, FRONT - GAP, SIDE + GAP * 2., RADIUS + GAP)
 }
 
 /// Renders the mark as straight-alpha RGBA, `size` x `size` pixels, using
-/// 4 x 4 supersampling. The mark is centred and fits the square.
+/// 4 x 4 supersampling. The mark fills the square.
 pub fn rasterize(size: u32, color: [u8; 3]) -> Vec<u8> {
     const SAMPLES: u32 = 4;
-    let scale = size as f32 / VIEW_WIDTH.max(VIEW_HEIGHT);
-    let top = (size as f32 - VIEW_HEIGHT * scale) / 2.;
-    let left = (size as f32 - VIEW_WIDTH * scale) / 2.;
+    let scale = size as f32 / VIEW_SIZE;
     let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     for row in 0..size {
         for column in 0..size {
@@ -66,8 +56,8 @@ pub fn rasterize(size: u32, color: [u8; 3]) -> Vec<u8> {
                 for sx in 0..SAMPLES {
                     let px = column as f32 + (sx as f32 + 0.5) / SAMPLES as f32;
                     let py = row as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
-                    let x = (px - left) / scale + VIEW_X;
-                    let y = (py - top) / scale + VIEW_Y;
+                    let x = px / scale + VIEW_START;
+                    let y = py / scale + VIEW_START;
                     hits += u32::from(covered(x, y));
                 }
             }
@@ -82,9 +72,42 @@ pub fn rasterize(size: u32, color: [u8; 3]) -> Vec<u8> {
     pixels
 }
 
-/// The mark as a native window icon (`size` x `size`, brand violet).
+/// The mark as a native window icon, `size` x `size`: white on a dark tile,
+/// because the bar that shows it can be light or dark.
 pub fn window_icon(size: u32) -> Option<WindowIcon> {
-    WindowIcon::from_rgba(rasterize(size, [128, 0, 255]), size, size).ok()
+    WindowIcon::from_rgba(tile(size), size, size).ok()
+}
+
+/// The pixels of [`window_icon`], as straight-alpha RGBA.
+pub fn tile(size: u32) -> Vec<u8> {
+    const SAMPLES: u32 = 4;
+    /// How much of the tile the mark is wide, and the tile's corners.
+    const MARK: f32 = 0.64;
+    const CORNER: f32 = 0.22;
+    let margin = (1. - MARK) / 2.;
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    for row in 0..size {
+        for column in 0..size {
+            let (mut inside, mut marked) = (0, 0);
+            for sample in 0..SAMPLES * SAMPLES {
+                let at = |pixel: u32, step: u32| {
+                    (pixel as f32 + (step as f32 + 0.5) / SAMPLES as f32) / size as f32
+                };
+                let (x, y) = (at(column, sample % SAMPLES), at(row, sample / SAMPLES));
+                if in_square(x, y, 0., 1., CORNER) {
+                    let view = |place: f32| (place - margin) / MARK * VIEW_SIZE + VIEW_START;
+                    inside += 1;
+                    marked += u32::from(covered(view(x), view(y)));
+                }
+            }
+            for (tile, mark) in TILE.into_iter().zip(ON_TILE) {
+                let sum = u32::from(tile) * (inside - marked) + u32::from(mark) * marked;
+                pixels.push((sum / inside.max(1)) as u8);
+            }
+            pixels.push((inside * 255 / (SAMPLES * SAMPLES)) as u8);
+        }
+    }
+    pixels
 }
 
 type CacheKey = (u32, [u8; 4]);
@@ -123,21 +146,11 @@ fn image(pixels: u32, color: Color) -> Option<ImageHandle> {
 /// for 2x displays) and drawn as an image: the mark's cut-outs would
 /// otherwise need nested even-odd clip paths.
 pub fn mark(size: f32, color: Color) -> Widget {
-    let height = size * VIEW_HEIGHT / VIEW_WIDTH;
     let pixels = (size * 3.).ceil().max(1.) as u32;
+    let square = |side| incular::core::Rect::from_origin_size(Offset::ZERO, Size::new(side, side));
     let mut canvas = Canvas::default();
     if let Some(image) = image(pixels, color) {
-        // The raster is square with the mark centred in it.
-        let side = size.max(height);
-        let source = incular::core::Rect::from_origin_size(
-            Offset::ZERO,
-            Size::new(pixels as f32, pixels as f32),
-        );
-        let destination = incular::core::Rect::from_origin_size(
-            Offset::new(0., (height - side) / 2.),
-            Size::new(side, side),
-        );
-        canvas.image(image, source, destination);
+        canvas.image(image, square(pixels as f32), square(size));
     }
-    CustomPaint::new(Size::new(size, height), canvas.finish()).into()
+    CustomPaint::new(Size::new(size, size), canvas.finish()).into()
 }

@@ -561,7 +561,7 @@ pub(crate) fn build_inspector(
         Padding::new(
             EdgeInsets::symmetric(6., 36.),
             column([
-                crate::logo::mark(56., crate::logo::BRAND_VIOLET),
+                crate::logo::mark(56., text_primary()),
                 gap(1., 18.),
                 heading("Inspect your application", 20.),
                 gap(1., 12.),
