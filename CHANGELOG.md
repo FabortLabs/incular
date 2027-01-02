@@ -1478,6 +1478,11 @@ a version and date when publishing.
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures
   are new too.
+- Scrolling a page of many focusable controls costs less. Where each one lies is
+  worked out from what they have in common once, not for each: a scrolled frame
+  with 1,000 controls takes 526k instructions instead of 3.3M, and 0.6M instead
+  of 17M below 64 more widgets (callgrind,
+  `crates/incular-runtime/benches/focus_geometry.rs`).
 
 ## 0.1.6 — 2026-12-12
 
