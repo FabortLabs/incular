@@ -13,9 +13,10 @@ use crate::{
 pub struct Modal {
     pub content: Widget,
     pub barrier_color: Color,
-    /// Whether a press on the barrier and Escape close it. Back always does,
-    /// as in Flutter.
+    /// Whether a press on the barrier closes it.
     pub barrier_dismissible: bool,
+    /// Whether Escape closes it. Back always does, as in Flutter.
+    pub escape_dismissible: bool,
     pub close: Rc<dyn Fn()>,
 }
 
@@ -62,7 +63,7 @@ impl Modal {
             Positioned::fill(content).into(),
         ]))
         .into();
-        let (close, escape) = (self.close.clone(), self.barrier_dismissible);
+        let (close, escape) = (self.close.clone(), self.escape_dismissible);
         portal
             .presentation(TransientPresentation::Overlay)
             .overlay_child(layers)

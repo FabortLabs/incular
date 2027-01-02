@@ -92,6 +92,7 @@ impl DialogHandle {
                     content: handle.dialog.build(&current_control_theme(context)),
                     barrier_color: handle.barrier_color,
                     barrier_dismissible: handle.barrier_dismissible,
+                    escape_dismissible: handle.barrier_dismissible,
                     close: Rc::new(move || close.close()),
                 }
             });

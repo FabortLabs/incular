@@ -24,6 +24,8 @@ mod document_editor;
 mod menu_items;
 #[path = "migrated_tests.rs"]
 mod migrated_tests;
+#[path = "modals.rs"]
+mod modals;
 #[path = "resize_rebuilds.rs"]
 mod resize_rebuilds;
 #[path = "right_to_left.rs"]

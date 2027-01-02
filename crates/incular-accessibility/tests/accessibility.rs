@@ -123,6 +123,24 @@ fn checkable_states_preserve_mixed_and_absent_values() {
     }
 }
 
+/// Desktop screen readers have no gesture to dismiss something, so a dialog
+/// needs a button or a key that closes it.
+#[test]
+fn a_desktop_dialog_offers_no_dismiss_gesture() {
+    let mut tree = SemanticsTree::new();
+    let mut dialog = node(Role::AlertDialog);
+    dialog.label = Some("Delete?".into());
+    dialog.actions = vec![SemanticActionKind::Dismiss];
+    let id = tree.insert(dialog);
+    tree.set_root(Some(id));
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    let native = NodeId(projection.native_node_id(id).expect("mapped"));
+    let node = &update.nodes.iter().find(|(id, _)| *id == native).unwrap().1;
+    assert_eq!(node.role(), AccessKitRole::AlertDialog);
+    assert!(!node.supports_action(Action::Click));
+}
+
 #[test]
 fn button_role_name_action_and_bounds_are_projected() {
     let mut tree = SemanticsTree::new();

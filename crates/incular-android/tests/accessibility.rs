@@ -322,6 +322,26 @@ fn speech_instructions_move_with_the_joined_text() {
 }
 
 #[test]
+fn a_dialog_offers_the_dismiss_gesture_if_it_can_close() {
+    let dialog = |actions| SemanticNode {
+        label: Some("Delete?".into()),
+        actions,
+        ..node(Role::AlertDialog)
+    };
+    let (mut page, semantic, id) = Page::single(dialog(vec![SemanticActionKind::Dismiss]));
+    let described = page.described(id);
+    assert!(action_ids(&described).contains(&action::DISMISS));
+    assert!(described.flags.contains(NodeFlags::DISMISSABLE));
+    let request = page.act(id, action::DISMISS).request.expect("a request");
+    assert_eq!(
+        (request.node, request.action),
+        (semantic, SemanticAction::Dismiss)
+    );
+    let described = describe(dialog(vec![]));
+    assert!(!action_ids(&described).contains(&action::DISMISS));
+}
+
+#[test]
 fn a_slider_tells_its_range() {
     let range = |value: Option<&str>, role| {
         let mut slider = node(role);

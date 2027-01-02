@@ -1,14 +1,14 @@
 //! Native drawer surface built on the retained stack/interaction primitives.
 
 use crate::direction::text_direction;
+use crate::modal::{close, dialog, in_place};
 use crate::overlay::Side;
 use crate::theme::{ControlTheme, current_control_theme};
 use incular_config::{EdgeInsets, TextDirection};
 use incular_core::Color;
-use incular_semantics::{Role as SemanticRole, SemanticState};
-use incular_widgets::internal::{ActionSurface, ExplicitSemantics};
+use incular_semantics::Role;
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Builder, ColoredBox, Container, Positioned, SizedBox, Stack,
+    BorderRadius, BoxDecoration, Builder, Container, ModalBarrier, Positioned, SizedBox, Stack,
     StackFit, Widget,
 };
 use std::rc::Rc;
@@ -25,6 +25,8 @@ pub struct Root {
     width: f32,
     #[builder(default, setter(strip_option, into))]
     child: Option<Widget>,
+    #[builder(default, setter(strip_option, into))]
+    label: Option<String>,
     #[builder(default, setter(strip_option, into))]
     panel: Option<Widget>,
     #[builder(default = true)]
@@ -104,6 +106,13 @@ impl Root {
         self
     }
 
+    /// What a screen reader calls it, such as its title.
+    #[must_use]
+    pub fn label(mut self, value: impl Into<String>) -> Self {
+        self.label = Some(value.into());
+        self
+    }
+
     #[must_use]
     pub fn on_open_change(mut self, callback: impl Fn(bool) + 'static) -> Self {
         self.on_open_change = Some(Rc::new(callback));
@@ -130,14 +139,13 @@ impl Root {
         let mut children = vec![base];
         if self.open {
             if self.modal {
-                let mut hit =
-                    ActionSurface::with_child(SizedBox::shrink()).color(Color::TRANSPARENT);
-                if let Some(close) = self.on_open_change.clone() {
-                    hit = hit.on_click(move || close(false));
-                }
-                children.push(Positioned::fill(ColoredBox::new(BARRIER, hit)).into());
+                let barrier = ModalBarrier::new()
+                    .color(BARRIER)
+                    .dismissible(self.on_open_change.is_some())
+                    .on_dismiss(close(self.on_open_change.clone()));
+                children.push(Positioned::fill(barrier).into());
             }
-            let panel = Container::new()
+            let panel: Widget = Container::new()
                 .width(self.width)
                 .padding(self.panel_padding)
                 .decoration(
@@ -149,7 +157,15 @@ impl Root {
                     self.panel
                         .clone()
                         .unwrap_or_else(|| SizedBox::shrink().into()),
-                );
+                )
+                .into();
+            let panel = if self.modal {
+                let change = &self.on_open_change;
+                let panel = dialog(panel, Role::Dialog, self.label.clone(), change.clone());
+                in_place(panel, change.clone())
+            } else {
+                panel
+            };
             children.push(
                 match self.side.resolve(direction) {
                     Side::Left | Side::Start => Positioned::new(panel).left(0.).top(0.).bottom(0.),
@@ -160,17 +176,7 @@ impl Root {
                 .into(),
             );
         }
-        let stack = Widget::from(Stack::new(children).fit(StackFit::Passthrough));
-        if !self.open {
-            return stack;
-        }
-        stack.semantics(
-            ExplicitSemantics::new(SemanticRole::Dialog).state(SemanticState {
-                enabled: true,
-                expanded: Some(true),
-                ..SemanticState::default()
-            }),
-        )
+        Stack::new(children).fit(StackFit::Passthrough).into()
     }
 }
 
