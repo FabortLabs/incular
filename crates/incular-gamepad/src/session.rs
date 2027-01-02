@@ -26,16 +26,31 @@ pub(super) struct State {
     next: u64,
     current: BTreeMap<u64, Pad>,
     baseline: bool,
+    source_retired: bool,
 }
 impl State {
     pub(super) fn pause(&mut self) {
         self.baseline = true;
+    }
+    fn retire_source(&mut self) {
+        self.pause();
+        self.source_retired = true;
     }
     pub(super) fn update(&mut self, samples: Samples) -> Frame {
         let mut frame = Frame {
             unmapped: samples.unmapped,
             ..Default::default()
         };
+        // Opaque native keys identify connections only within one backend
+        // lifetime. After a terminal failure or the last listener's drop,
+        // a new backend can recycle its key namespace. Retire old IDs before
+        // observing any new pad; an ordinary visibility pause is different.
+        if std::mem::take(&mut self.source_retired) {
+            frame
+                .events
+                .extend(self.current.values().map(|pad| Event::Disconnected(pad.id)));
+            self.current.clear();
+        }
         let mut next = BTreeMap::new();
         for mut sample in samples.pads.into_iter().take(MAX_PADS) {
             if next.contains_key(&sample.key) {
@@ -252,6 +267,7 @@ impl Session {
         if matches!(result, Err(DeviceError::Unsupported | DeviceError::Busy)) {
             self.failed.set(true);
             self.backend.borrow_mut().take();
+            self.state.borrow_mut().retire_source();
             self.reconcile();
         }
         let listeners: Vec<_> = self.listeners.borrow().keys().copied().collect();
@@ -315,7 +331,7 @@ impl Drop for Subscription {
         if self.session.listeners.borrow().is_empty() {
             self.session.ticker.stop();
             self.session.backend.borrow_mut().take();
-            self.session.state.borrow_mut().pause();
+            self.session.state.borrow_mut().retire_source();
             self.session.observer.borrow_mut().take();
         }
     }

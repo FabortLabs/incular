@@ -176,3 +176,55 @@ fn failing_subscriber_is_reported_once_and_other_receives_frame() {
     assert_eq!(errors.get(), 1);
     assert_eq!(frames.borrow().len(), 2);
 }
+
+#[test]
+fn a_reopened_backend_cannot_reuse_the_previous_connection_identity() {
+    let fake = FakeGamepads::new();
+    let frames = Rc::new(RefCell::new(Vec::<Frame>::new()));
+    let received = frames.clone();
+    let _first = fake.subscribe(move |result| {
+        if let Ok(frame) = result {
+            received.borrow_mut().push(frame.clone());
+        }
+    });
+    let mut now = Instant::now();
+    fake.set_pads(vec![pad(1, false)], 0);
+    tick(&mut now);
+    let old = frames.borrow()[0].pads[0].id;
+    // An unsupported source is destroyed. A reopened native source may
+    // start its opaque key sequence from the beginning for different pads.
+    fake.set_unsupported(true);
+    tick(&mut now);
+    fake.set_unsupported(false);
+    let mut replacement = pad(1, true);
+    replacement.name = "Another controller".into();
+    fake.set_pads(vec![replacement], 0);
+    let (_new, joined) = setup(&fake);
+    tick(&mut now);
+    let frames = frames.borrow();
+    let frame = &frames[1];
+    let new = frame.pads[0].id;
+    assert_ne!(new, old);
+    assert!(frame.events.contains(&Event::Disconnected(old)));
+    assert!(frame.events.contains(&Event::Connected(new)));
+    assert_eq!(frame.events.len(), 2);
+    assert_eq!(joined.borrow()[0].events, [Event::Connected(new)]);
+}
+
+#[test]
+fn last_listener_drop_retires_the_fake_backend_namespace_too() {
+    let fake = FakeGamepads::new();
+    let (first, frames) = setup(&fake);
+    let mut now = Instant::now();
+    fake.set_pads(vec![pad(1, false)], 0);
+    tick(&mut now);
+    let old = frames.borrow()[0].pads[0].id;
+    drop(first);
+    fake.set_pads(vec![pad(1, true)], 0);
+    let (_second, frames) = setup(&fake);
+    tick(&mut now);
+    let frames = frames.borrow();
+    let new = frames[0].pads[0].id;
+    assert_ne!(new, old);
+    assert_eq!(frames[0].events, [Event::Connected(new)]);
+}
