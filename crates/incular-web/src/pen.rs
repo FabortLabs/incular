@@ -285,7 +285,12 @@ fn receive(
             }
             _ => {
                 if in_contact && !state.active.contains(&id) {
-                    if event_type != "pointerdown" && !matches!(event.button(), 0 | 5) {
+                    // Entering the canvas with a tip already held is
+                    // not a press, even if the event reports button 0.
+                    // A chorded tip/eraser transition may arrive as move.
+                    if event_type != "pointerdown"
+                        && !(event_type == "pointermove" && matches!(event.button(), 0 | 5))
+                    {
                         return;
                     }
                     if state.active.len() >= MAX_CONTACTS {

@@ -140,7 +140,11 @@ try {
     return fresh;
   }
   const phases=(rows,expected)=>assert.deepEqual(rows.map(r=>r.phase),expected,JSON.stringify(rows));
-  let rows=await pen("pointermove",{tiltX:-30,tiltY:15,pressure:0,buttons:2});
+  let rows=await pen("pointerover",{buttons:1,button:0,pressure:.8});
+  phases(rows,[]);
+  rows=await pen("pointermove",{buttons:1,button:-1,pressure:.9});
+  phases(rows,[]);
+  rows=await pen("pointermove",{tiltX:-30,tiltY:15,pressure:0,buttons:2});
   phases(rows,["Move"]);
   assert.equal(rows[0].kind,"Stylus");assert.equal(rows[0].buttons,0);assert.equal(rows[0].barrel,true);
   const first=rows[0].pointer;near(rows[0].tilt,-Math.PI/6,"signed max tilt");near(rows[0].x,100.25,"DPR x");near(rows[0].y,100.5,"DPR y");
