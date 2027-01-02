@@ -31,6 +31,10 @@ mod resize;
 mod system_listener;
 #[doc(hidden)]
 pub mod toast;
+#[cfg(target_os = "windows")]
+mod trackpad;
+#[cfg(target_os = "windows")]
+mod trackpad_state;
 
 pub use incular_desktop::RunError;
 
@@ -116,6 +120,21 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
             } else {
                 incular_platform::CapabilitySupport::Unsupported
             };
+        capabilities.advanced_input.trackpad_gestures = capabilities.advanced_input.stylus;
+    }
+
+    fn install_native_trackpad(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeTrackpadSink,
+    ) -> Option<incular_platform::CapabilitySupport> {
+        Some(incular_platform::CapabilitySupport::from_supported(
+            trackpad::install(window, sink),
+        ))
+    }
+
+    fn uninstall_native_trackpad(&self, window: &winit::window::Window) {
+        trackpad::uninstall(window);
     }
 
     #[cfg(feature = "media")]

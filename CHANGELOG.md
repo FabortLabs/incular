@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Windows Precision Touchpads emit native pan/zoom through an owned
+  DirectManipulation viewport, without double inertia. Linux retains its
+  explicit unsupported native gesture capability until the backend exposes
+  reliable source data.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

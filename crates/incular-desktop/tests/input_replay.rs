@@ -224,3 +224,31 @@ fn popup_translation_offsets_positions_once_without_changing_device_or_scroll() 
         scroll
     );
 }
+
+#[test]
+fn native_popup_pan_zoom_offsets_only_the_focal_position() {
+    use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase};
+    let event = PointerPanZoomEvent {
+        device: 0,
+        pointer: 44,
+        position: Offset::new(12.5, 30.25),
+        phase: PointerPanZoomPhase::Update {
+            pan: Offset::new(-15., 8.),
+            scale: 1.5,
+            rotation: 0.,
+        },
+        time: Instant::now(),
+        synthesized: false,
+    };
+    let translated = transient_input::offset_transient_platform_event(
+        PlatformEvent::Input(InputEvent::PointerPanZoom(event)),
+        Offset::new(100., 50.),
+    );
+    assert_eq!(
+        translated,
+        PlatformEvent::Input(InputEvent::PointerPanZoom(PointerPanZoomEvent {
+            position: Offset::new(112.5, 80.25),
+            ..event
+        }))
+    );
+}
