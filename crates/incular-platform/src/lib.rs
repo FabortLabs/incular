@@ -232,7 +232,7 @@ pub use platform_view::{
 };
 pub use pointer::{
     CursorGrabMode, HoverDeviceChange, HoverDeviceEvent, LogicalWindowPosition,
-    LogicalWindowPositionError, NativePointerSample, PointerMetadata,
+    LogicalWindowPositionError, NativePointerSample, PointerMetadata, RelativeMouseMotionEvent,
 };
 pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use spell_check::{
@@ -1387,6 +1387,8 @@ pub enum PlatformEvent {
     /// A hover-capable device is added or removed at a known position.
     /// Does not synthesize an ordinary move or a pointer press.
     HoverDevice(HoverDeviceEvent),
+    /// Position-free input for a window with a confirmed mouse lock.
+    RelativeMouseMotion(RelativeMouseMotionEvent),
     /// Action chosen by a native software keyboard (for example Done, Next,
     /// or Search). Desktop backends normally express the same behavior as a
     /// physical Enter key, while mobile hosts can forward the IME action

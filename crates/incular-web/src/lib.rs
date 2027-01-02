@@ -37,6 +37,8 @@ mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod mouse_look;
+#[cfg(target_arch = "wasm32")]
 mod notifications;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
@@ -255,6 +257,7 @@ struct WebPlatformServices {
     first_frame_event_queued: std::cell::Cell<bool>,
     dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -276,6 +279,7 @@ impl WebPlatformServices {
             first_frame_event_queued: std::cell::Cell::new(false),
             dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
+            mouse_look: mouse_look::MouseLook::default(),
         }
     }
 
@@ -290,6 +294,41 @@ impl WebPlatformServices {
 impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
+    }
+
+    fn refine_advanced_input_capabilities(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        capabilities: &mut incular_platform::PlatformCapabilities,
+    ) {
+        if system == incular_platform::NativeWindowSystem::Web {
+            capabilities.advanced_input.relative_mouse_motion = if mouse_look::supported() {
+                incular_platform::CapabilitySupport::Supported
+            } else {
+                incular_platform::CapabilitySupport::Unsupported
+            };
+        }
+    }
+
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window, sink))
+    }
+
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
     }
 
     fn configure_window_attributes(

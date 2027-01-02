@@ -223,6 +223,8 @@ pub struct Application {
     pub(crate) last_window_policy: LastWindowPolicy,
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
+    relative_mouse_motion:
+        Option<Box<dyn FnMut(WindowId, incular_platform::RelativeMouseMotionEvent)>>,
     window_focus_observers: WindowFocusObservers,
     pub(crate) dismissals: crate::window_relations::PendingDismissals,
     pub(crate) window_environment_observers:
@@ -542,6 +544,7 @@ impl Application {
             last_window_policy: LastWindowPolicy::ExitOnLastWindow,
             should_exit: false,
             close_request: None,
+            relative_mouse_motion: None,
             window_focus_observers: WindowFocusObservers::default(),
             dismissals: Default::default(),
             window_environment_observers: Default::default(),
@@ -2041,6 +2044,21 @@ impl Application {
         }
     }
 
+    /// Receives position-free mouse deltas on the UI thread, identified by
+    /// the window that owns the confirmed cursor lock. Replaces any previous
+    /// callback; ordinary pointer gestures are not synthesized from deltas.
+    pub fn on_relative_mouse_motion(
+        &mut self,
+        callback: impl FnMut(WindowId, incular_platform::RelativeMouseMotionEvent) + 'static,
+    ) {
+        self.relative_mouse_motion = Some(Box::new(callback));
+    }
+
+    /// Removes the application mouse-look listener.
+    pub fn clear_relative_mouse_motion(&mut self) {
+        self.relative_mouse_motion = None;
+    }
+
     /// Routes a normalized event to exactly one retained root.
     pub fn handle_window_event(&mut self, event: WindowEvent) {
         self.handle_window_event_for_host(event);
@@ -2091,6 +2109,34 @@ impl Application {
                 }
                 self.manager.sync_restorable_windows(true);
                 self.settle_restoration_frames(None);
+            }
+            WindowEventKind::Platform(PlatformEvent::RelativeMouseMotion(motion)) => {
+                if self.contains_window(window_id)
+                    && !self.is_window_blocked(window_id)
+                    && let Some(motion) = incular_platform::RelativeMouseMotionEvent::new(
+                        motion.device,
+                        motion.delta_x,
+                        motion.delta_y,
+                    )
+                    && let Some(callback) = self.relative_mouse_motion.as_mut()
+                    && let Err(payload) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            callback(window_id, motion);
+                        }))
+                {
+                    let message = payload
+                        .downcast_ref::<&str>()
+                        .copied()
+                        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                        .unwrap_or("relative mouse motion callback panicked");
+                    FlutterError::report_error(
+                        &FlutterErrorDetails::new(message)
+                            .library("widgets library")
+                            .context(ErrorDescription::new(
+                                "while dispatching relative mouse motion",
+                            )),
+                    );
+                }
             }
             WindowEventKind::Platform(PlatformEvent::Environment(environment)) => {
                 self.set_window_environment(window_id, environment);

@@ -3,7 +3,7 @@ use incular_host::PresentGate;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
-    PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
+    PlatformLifecycle, PlatformOperationError, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
     device::{DeviceError, DeviceReply},
     links::{self, Capabilities, DeclaredLinks},
@@ -207,6 +207,27 @@ pub trait DesktopPlatformServices {
         &self,
     ) -> Option<Box<dyn FnMut(*const std::ffi::c_void) -> bool + 'static>> {
         None
+    }
+
+    /// Start an owned, verifiable mouse lock. None retains Winit's native
+    /// cursor-grab command. Browser/AppKit facades supply scoped motion
+    /// callbacks rather than consuming global device motion.
+    fn begin_mouse_look(
+        &self,
+        _window: &Window,
+        _sink: crate::NativeMouseLookSink,
+    ) -> Option<Result<crate::NativeMouseLookStart, PlatformOperationError>> {
+        None
+    }
+
+    /// Release only a lock owned by this window. None uses Winit.
+    fn end_mouse_look(&self, _window: &Window) -> Option<crate::NativeMouseLookEnd> {
+        None
+    }
+
+    /// True only while the facade can verify the native lock for this window.
+    fn mouse_look_active(&self, _window: &Window) -> bool {
+        false
     }
 
     /// Drains native metadata captured for one Winit pointer contact. This is

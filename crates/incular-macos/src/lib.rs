@@ -13,6 +13,8 @@ mod environment;
 #[cfg(target_os = "macos")]
 mod links;
 #[cfg(target_os = "macos")]
+mod mouse_look;
+#[cfg(target_os = "macos")]
 pub mod native_views;
 #[cfg(target_os = "macos")]
 mod owned_windows;
@@ -47,10 +49,39 @@ struct MacosDesktopPlatformServices {
     menus: std::rc::Rc<platform_menus::MacosPlatformMenuDelegate>,
     environment: environment::MacosEnvironmentState,
     native_views: native_views::WindowViews,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_os = "macos")]
 impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
+    fn refine_advanced_input_capabilities(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        capabilities: &mut incular_platform::PlatformCapabilities,
+    ) {
+        if system == incular_platform::NativeWindowSystem::AppKit {
+            capabilities.advanced_input.relative_mouse_motion =
+                incular_platform::CapabilitySupport::Supported;
+        }
+    }
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window, sink))
+    }
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
+    }
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
