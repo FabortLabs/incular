@@ -28,6 +28,17 @@ the platform main thread; `MobileEngine::frame` is called from the platform's
 frame callback (Choreographer, `CADisplayLink`) and returns whether another
 frame is needed.
 
+With the optional debug-only `devtools` feature, the shell can call
+`MobileEngine::enable_devtools` with its own private app directory. Without
+a valid one-shot launch request, this does not start the transport or the
+background runtime. The shared host's command pump runs in the existing
+main-thread wake, diagnostic overlays and actual frame records use the
+mobile presentation path, and a single delayed wake flushes a final
+throttled tree sample. The authenticated CLI lifetime connection must
+remain open; its closure revokes the shared state without requiring the
+app itself to exit. No display refresh budget is invented when the mobile
+shell does not supply one.
+
 On mobile the app's `main` does not own the event loop. `incular::run(app)`
 calls `install_application`, and the shell takes the application with
 `take_application`. See the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md).

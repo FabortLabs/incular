@@ -19,6 +19,15 @@ pub mod character_rects;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
 mod device_losses;
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+mod devtools;
+#[cfg(all(
+    feature = "devtools",
+    not(debug_assertions),
+    any(target_os = "android", target_os = "ios")
+))]
+compile_error!("Mobile DevTools requires a debug build");
+
 mod entry;
 mod environment;
 mod feedback;
@@ -185,6 +194,8 @@ pub struct MobileEngine {
     system_chrome: Vec<SystemChromeCommand>,
     #[cfg(not(target_arch = "wasm32"))]
     delayed_frame_wake: delayed_frame_wake::DelayedFrameWake,
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    devtools: Option<Box<devtools::MobileDevTools>>,
 }
 
 impl MobileEngine {
@@ -234,6 +245,8 @@ impl MobileEngine {
             system_chrome: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             delayed_frame_wake: delayed_frame_wake::DelayedFrameWake::new(wake),
+            #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+            devtools: None,
         };
         engine.apply_window_commands();
         engine
@@ -266,10 +279,42 @@ impl MobileEngine {
         self.window.as_ref().map(|window| window.id)
     }
 
+    /// Starts an opt-in debug agent only when the CLI provided a private,
+    /// fresh launch request. The platform supplies its app-private directory.
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    pub fn enable_devtools(
+        &mut self,
+        root: &std::path::Path,
+        wake: Arc<dyn RuntimeWake>,
+    ) -> std::io::Result<()> {
+        if self.devtools.is_none() {
+            self.devtools = devtools::MobileDevTools::start(root, &self.application, wake)?;
+        }
+        Ok(())
+    }
+
     /// Runs completed async work. Call from the main thread after a wake.
     pub fn process_runtime_work(&mut self) {
         self.application.process_runtime_work();
         self.apply_window_commands();
+        #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+        if let Some(devtools) = &mut self.devtools {
+            let surface = self
+                .window
+                .as_ref()
+                .and_then(|window| window.surface.as_ref());
+            if devtools.drain(&mut self.application, self.shared_gpu.as_ref(), surface) {
+                self.devtools = None;
+                if let Some(surface) = self
+                    .window
+                    .as_mut()
+                    .and_then(|window| window.surface.as_mut())
+                {
+                    surface.set_draw_attribution(false);
+                }
+            }
+            self.apply_window_commands();
+        }
     }
 
     /// Supplies the host's non-reentrant Android capability query. The
@@ -343,6 +388,12 @@ impl MobileEngine {
     /// before this returns, as Android requires; the GPU device is kept.
     pub fn surface_destroyed(&mut self) {
         self.pending_surface = None;
+        #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+        if let Some(devtools) = &mut self.devtools
+            && let Some(window) = &self.window
+        {
+            devtools.state.abandon_window_inspection(window.id);
+        }
         self.reset_frame_cadence();
         self.renderer_retry_at = None;
         if let Some(shared) = &self.shared_gpu {
@@ -390,6 +441,12 @@ impl MobileEngine {
             self.active_contacts.clear();
         }
         if self.hidden {
+            #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+            if let Some(devtools) = &mut self.devtools
+                && let Some(window) = &self.window
+            {
+                devtools.state.abandon_window_inspection(window.id);
+            }
             self.reset_frame_cadence();
         }
         self.application.handle_app_lifecycle(state);
@@ -510,6 +567,19 @@ impl MobileEngine {
     /// input method's editing state, to the bound window.
     pub fn platform_event(&mut self, event: PlatformEvent) {
         if let Some(window) = self.window.as_mut() {
+            #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+            if let Some(devtools) = &mut self.devtools
+                && devtools.state.inspect_platform_input(
+                    &self.application,
+                    window.id,
+                    Offset::ZERO,
+                    false,
+                    std::iter::once(&event),
+                )
+            {
+                self.force_frame = true;
+                return;
+            }
             if let Some(surface) = &mut window.surface {
                 match &event {
                     PlatformEvent::InputAt { time, .. } => {
@@ -823,12 +893,46 @@ impl MobileEngine {
             surface.request_capture();
         }
         let logical = surface.metrics().logical_size();
+        #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.state.begin_deep_frame(&mut self.application, id);
+        }
         match self
             .application
             .run_window_frame_at(id, Constraints::tight(logical), now)
         {
-            Ok(Some((list, _))) => {
+            Ok(Some((list, frame))) => {
+                #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+                let mut list = list;
+                #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
+                let _ = frame;
+                #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+                if let Some(devtools) = &mut self.devtools {
+                    devtools.state.frame_update(&self.application, id);
+                    devtools.state.paint_overlay(id, logical, &mut list);
+                    surface.set_draw_attribution(devtools.state.streams_frames());
+                }
                 let outcome = surface.present_at(&mut self.application, list, now);
+                #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+                if let Some(devtools) = &mut self.devtools
+                    && let PresentOutcome::Presented {
+                        stats,
+                        gpu,
+                        sources,
+                    } = &outcome
+                {
+                    // The physical refresh interval is not supplied by this
+                    // host; leave it unknown rather than inventing 60 Hz.
+                    devtools.state.frame_presented(
+                        &mut self.application,
+                        id,
+                        None,
+                        &frame,
+                        stats,
+                        *gpu,
+                        sources,
+                    );
+                }
                 if let PresentOutcome::Failed(error) = &outcome {
                     incular_core::FlutterError::report_unhandled(
                         "incular-mobile",
@@ -862,11 +966,17 @@ impl MobileEngine {
         {
             renderer.trim_idle();
         }
+        #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.state.stream_tree_updates(&self.application);
+            devtools.flush_tree(&self.application);
+            self.force_frame |= devtools.state.wants_redraw(id);
+        }
         self.continuing_frames = self.application.frame_requested(id);
         if !self.continuing_frames {
             window.frame_pacer.reset();
         }
-        self.continuing_frames || surface.retry().retry_at().is_some()
+        self.force_frame || self.continuing_frames || surface.retry().retry_at().is_some()
     }
 
     /// Whether the runtime has work for the next frame callback.

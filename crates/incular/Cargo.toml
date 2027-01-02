@@ -29,6 +29,8 @@ devtools = [
     "incular-windows?/devtools",
     "incular-macos?/devtools",
     "incular-web?/devtools",
+    "incular-android?/devtools",
+    "incular-ios?/devtools",
     "incular-runtime/devtools",
     "incular-widgets/devtools",
 ]

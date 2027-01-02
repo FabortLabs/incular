@@ -374,3 +374,562 @@ fn exact_startup_preference_is_reported_as_unsupported_on_old_hosts() {
             .is_supported()
     );
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn mobile_devtools_routes_commands_on_the_engine_wake_and_revokes_on_lease_eof() {
+    use incular_devtools_protocol::{
+        Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod, ResponsePayload,
+        mobile::{
+            LAUNCH_FILE, LEASE_ACCEPTED, LEASE_VERSION, LaunchRequest, LeaseHello, READY_FILE,
+            Ready,
+        },
+    };
+    use std::{
+        net::TcpStream,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message as Ws;
+
+    let dir = tempfile::tempdir().unwrap();
+    let wake = Arc::new(CountingWake::default());
+    let mut engine = MobileEngine::new(application(), wake.clone());
+    // A compiled optional feature alone does not start a listener.
+    engine.enable_devtools(dir.path(), wake.clone()).unwrap();
+    assert!(!dir.path().join(READY_FILE).exists());
+    let launch = LaunchRequest {
+        host_pid: 4242,
+        nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        auth_token: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+    };
+    std::fs::write(
+        dir.path().join(LAUNCH_FILE),
+        serde_json::to_vec(&launch).unwrap(),
+    )
+    .unwrap();
+    engine.enable_devtools(dir.path(), wake.clone()).unwrap();
+    let ready: Ready =
+        serde_json::from_slice(&std::fs::read(dir.path().join(READY_FILE)).unwrap()).unwrap();
+    assert!(ready.matches(&launch));
+    let client = thread::spawn(move || {
+        let connect = || {
+            let stream = TcpStream::connect(("127.0.0.1", ready.port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            tungstenite::client(format!("ws://127.0.0.1:{}", ready.port), stream)
+                .unwrap()
+                .0
+        };
+        let mut lease = connect();
+        lease
+            .send(Ws::Text(
+                serde_json::to_string(&LeaseHello {
+                    mobile_lease: LEASE_VERSION,
+                    auth_token: launch.auth_token.clone(),
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(lease.read().unwrap(), Ws::Text(LEASE_ACCEPTED.into()));
+        let mut client = connect();
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    devtools_version: "mobile-engine-test".into(),
+                    kind: PeerKind::Devtools,
+                    auth_token: launch.auth_token,
+                    take_over: false,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        let receive = |client: &mut tungstenite::WebSocket<TcpStream>, id| {
+            loop {
+                let Ws::Text(text) = client.read().unwrap() else {
+                    continue;
+                };
+                if let Message::Response {
+                    request_id,
+                    payload: Ok(ResponsePayload::TargetInfo(info)),
+                } = serde_json::from_str::<Message>(&text).unwrap()
+                    && request_id == id
+                {
+                    return info;
+                }
+            }
+        };
+        assert_eq!(receive(&mut client, 0).pid, 4242);
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Message::Request {
+                    request_id: 1,
+                    body: RequestMethod::GetTargetInfo,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        let info = receive(&mut client, 1);
+        assert_eq!(info.pid, 4242);
+        assert_eq!(info.windows.len(), 1);
+        ready.port
+    });
+    let until = Instant::now() + Duration::from_secs(5);
+    while !client.is_finished() && Instant::now() < until {
+        engine.process_runtime_work();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(client.is_finished(), "mobile UI command pump timed out");
+    let port = client.join().unwrap();
+    assert!(wake.0.load(Ordering::Relaxed) > 0);
+    // The app still has its original window; the transport, not the app, stops.
+    let window = engine.window_id();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        engine.process_runtime_work();
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "mobile CLI lease did not revoke its listener"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    engine.process_runtime_work();
+    assert_eq!(engine.window_id(), window);
+    assert!(!engine.wants_frame());
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn mobile_picker_owns_primary_contact_even_without_changed_button() {
+    use incular_config::Constraints;
+    use incular_core::{
+        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        SECONDARY_POINTER_BUTTON, time::Instant,
+    };
+    use incular_devtools_protocol::{
+        Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod, ResponsePayload, TargetEvent,
+        mobile::{
+            LAUNCH_FILE, LEASE_ACCEPTED, LEASE_VERSION, LaunchRequest, LeaseHello, READY_FILE,
+            Ready,
+        },
+    };
+    use incular_mobile::TouchSample;
+    use incular_platform::PlatformEvent;
+    use incular_widgets::{
+        Column, Directionality, GestureDetector, HitTestBehavior, SizedBox, Text, TextDirection,
+    };
+    use std::{cell::RefCell, net::TcpStream, rc::Rc, sync::mpsc, thread, time::Duration};
+    use tungstenite::Message as Ws;
+
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let app = Application::new({
+        let taps = taps.clone();
+        move |_| {
+            let row = |name| {
+                let taps = taps.clone();
+                Widget::from(
+                    GestureDetector::new(
+                        SizedBox::new()
+                            .width(200.)
+                            .height(48.)
+                            .child(Text::new(name)),
+                    )
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || taps.borrow_mut().push(name)),
+                )
+            };
+            Directionality::new(TextDirection::Ltr, Column::new([row("TOP"), row("BOTTOM")])).into()
+        }
+    })
+    .unwrap();
+    let wake = Arc::new(CountingWake::default());
+    let mut engine = MobileEngine::new(app, wake.clone());
+    engine.surface_changed(PhysicalSize::new(200, 120), 1.0);
+    let window = engine.window_id().unwrap();
+    let constraints = Constraints::tight(Size::new(200., 120.));
+    engine
+        .application_mut()
+        .run_window_frame_at(window, constraints, Instant::now())
+        .unwrap();
+    let top = Offset::new(20., 20.);
+    let bottom = Offset::new(20., 68.);
+    let miss = Offset::new(-10., -10.);
+    let candidate = |engine: &mut MobileEngine, point| {
+        engine
+            .application_mut()
+            .devtools_inspector_candidates(window, point)
+            .first()
+            .unwrap()
+            .0
+    };
+    let top_id = candidate(&mut engine, top);
+    let bottom_id = candidate(&mut engine, bottom);
+    assert_ne!(top_id, bottom_id);
+
+    let dir = tempfile::tempdir().unwrap();
+    let launch = LaunchRequest {
+        host_pid: 4242,
+        nonce: "cccccccccccccccccccccccccccccccc".into(),
+        auth_token: "dddddddddddddddddddddddddddddddd".into(),
+    };
+    std::fs::write(
+        dir.path().join(LAUNCH_FILE),
+        serde_json::to_vec(&launch).unwrap(),
+    )
+    .unwrap();
+    engine.enable_devtools(dir.path(), wake).unwrap();
+    let ready: Ready =
+        serde_json::from_slice(&std::fs::read(dir.path().join(READY_FILE)).unwrap()).unwrap();
+
+    enum Action {
+        Touch(TouchSample),
+        Legacy(InputEvent),
+    }
+    let (input, actions) = mpsc::sync_channel::<Vec<Action>>(1);
+    let (observed, results) = mpsc::sync_channel::<Vec<&'static str>>(1);
+    let client = thread::spawn(move || {
+        let connect = || {
+            let stream = TcpStream::connect(("127.0.0.1", ready.port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            tungstenite::client(format!("ws://127.0.0.1:{}", ready.port), stream)
+                .unwrap()
+                .0
+        };
+        let mut lease = connect();
+        lease
+            .send(Ws::Text(
+                serde_json::to_string(&LeaseHello {
+                    mobile_lease: LEASE_VERSION,
+                    auth_token: launch.auth_token.clone(),
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(lease.read().unwrap(), Ws::Text(LEASE_ACCEPTED.into()));
+        let mut client = connect();
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    devtools_version: "mobile-picker-test".into(),
+                    kind: PeerKind::Devtools,
+                    auth_token: launch.auth_token,
+                    take_over: false,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        fn read(client: &mut tungstenite::WebSocket<TcpStream>) -> Message {
+            loop {
+                if let Ws::Text(text) = client.read().expect("picker event/response") {
+                    return serde_json::from_str(&text).unwrap();
+                }
+            }
+        }
+        loop {
+            if let Message::Response {
+                request_id: 0,
+                payload: Ok(ResponsePayload::TargetInfo(_)),
+            } = read(&mut client)
+            {
+                break;
+            }
+        }
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Message::Request {
+                    request_id: 1,
+                    body: RequestMethod::GetTargetInfo,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        let dev_window = loop {
+            if let Message::Response {
+                request_id: 1,
+                payload: Ok(ResponsePayload::TargetInfo(info)),
+            } = read(&mut client)
+            {
+                break info.windows[0].id;
+            }
+        };
+        let mut request_id = 1;
+        let mut start = |client: &mut tungstenite::WebSocket<TcpStream>| {
+            request_id += 1;
+            client
+                .send(Ws::Text(
+                    serde_json::to_string(&Message::Request {
+                        request_id,
+                        body: RequestMethod::StartInspectMode { window: dev_window },
+                    })
+                    .unwrap(),
+                ))
+                .unwrap();
+            loop {
+                if let Message::Response {
+                    request_id: id,
+                    payload,
+                } = read(client)
+                    && id == request_id
+                {
+                    assert_eq!(payload, Ok(ResponsePayload::Ok));
+                    break;
+                }
+            }
+        };
+        let sample = |id, kind, phase, point: Offset, buttons, button| {
+            Action::Touch(TouchSample {
+                pointer: id,
+                device: if kind == PointerDeviceKind::Mouse {
+                    1
+                } else {
+                    0
+                },
+                phase,
+                kind,
+                x: f64::from(point.x),
+                y: f64::from(point.y),
+                pressure: None,
+                buttons,
+                button,
+                stylus: None,
+                time: Instant::now(),
+                embedder_id: 0,
+            })
+        };
+        let tap = |id, point, changed| {
+            vec![
+                sample(
+                    id,
+                    PointerDeviceKind::Touch,
+                    PointerPhase::Down,
+                    point,
+                    PRIMARY_POINTER_BUTTON,
+                    changed,
+                ),
+                sample(
+                    id,
+                    PointerDeviceKind::Touch,
+                    PointerPhase::Up,
+                    point,
+                    0,
+                    Some(PRIMARY_POINTER_BUTTON),
+                ),
+            ]
+        };
+        let send = |batch| {
+            input.send(batch).unwrap();
+            results.recv_timeout(Duration::from_secs(3)).unwrap()
+        };
+        let selected = |client: &mut tungstenite::WebSocket<TcpStream>, expected| {
+            eprintln!("waiting for picker selection {expected:?}");
+            loop {
+                if let Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) =
+                    read(client)
+                {
+                    assert_eq!(window, dev_window);
+                    assert_eq!(id, expected);
+                    eprintln!("received picker selection {id:?}");
+                    break;
+                }
+            }
+        };
+        // Actual iOS reports Some(primary) on a finger Down/Up.
+        assert_eq!(send(tap(10, top, Some(PRIMARY_POINTER_BUTTON))), ["TOP"]);
+        start(&mut client);
+        assert_eq!(send(tap(11, top, Some(PRIMARY_POINTER_BUTTON))), ["TOP"]);
+        selected(&mut client, top_id);
+        // An explicit secondary mouse press (and mouse Down with no changed
+        // button, even if primary is held) may not choose the TOP target.
+        start(&mut client);
+        let mut batch = vec![
+            sample(
+                1,
+                PointerDeviceKind::Mouse,
+                PointerPhase::Down,
+                top,
+                SECONDARY_POINTER_BUTTON,
+                Some(SECONDARY_POINTER_BUTTON),
+            ),
+            sample(
+                1,
+                PointerDeviceKind::Mouse,
+                PointerPhase::Up,
+                top,
+                0,
+                Some(SECONDARY_POINTER_BUTTON),
+            ),
+            sample(
+                1,
+                PointerDeviceKind::Mouse,
+                PointerPhase::Down,
+                top,
+                PRIMARY_POINTER_BUTTON,
+                None,
+            ),
+            sample(
+                1,
+                PointerDeviceKind::Mouse,
+                PointerPhase::Cancel,
+                top,
+                0,
+                None,
+            ),
+        ];
+        // A pen with both the tip and a barrel bit held, but no changed
+        // button, is ambiguous and must not choose TOP either.
+        batch.extend([
+            sample(
+                2,
+                PointerDeviceKind::Stylus,
+                PointerPhase::Down,
+                top,
+                PRIMARY_POINTER_BUTTON | SECONDARY_POINTER_BUTTON,
+                None,
+            ),
+            sample(
+                2,
+                PointerDeviceKind::Stylus,
+                PointerPhase::Cancel,
+                top,
+                0,
+                None,
+            ),
+        ]);
+        // A compatibility contact without the changed-button field is still
+        // primary when the device is a touch and the primary mask is set.
+        // Its release may carry the explicit primary change (mixed encoding).
+        batch.extend(tap(12, bottom, None));
+        assert_eq!(send(batch), ["TOP"]);
+        selected(&mut client, bottom_id);
+        // Reuse the exact contact ID: mixed-encoding Up must release the
+        // canonical press, not steal a later normal app tap.
+        assert_eq!(
+            send(tap(12, bottom, Some(PRIMARY_POINTER_BUTTON))),
+            ["TOP", "BOTTOM"]
+        );
+        start(&mut client);
+        let batch = vec![
+            sample(
+                14,
+                PointerDeviceKind::Touch,
+                PointerPhase::Down,
+                miss,
+                PRIMARY_POINTER_BUTTON,
+                None,
+            ),
+            sample(
+                15,
+                PointerDeviceKind::Touch,
+                PointerPhase::Down,
+                top,
+                PRIMARY_POINTER_BUTTON,
+                None,
+            ),
+            sample(15, PointerDeviceKind::Touch, PointerPhase::Up, top, 0, None),
+            sample(
+                14,
+                PointerDeviceKind::Touch,
+                PointerPhase::Cancel,
+                miss,
+                0,
+                None,
+            ),
+        ];
+        assert_eq!(send(batch), ["TOP", "BOTTOM"]);
+        selected(&mut client, top_id);
+        assert_eq!(
+            send(tap(14, top, Some(PRIMARY_POINTER_BUTTON))),
+            ["TOP", "BOTTOM", "TOP"]
+        );
+        // Buttonless legacy InputEvent::PointerWithId is a primary contact by
+        // definition; it has no secondary-button field to infer from.
+        start(&mut client);
+        assert_eq!(
+            send(vec![
+                Action::Legacy(InputEvent::PointerWithId {
+                    pointer: 17,
+                    phase: PointerPhase::Down,
+                    position: bottom
+                }),
+                Action::Legacy(InputEvent::PointerWithId {
+                    pointer: 17,
+                    phase: PointerPhase::Up,
+                    position: bottom
+                })
+            ]),
+            ["TOP", "BOTTOM", "TOP"]
+        );
+        selected(&mut client, bottom_id);
+        for kind in [PointerDeviceKind::Stylus, PointerDeviceKind::InvertedStylus] {
+            start(&mut client);
+            assert_eq!(
+                send(vec![
+                    sample(
+                        18,
+                        kind,
+                        PointerPhase::Down,
+                        top,
+                        PRIMARY_POINTER_BUTTON,
+                        None
+                    ),
+                    sample(18, kind, PointerPhase::Cancel, top, 0, None),
+                ]),
+                ["TOP", "BOTTOM", "TOP"]
+            );
+            selected(&mut client, top_id);
+        }
+        start(&mut client);
+        assert_eq!(
+            send(vec![
+                Action::Legacy(InputEvent::Pointer {
+                    phase: PointerPhase::Down,
+                    position: bottom
+                }),
+                Action::Legacy(InputEvent::Pointer {
+                    phase: PointerPhase::Up,
+                    position: bottom
+                }),
+            ]),
+            ["TOP", "BOTTOM", "TOP"]
+        );
+        selected(&mut client, bottom_id);
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    while !client.is_finished() && Instant::now() < until {
+        engine.process_runtime_work();
+        if let Ok(batch) = actions.try_recv() {
+            for action in batch {
+                match action {
+                    Action::Touch(sample) => engine.touch(sample),
+                    Action::Legacy(event) => engine.platform_event(PlatformEvent::Input(event)),
+                }
+            }
+            engine
+                .application_mut()
+                .run_window_frame_at(
+                    window,
+                    constraints,
+                    Instant::now() + Duration::from_millis(40),
+                )
+                .unwrap();
+            observed.send(taps.borrow().clone()).unwrap();
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(client.is_finished(), "real mobile picker test timed out");
+    client.join().unwrap();
+}

@@ -563,3 +563,15 @@ fn test_lists_the_pictures_to_look_at() {
     none.find_unused(&directory.path().join("gone")).unwrap();
     assert!(none.summary(directory.path()).contains("unused   gone"));
 }
+
+#[test]
+fn mobile_debug_devtools_flags_are_additive_and_conflict_with_screenshot() {
+    for platform in ["android", "ios", "web"] {
+        let Command::Run(args) = parse(&["run", platform, "--devtools"]).unwrap().command else {
+            panic!("expected run");
+        };
+        assert!(args.devtools);
+        assert_eq!(args.app.profile(), Profile::Debug);
+        assert!(parse(&["run", platform, "--devtools", "--screenshot", "capture.png"]).is_err());
+    }
+}

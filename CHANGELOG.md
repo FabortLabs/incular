@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular run android|ios --devtools` attaches the debug Android app or iOS simulator through a private launch rendezvous and CLI-owned authenticated lifetime connection.
+
 - `cargo incular run web --devtools` connects the debug browser app to the ordinary authenticated DevTools UI through a bounded localhost relay.
 
 - Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.

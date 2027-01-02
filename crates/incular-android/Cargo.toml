@@ -24,6 +24,7 @@ workspace = true
 path = "src/lib.rs"
 
 [features]
+devtools = ["incular-mobile/devtools"]
 # Initializes rustls-platform-verifier with the app context at startup, so
 # HTTPS clients that verify through it (reqwest's default `rustls` backend)
 # work without app code. `cargo incular build android` adds its Kotlin component.

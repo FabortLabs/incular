@@ -52,8 +52,44 @@ use the existing target protocol. Browser automation operations that require
 a synchronous simulation loop or screenshot capture return `Unsupported`
 rather than block the browser event loop. As on native, only authenticated
 local DevTools can negotiate richer diagnostics; automation remains strict.
-Stop the CLI to close the relay. This flag currently applies to `run web`,
-not `hot-run web`; mobile simulator transport is separate work.
+Stop the CLI to close the relay. This flag applies to `run web`,
+not `hot-run web`.
+
+## Inspect Android and iOS simulators
+
+From the repository:
+
+```text
+cargo run -p incular-cli -- run android -p incular-counter-example --devtools
+cargo run -p incular-cli -- run ios -p incular-counter-example --devtools
+cargo run -p incular-devtools-ui
+```
+
+Select the connected Android debug device/emulator (use `--device` when
+several are connected), or boot one iOS simulator on macOS. Keep the CLI
+running; `--no-logs` suppresses app output but keeps the DevTools lifetime
+connection alive. Ordinary mobile runs and release builds do not start an
+agent. A physical iPhone USB tunnel is not supported by this command.
+
+The CLI delivers a one-shot, expiring credential in the app's private
+directory, never in launch arguments, environment variables, or logs. The
+app binds an OS-assigned IPv4 loopback port and returns a nonce-matched
+readiness record. Android forwards only an explicitly local ADB endpoint
+(`tcp:localhost:<host-port>`); custom remote ADB servers are unsupported. The iOS
+simulator shares the Mac's loopback and the CLI uses
+`simctl get_app_container` with the OS-provided app sandbox home. Local
+discovery and the displayed routing PID both identify the CLI, not a remote
+phone PID. The app retains the same target Hello, strict/local diagnostics,
+session takeover and bounded command/telemetry queues as desktop.
+
+The separate authenticated CLI lease is not a DevTools client slot. Closing
+it stops the target and cleans up its inspector, subscriptions and
+overlays, including if the CLI crashes. Ctrl-C removes this session's
+private discovery record and the exact Android forward. A forcibly killed
+CLI cannot remove an ADB server-owned forwarding record; the app's
+listener still shuts down and dead CLI discovery is discarded. An Android
+app may remain open after its diagnostics stop. Use a new debug run to
+re-enable them.
 
 ## Widget previews in a browser
 

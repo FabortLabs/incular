@@ -22,7 +22,9 @@ cargo incular run                   # desktop, like cargo run; `-- args` go to t
 cargo incular mcp                   # local desktop automation for a coding agent (stdio)
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
+cargo incular run android --devtools # authenticated Android debugging via a local ADB forward
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
+cargo incular run ios --devtools     # authenticated iOS simulator debugging
 cargo incular run web               # serve the app here, open the browser, show the page's log
 cargo incular run web --devtools    # debug-only, attach the local DevTools UI
 cargo incular hot-run web           # the same, and build and reload the page on every save
@@ -48,6 +50,14 @@ cargo incular clean                 # remove the app's generated projects and in
 cargo incular symbolize crash.txt   # resolve an exact archived build locally
 cargo incular doctor                # what each platform still needs
 ```
+
+Mobile `--devtools` is debug-only, requires a local ADB server or a booted
+iOS simulator on macOS, and holds the CLI open on `--no-logs` as well.
+Use the ordinary DevTools UI session picker and Ctrl-C to end the lease.
+A physical iPhone DevTools tunnel is unsupported. See
+[the DevTools guide](../../crates/incular-devtools/README.md#inspect-android-and-ios-simulators)
+for the private launch and cleanup behavior.
+
 
 A new app has an `AGENTS.md`: the layout, commands, patterns and common mistakes,
 kept short because coding agents load it into every session. It also has a
