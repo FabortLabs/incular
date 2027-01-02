@@ -5701,10 +5701,10 @@ impl RenderSliver for SequenceRenderSliver {
         visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
     ) {
         let reveal = self.reveal_geometry.borrow();
-        for (child, reveal) in self.children.iter().zip(reveal.iter()) {
+        for (index, (child, reveal)) in self.children.iter().zip(reveal.iter()).enumerate() {
             child
                 .borrow()
-                .visit_item_slivers(place.behind(reveal.obstruction_before), visit);
+                .visit_item_slivers(place.scoped(index).behind(reveal.obstruction_before), visit);
         }
     }
 
@@ -6989,6 +6989,7 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
             viewport,
             center: viewport * self.center.anchor,
             obstruction: 0.,
+            ..super::ItemSliverPlace::default()
         };
         self.sequence.borrow().visit_item_slivers(place, visit);
     }

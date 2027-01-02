@@ -107,7 +107,9 @@ impl RenderSliver for DecoratedRenderSliver {
         place: super::ItemSliverPlace,
         visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
     ) {
-        self.inner.borrow().visit_item_slivers(place, visit);
+        self.inner
+            .borrow()
+            .visit_item_slivers(place.scoped(0), visit);
     }
 
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {

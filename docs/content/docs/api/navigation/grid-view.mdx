@@ -105,6 +105,41 @@ fn main() {
 }
 ```
 
+### Scroll to a masonry tile
+
+Use the same item controller as a list:
+
+```rust
+use incular::prelude::*;
+
+let items = ItemScrollController::starting_at(ItemTarget::centered(500));
+let board = GridView::builder(
+    10_000,
+    SliverGridDelegate::fixed_cross_axis_count(3),
+    |i| Text::new(format!("Note {i} ").repeat(i % 7 + 1)),
+)
+.masonry()
+.item_controller(&items);
+
+// After mounting, a button or another action can call:
+items.animate_to(ItemTarget::centered(900), std::time::Duration::from_millis(300), Curve::EaseInOut);
+```
+
+Unknown-height grids measure only a window around the target. The position
+of the skipped prefix is an estimate, corrected when it comes into view.
+Known-height grids evaluate the exact shortest-column prefix without building
+its widgets. This takes linear prefix geometry work and placement storage,
+but very distant requests split that work into bounded layout steps and
+land once the geometry is known. A later scroll or jump replaces a pending
+request.
+
+Use `items.visible_indices()` for the exact sorted visible tiles and
+`items.on_visible_indices_changed(...)` for changes, including when the
+first and last visible indices stay the same. `visible_items()` is the
+bounding range, which can contain invisible tiles in a masonry grid.
+Visibility uses the final measured child geometry if a layout reaches its
+bounded fallback, so empty/loading tiles do not appear as visible guesses.
+
 For lazy grids see [`SliverGrid`](/docs/api/navigation/sliver-grid).
 
 Related: [`ListView`](/docs/api/navigation/list-view).

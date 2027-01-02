@@ -1073,6 +1073,53 @@ impl WidgetTree {
                     self.rebase_scroll_drives(&config.controller, position_before);
                     config.controller.settle_after_layout_correction();
                 }
+                if !converged {
+                    // The final fallback measures and positions real children
+                    // without writing their sizes back into the sliver's
+                    // estimated layout. Report those real edges to addressed
+                    // sparse slivers, not guessed visibility from the last
+                    // arrangement. Nothing is collected for ordinary grids.
+                    let children = &self
+                        .render_live(id, "sliver viewport render must remain live")
+                        .children;
+                    config.delegate.visit_item_slivers(
+                        config.controller.viewport_extent(),
+                        &mut |sliver, place| {
+                            if !sliver.has_sparse_visibility() {
+                                return;
+                            }
+                            let positions = final_layout
+                                .children
+                                .iter()
+                                .zip(children)
+                                .filter_map(|(layout, &child)| {
+                                    if layout.placement.is_hidden()
+                                        || layout.id.scope_path() != place.scope_path()
+                                    {
+                                        return None;
+                                    }
+                                    let slot = layout.id.item_index()?;
+                                    let measured = f64::from(
+                                        config.axis.main_extent(
+                                            self.render_live(
+                                                child,
+                                                "sliver child render remains live",
+                                            )
+                                            .size,
+                                        ),
+                                    );
+                                    let leading = if final_layout.grows_in_reverse(layout) {
+                                        layout.offset + f64::from(layout.extent) - measured
+                                    } else {
+                                        layout.offset
+                                    };
+                                    Some((slot, leading, leading + measured))
+                                })
+                                .collect();
+                            sliver.set_fallback_positions(positions);
+                        },
+                    );
+                }
                 Self::settle_item_slivers(config, true);
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())

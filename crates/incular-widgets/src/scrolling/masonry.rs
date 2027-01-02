@@ -408,6 +408,48 @@ impl Placement {
             .find_map(|column| Some(column.tiles[column.position_of(index)?].start))
     }
 
+    fn edges_of(&self, index: usize) -> Option<(f64, f64)> {
+        self.columns.iter().find_map(|column| {
+            let position = column.position_of(index)?;
+            Some((
+                column.tiles[position].start,
+                column.following(position) - self.spacing,
+            ))
+        })
+    }
+
+    /// An unseen tile is estimated using the current run, not the whole
+    /// content extent divided by its count (which can jump as the end changes).
+    fn estimated_edges(&self, index: usize) -> (f64, f64) {
+        let start = if index < self.placed.start {
+            self.top().max(0.) * index as f64 / self.placed.start as f64
+        } else {
+            self.shortest_end() + index.saturating_sub(self.placed.end) as f64 * self.rate()
+        };
+        (start, start + self.estimated_extent())
+    }
+
+    /// Unlike a list, the first and last visible tile may surround invisible
+    /// ones in shorter columns. Visit only the visible part of each column.
+    fn visible_indices(&self, start: f64, end: f64, tolerance: f64) -> Vec<usize> {
+        let mut visible = Vec::new();
+        for column in &self.columns {
+            let first = self.position_after(column, start + tolerance);
+            let last = column
+                .tiles
+                .partition_point(|tile| tile.start < end - tolerance);
+            for position in first..last {
+                let tile = column.tiles[position];
+                let trailing = column.following(position) - self.spacing;
+                if trailing - tile.start > tolerance && trailing > start + tolerance {
+                    visible.push(tile.index);
+                }
+            }
+        }
+        visible.sort_unstable();
+        visible
+    }
+
     /// The first tile, by index, that reaches below `offset`.
     fn first_after(&self, offset: f64) -> Option<Tile> {
         self.columns
@@ -652,7 +694,123 @@ impl MasonryRenderSliver {
     }
 }
 
+impl super::SliverItemExtents for MasonryRenderSliver {
+    fn slot_count(&self) -> usize {
+        self.item_count
+    }
+
+    fn slot_edges(&mut self, slot: usize, constraints: SliverConstraints) -> Option<(f32, f32)> {
+        let (leading, trailing) = self.precise_slot_edges(slot, constraints)?;
+        Some((leading as f32, trailing as f32))
+    }
+
+    fn precise_slot_edges(
+        &mut self,
+        slot: usize,
+        constraints: SliverConstraints,
+    ) -> Option<(f64, f64)> {
+        if slot >= self.item_count {
+            return None;
+        }
+        self.resolve_columns(constraints);
+        let (leading, trailing) = self
+            .placement
+            .edges_of(slot)
+            .unwrap_or_else(|| self.placement.estimated_edges(slot));
+        Some((leading, trailing))
+    }
+
+    fn slots_between(
+        &mut self,
+        start: f32,
+        end: f32,
+        constraints: SliverConstraints,
+    ) -> Range<usize> {
+        let slots = self
+            .sparse_slots_between(f64::from(start), f64::from(end), constraints)
+            .unwrap_or_default();
+        match (slots.first(), slots.last()) {
+            (Some(first), Some(last)) => *first..last.saturating_add(1),
+            _ => 0..0,
+        }
+    }
+
+    fn has_sparse_visibility(&self) -> bool {
+        true
+    }
+
+    fn sparse_slots_between(
+        &mut self,
+        start: f64,
+        end: f64,
+        _constraints: SliverConstraints,
+    ) -> Option<Vec<usize>> {
+        // Subtracting the f64 viewport origin is precise even far down a
+        // grid. Only absorb arithmetic roundoff, not subpixel tile extents.
+        let tolerance = f64::EPSILON * end.abs().max(1.) * 8.;
+        Some(self.placement.visible_indices(start, end, tolerance))
+    }
+
+    fn target_ready(&self, slot: usize) -> bool {
+        self.masonry.extent.is_none() || self.placement.settled.contains(&slot)
+    }
+
+    fn seek_slot(&mut self, slot: usize, constraints: SliverConstraints) {
+        let columns = self.resolve_columns(constraints);
+        self.held = None;
+        // An optional builder may end before its declared upper bound. Probe
+        // the target only; a missing target discovers the end logarithmically.
+        if let Some(end) = self
+            .builder
+            .materialize_until_end(slot..slot + 1, &mut self.widgets)
+        {
+            self.item_count = self.builder.resolve_contiguous_end(
+                self.open_end_lower_bound.take().unwrap_or(0).min(end),
+                end,
+                &mut self.widgets,
+            );
+            self.placement.truncate(self.item_count);
+        }
+        if self.item_count == 0 {
+            return;
+        }
+        let slot = slot.min(self.item_count - 1);
+        if self.placement.settled.contains(&slot) {
+            return;
+        }
+        if let Some(extent) = self.masonry.extent.as_ref() {
+            // Known extents require the exact shortest-column prefix, but
+            // measuring that prefix invokes no child widget builders.
+            let cross = columns.geometry_for_child_index(0).cross_axis_extent;
+            let known = |index| f64::from(finite_non_negative(extent(index, cross)));
+            let end = slot
+                .saturating_add(1)
+                .min(self.placement.placed.end.saturating_add(MAX_KNOWN_STEP));
+            while self.placement.placed.end < end {
+                self.placement.place_after(Some(&known));
+            }
+        } else {
+            let (start, _) = self
+                .placement
+                .edges_of(slot)
+                .unwrap_or_else(|| self.placement.estimated_edges(slot));
+            let start = if slot == 0 { 0. } else { start.max(0.) };
+            self.placement.restart(slot, start);
+        }
+    }
+
+    fn hold_slot(&mut self, slot: usize, constraints: SliverConstraints) {
+        if !self.placement.settled.contains(&slot) {
+            self.seek_slot(slot, constraints);
+        }
+    }
+}
+
 impl RenderSliver for MasonryRenderSliver {
+    fn item_extents(&mut self) -> Option<&mut dyn super::SliverItemExtents> {
+        Some(self)
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let columns = self.resolve_columns(constraints);
         let cross_extent = columns.geometry_for_child_index(0).cross_axis_extent;

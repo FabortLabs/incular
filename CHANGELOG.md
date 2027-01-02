@@ -16,6 +16,10 @@ a version and date when publishing.
   `on_visible_items_changed` report what is on screen. Pass it to
   `.item_controller(&items)` on `ListView`, `GridView`, `SliverList`,
   `SliverGrid` and the lists with known extents.
+- `ItemScrollController` also addresses masonry tiles. It seeks unknown
+  heights without building skipped widgets, retains exact known-height
+  column geometry, and offers `visible_indices()` and
+  `on_visible_indices_changed` for noncontiguous visible tiles.
 - A fling or an `animate_to` no longer stops when a sliver corrects the scroll
   offset during layout.
 - `ScrollDriveSample` has a new field, `finished`, for its last sample.
