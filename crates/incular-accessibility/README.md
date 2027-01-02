@@ -26,7 +26,8 @@ identity; stale requests are rejected before runtime dispatch.
 The projection observes `SemanticsTree::revision()`. If the revision did not
 change, it neither walks nor hashes/serializes the tree and reports an
 unchanged-semantic skip. On native activation it emits one complete tree. On a
-changed revision it asks the tree which nodes changed (`exported_since`),
+changed revision it asks the tree which nodes changed and which of them only
+moved (`exports_and_moves_since`),
 publishing only changed/new nodes and the changed structural ancestors needed by
 AccessKit; removals are expressed through the changed parent relationship. It
 keeps no copy of what it published, only each node's bounds and the actions a
@@ -52,6 +53,15 @@ selection, list position/set size, scroll range, bounds and the actually
 supported Incular actions map directly. Text selections convert between
 Incular's UTF-8 byte offsets and AccessKit character positions safely. Obscured
 text fields use password semantics and never publish their clear-text value.
+
+Below each field and selectable text, `sync_with_text` publishes its text as it
+is laid out: one container with the place of the text, and in it a `TextRun`
+for each stretch of a line that reads in one direction. Readers walk those by
+character, word and line, and draw their highlight from them. Scrolling a field
+publishes the container alone, and typing the lines that changed. The runs come
+from a `SemanticTextSource`, which the widget tree implements; `sync` leaves
+them out.
+
 Meaningful images require a supplied Incular label; unlabelled images are
 decorative and are omitted by widget semantics.
 

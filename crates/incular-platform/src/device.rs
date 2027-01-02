@@ -14,6 +14,7 @@
 
 mod events;
 mod host;
+pub mod visibility;
 mod work;
 
 pub use events::{DeviceEventHub, DeviceEventSender, DeviceEvents};

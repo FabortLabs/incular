@@ -22,6 +22,7 @@ pub(super) mod child_configurations;
 mod graft;
 pub(super) mod paragraph;
 pub(super) mod table;
+mod text_runs;
 mod traversal;
 mod viewport;
 use absorb::AbsorbScratch;
@@ -437,14 +438,12 @@ struct ChildVisits {
     only_marked: bool,
 }
 
-/// What the pass collected for one element.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Boxing the full build would add an allocation per rebuilt node."
-)]
-pub(super) enum Collected {
+/// What the pass collected for one element. `F` is where the full build is:
+/// [`Builds`] keeps its position, lends it and hands it out.
+#[derive(Clone, Copy)]
+pub(super) enum Collected<F> {
     /// A complete node: every property was rebuilt.
-    Full(SemanticBuild),
+    Full(F),
     /// A retained node whose properties are unchanged; only its bounds and
     /// child list are rewritten.
     Bounds {
@@ -457,65 +456,156 @@ pub(super) enum Collected {
     },
 }
 
-impl Collected {
-    fn reveal_bounds(&self) -> Option<Rect> {
+impl<F> Collected<F> {
+    fn map<G>(self, full: impl FnOnce(F) -> G) -> Collected<G> {
         match self {
-            Self::Full(build) => build.reveal_bounds,
-            Self::Bounds { reveal_bounds, .. } => *reveal_bounds,
-        }
-    }
-
-    /// Moves the build out. A node that only moved is a few words in a slot
-    /// sized for a whole one, so it is copied by field.
-    fn take(&mut self) -> Self {
-        let (element, bounds, reveal_bounds, hidden, order_stands) = match self {
+            Self::Full(build) => Collected::Full(full(build)),
             Self::Bounds {
                 element,
                 bounds,
                 reveal_bounds,
                 hidden,
                 order_stands,
-            } => (*element, *bounds, *reveal_bounds, *hidden, *order_stands),
-            Self::Full(build) => {
-                let taken = Self::Bounds {
-                    element: build.element,
-                    bounds: build.bounds,
-                    reveal_bounds: None,
-                    hidden: None,
-                    order_stands: false,
-                };
-                return std::mem::replace(self, taken);
-            }
-        };
-        Self::Bounds {
-            element,
-            bounds,
-            reveal_bounds,
-            hidden,
-            order_stands,
+            } => Collected::Bounds {
+                element,
+                bounds,
+                reveal_bounds,
+                hidden,
+                order_stands,
+            },
+        }
+    }
+}
+
+impl<F: std::borrow::Borrow<SemanticBuild>> Collected<F> {
+    fn reveal_bounds(&self) -> Option<Rect> {
+        match self {
+            Self::Full(build) => build.borrow().reveal_bounds,
+            Self::Bounds { reveal_bounds, .. } => *reveal_bounds,
         }
     }
 
     fn element(&self) -> ElementId {
         match self {
-            Self::Full(build) => build.element,
+            Self::Full(build) => build.borrow().element,
             Self::Bounds { element, .. } => *element,
         }
     }
 
     fn order_stands(&self) -> bool {
         match self {
-            Self::Full(build) => build.order_stands,
+            Self::Full(build) => build.borrow().order_stands,
             Self::Bounds { order_stands, .. } => *order_stands,
         }
     }
 }
 
+/// The nodes a pass collected, in visit order. A scroll moves many nodes and
+/// rebuilds few, and a full build is many times the size of a move, so the
+/// full builds are apart from the list that has an entry for every node.
+#[derive(Default)]
+pub(super) struct Builds {
+    /// A full build by its position in `full`.
+    nodes: Vec<Collected<u32>>,
+    /// Emptied one by one as builds are taken.
+    full: Vec<Option<SemanticBuild>>,
+}
+
+impl Builds {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.full.clear();
+    }
+
+    fn push_full(&mut self, build: SemanticBuild) {
+        let at = u32::try_from(self.full.len()).expect("a pass collects under 2^32 nodes");
+        self.full.push(Some(build));
+        self.nodes.push(Collected::Full(at));
+    }
+
+    fn lend(&self, node: Collected<u32>) -> Collected<&SemanticBuild> {
+        node.map(|at| {
+            self.full[at as usize]
+                .as_ref()
+                .expect("a taken build is not read again")
+        })
+    }
+
+    fn get(&self, index: usize) -> Option<Collected<&SemanticBuild>> {
+        self.nodes.get(index).map(|&node| self.lend(node))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Collected<&SemanticBuild>> {
+        self.nodes.iter().map(|&node| self.lend(node))
+    }
+
+    /// The full builds that were not taken.
+    fn iter_full(&self) -> impl Iterator<Item = &SemanticBuild> {
+        self.full.iter().flatten()
+    }
+
+    fn is_full(&self, index: usize) -> bool {
+        matches!(self.nodes.get(index), Some(Collected::Full(_)))
+    }
+
+    fn full(&self, index: usize) -> Option<&SemanticBuild> {
+        match *self.nodes.get(index)? {
+            Collected::Full(at) => self.full[at as usize].as_ref(),
+            Collected::Bounds { .. } => None,
+        }
+    }
+
+    fn full_mut(&mut self, index: usize) -> Option<&mut SemanticBuild> {
+        match *self.nodes.get(index)? {
+            Collected::Full(at) => self.full[at as usize].as_mut(),
+            Collected::Bounds { .. } => None,
+        }
+    }
+
+    /// Moves the build out. Nothing may read a full one here afterwards.
+    fn take(&mut self, index: usize) -> Collected<SemanticBuild> {
+        match self.nodes[index] {
+            Collected::Full(at) => Collected::Full(
+                self.full[at as usize]
+                    .take()
+                    .expect("a build is taken once"),
+            ),
+            moved @ Collected::Bounds { .. } => moved.map(|_| unreachable!("it only moved")),
+        }
+    }
+
+    /// Moves a full build into the tree's new node, for which only the child
+    /// list is left to write.
+    fn take_inserted(&mut self, index: usize) -> SemanticBuild {
+        let Collected::Full(build) = self.take(index) else {
+            unreachable!("only a retained node keeps its properties");
+        };
+        self.nodes[index] = Collected::Bounds {
+            element: build.element,
+            bounds: build.bounds,
+            reveal_bounds: build.reveal_bounds,
+            hidden: None,
+            order_stands: build.order_stands,
+        };
+        build
+    }
+
+    /// Keeps the nodes for whose index `keep` holds.
+    fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        let mut index = 0;
+        self.nodes.retain(|_| {
+            index += 1;
+            keep(index - 1)
+        });
+    }
+}
+
 #[cfg(debug_assertions)]
-fn check_expandable_semantics(build: &Collected) -> Option<TreeError> {
-    let Collected::Full(build) = build else {
-        return None;
-    };
+fn check_expandable_semantics(build: &SemanticBuild) -> Option<TreeError> {
     let expanded = build.state.expanded?;
     let expand = build.actions.contains(&SemanticActionKind::Expand);
     let collapse = build.actions.contains(&SemanticActionKind::Collapse);
@@ -596,7 +686,7 @@ impl AttachedNodes {
 #[derive(Default)]
 pub(super) struct SemanticsScratch {
     visits: SemanticVisits,
-    builds: Vec<Collected>,
+    builds: Builds,
     /// Child ids of the node being written.
     child_ids: Vec<SemanticNodeId>,
     /// Child edges in visit order: (parent build index, sequence, child).
@@ -631,27 +721,36 @@ pub(super) struct SemanticsScratch {
     sibling_orders: FastHashMap<ElementId, SiblingOrder>,
     /// One sibling group while it is reordered.
     reordered: Vec<(u32, u32, ElementId)>,
-    /// Nodes the last pass collected.
-    collected: usize,
+    /// Nodes the last pass collected, and how many of them whole.
+    collected: (usize, usize),
 }
 
 impl SemanticsScratch {
-    /// Capacity either large buffer keeps whatever a pass collects.
+    /// Capacity the buffers with an entry for each collected node, and the one
+    /// of whole nodes, keep whatever a pass collects.
     const KEPT: usize = 256;
+    const KEPT_FULL: usize = 64;
 
-    /// Shrinks the large buffers once a pass has collected `collected`
-    /// nodes. Mounting or enabling semantics collects the whole tree once;
-    /// the passes after it collect what changed. Keep a size only when the
-    /// pass before needed it as well.
-    fn release_excess(&mut self, collected: usize) {
+    /// Shrinks the buffers once a pass has collected `collected` nodes, the
+    /// second number of them whole. Mounting or enabling semantics collects
+    /// the whole tree once; the passes after it collect what changed. Keep a
+    /// size only when the pass before needed it as well.
+    fn release_excess(&mut self, collected: (usize, usize)) {
+        fn release<T>(buffer: &mut Vec<T>, keep: usize) {
+            if buffer.capacity() > keep * 2 {
+                buffer.shrink_to(keep);
+            }
+        }
         let before = std::mem::replace(&mut self.collected, collected);
-        let keep = Self::KEPT.max(collected.min(before) * 2);
-        if self.builds.capacity() > keep * 2 {
-            self.builds.shrink_to(keep);
-        }
-        if self.visits.pending.capacity() > keep * 2 {
-            self.visits.pending.shrink_to(keep);
-        }
+        let keep = Self::KEPT.max(collected.0.min(before.0) * 2);
+        release(&mut self.builds.nodes, keep);
+        release(&mut self.visits.pending, keep);
+        release(&mut self.edges, keep);
+        release(&mut self.build_ids, keep);
+        release(&mut self.edge_ids, keep);
+        release(&mut self.attached.ids, keep);
+        let keep = Self::KEPT_FULL.max(collected.1.min(before.1) * 2);
+        release(&mut self.builds.full, keep);
     }
 }
 
@@ -982,7 +1081,12 @@ impl WidgetTree {
         // Marks made from here on describe changes after this pass.
         self.semantics_pass = self.semantics_pass.wrapping_add(1);
         #[cfg(debug_assertions)]
-        if let Some(error) = scratch.builds.iter().find_map(check_expandable_semantics) {
+        let inexpandable = scratch
+            .builds
+            .iter_full()
+            .find_map(check_expandable_semantics);
+        #[cfg(debug_assertions)]
+        if let Some(error) = inexpandable {
             // Collection consumed the dirty bits. Retry from a clean full
             // pass without replacing the previous valid publication.
             self.semantics_full_pass = true;
@@ -999,7 +1103,7 @@ impl WidgetTree {
             &mut scratch.named_traversal_detached,
             &mut scratch.invalid_traversal_parent,
         );
-        let collected = scratch.builds.len();
+        let collected = (scratch.builds.len(), scratch.builds.full.len());
         self.apply_semantics(&mut scratch);
         scratch.release_excess(collected);
         self.apply_grafted_hit_orders(hit_orders);
@@ -1467,8 +1571,10 @@ impl WidgetTree {
         build_ids.clear();
         #[cfg(feature = "devtools")]
         let mut inserted = HashSet::new();
-        for build in builds.iter() {
-            if let Some(&id) = self.semantic_ids.get(&build.element())
+        for index in 0..builds.len() {
+            let build = builds.get(index).expect("a collected node");
+            let element = build.element();
+            if let Some(&id) = self.semantic_ids.get(&element)
                 && let Some(old) = self.semantics.node(id)
             {
                 build_ids.push(id);
@@ -1481,7 +1587,7 @@ impl WidgetTree {
                         hidden: Some(hidden),
                         ..
                     } => viewport::PaneChild {
-                        visible_index: if *hidden { None } else { old.state.item_index },
+                        visible_index: if hidden { None } else { old.state.item_index },
                         ..before
                     },
                     _ => before,
@@ -1494,27 +1600,42 @@ impl WidgetTree {
             let Collected::Full(build) = build else {
                 unreachable!("only a retained node keeps its properties");
             };
+            // The panes of a scrollable divide its content between two nodes
+            // below. Any other new node lacks only its children then.
+            let has_panes = matches!(
+                self.element_live(element, "semantic element remains live")
+                    .widget
+                    .kind(),
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::TwoDimensionalScrollView { .. }
+            );
+            let build = if has_panes {
+                build.clone()
+            } else {
+                builds.take_inserted(index)
+            };
             let node = SemanticNode {
                 id: SemanticNodeId(ArenaId::from_parts(0, 0)),
                 role: build.role,
-                label: build.label.clone(),
-                value: build.value.clone(),
-                description: build.description.clone(),
+                label: build.label,
+                value: build.value,
+                description: build.description,
                 bounds: build.bounds,
-                state: build.state.clone(),
-                actions: build.actions.clone(),
+                state: build.state,
+                actions: build.actions,
                 children: Vec::new(),
             };
-            let id = if let Some(id) = self.parked_mounted_semantic_ids.remove(&build.element) {
+            let id = if let Some(id) = self.parked_mounted_semantic_ids.remove(&element) {
                 assert!(self.semantics.restore_parked(id, node));
                 id
             } else {
                 self.semantics.insert(node)
             };
-            self.semantic_ids.insert(build.element, id);
+            self.semantic_ids.insert(element, id);
             build_ids.push(id);
             #[cfg(feature = "devtools")]
-            inserted.insert(build.element);
+            inserted.insert(element);
         }
         // Edges were recorded in visit order, so sorting by parent keeps
         // each child list in logical order. Top-level edges sort last.
@@ -1545,8 +1666,8 @@ impl WidgetTree {
         let mut cursor = 0;
         // Collection builds fresh values each pass, so moving them into the
         // retained graph avoids a second copy of every label and action list.
-        for (index, (build, &id)) in builds.iter_mut().zip(&*build_ids).enumerate() {
-            let build = build.take();
+        for (index, &id) in build_ids.iter().enumerate() {
+            let build = builds.take(index);
             let element = build.element();
             self.diagnostics.semantics_nodes_assembled += 1;
             if let Some(bounds) = build.reveal_bounds() {
@@ -1838,7 +1959,7 @@ impl WidgetTree {
         &self,
         element: ElementId,
         scope: VisitScope,
-        out: &mut Vec<Collected>,
+        out: &mut Builds,
         edges: &mut Vec<(u32, u32, ElementId)>,
         work: &mut SemanticVisits,
         inconsistent: &mut bool,
@@ -2088,22 +2209,24 @@ impl WidgetTree {
             && is_label_gesture_detector(entry.widget.kind()))
         .then(|| self.gesture_label(element))
         .flatten();
+        // Whether the published node says something about a choice. If it only
+        // moved, that is what its children give it now.
+        let retained_choices = retained_id.filter(|_| !scope.content).map(|id| {
+            self.semantics
+                .node(id)
+                .is_some_and(|node| choice_state_mask(&node.state) != 0)
+        });
         let own_text_merge = if transparent || joins_text_merge || outside_semantic_scope {
             SemanticTextMerge::None
         } else if let Some((gesture, label, _)) = gesture_label {
             SemanticTextMerge::GestureLabel { gesture, label }
         } else if action_fragments.is_some() {
             SemanticTextMerge::CompatibleActions
-        } else if can_own_implicit_container_labels(entry)
+        } else if retained_choices != Some(false)
+            && can_own_implicit_container_labels(entry)
             && !entry.widget.semantic_properties().merge_inline_paragraph
             && !absorbs_descendant_semantics(entry)
-            && (if let Some(retained) = retained_id.filter(|_| !scope.content) {
-                self.semantics
-                    .node(retained)
-                    .is_some_and(|node| choice_state_mask(&node.state) != 0)
-            } else {
-                self.has_compatible_choices(element, entry)
-            })
+            && (retained_choices.is_some() || self.has_compatible_choices(element, entry))
         {
             SemanticTextMerge::CompatibleChoices
         } else if entry.widget.semantic_properties().merge_inline_paragraph
@@ -2239,7 +2362,7 @@ impl WidgetTree {
             }
             // Its bounds and child list are written.
             let (bounds, reveal_bounds) = semantic_bounds();
-            out.push(Collected::Bounds {
+            out.nodes.push(Collected::Bounds {
                 element,
                 bounds,
                 reveal_bounds,
@@ -3056,7 +3179,10 @@ impl WidgetTree {
                     child_identifier: properties.traversal_child.clone(),
                 }));
             }
-            if let Some(collection) = collection {
+            // A tree item declares its place among its siblings. The list that
+            // lays the open rows out only knows their place on screen.
+            let has_own_place = role == SemanticRole::TreeItem && state.item_index.is_some();
+            if let Some(collection) = collection.filter(|_| !has_own_place) {
                 if collection.item_index.is_some() {
                     state.item_index = collection.item_index;
                 }
@@ -3069,17 +3195,15 @@ impl WidgetTree {
             }
             let (bounds, reveal_bounds) = semantic_bounds();
             state.hidden |= viewport_clip.is_some_and(|clip| !semantic_clip_overlaps(clip, bounds));
-            out.push(Collected::Full(SemanticBuild {
+            out.push_full(SemanticBuild {
                 element,
                 role,
                 label: merged_label.or_else(|| {
-                    entry
-                        .widget
-                        .semantic_properties()
-                        .explicit
-                        .as_ref()
-                        .and_then(|semantics| semantics.label.clone())
-                        .or_else(|| annotated_label(entry).map(str::to_owned))
+                    // An explicit label already took the default's place.
+                    let explicit = entry.widget.semantic_properties().explicit.as_ref();
+                    annotated_label(entry)
+                        .filter(|_| explicit.is_none_or(|semantics| semantics.label.is_none()))
+                        .map(str::to_owned)
                         .or(default_label)
                 }),
                 value,
@@ -3089,7 +3213,7 @@ impl WidgetTree {
                 state,
                 actions,
                 order_stands,
-            }));
+            });
             (out.len() - 1) as u32
         } else {
             semantic_parent
@@ -3134,7 +3258,7 @@ impl WidgetTree {
     fn sort_sibling_groups(
         &self,
         edges: &mut [(u32, u32, ElementId)],
-        builds: &[Collected],
+        builds: &Builds,
         same_order_inputs: bool,
         traversal_items: &mut Vec<TraversalItem>,
         orders: &mut FastHashMap<ElementId, SiblingOrder>,
@@ -3166,16 +3290,17 @@ impl WidgetTree {
             let build = builds.get(parent as usize);
             if end - start > 1
                 && !(same_order_inputs
-                    && build.is_some_and(|build| self.keeps_child_order(build, &edges[start..end])))
+                    && build
+                        .is_some_and(|build| self.keeps_child_order(&build, &edges[start..end])))
             {
-                let parent = build.map(Collected::element);
+                let parent = build.map(|build| build.element());
                 let direction = parent.and_then(|parent| self.semantic_reading_direction(parent));
                 let cached = parent.filter(|_| end - start >= SIBLING_ORDER_CACHE_MIN);
                 let group = &mut edges[start..end];
                 let mut previous = cached.and_then(|parent| orders.get_mut(&parent));
                 if let Some(order) = &mut previous
                     && order.geometry_epoch != epochs.0
-                    && !build.is_some_and(Collected::order_stands)
+                    && !build.is_some_and(|build| build.order_stands())
                 {
                     order.children.clear();
                     order.places.clear();
@@ -3238,7 +3363,11 @@ impl WidgetTree {
     /// Whether the published children of `build` are those of `group`, in
     /// that order, and nothing moved among them. Scrolling moves whole
     /// subtrees, where this holds for every node.
-    fn keeps_child_order(&self, build: &Collected, group: &[(u32, u32, ElementId)]) -> bool {
+    fn keeps_child_order(
+        &self,
+        build: &Collected<&SemanticBuild>,
+        group: &[(u32, u32, ElementId)],
+    ) -> bool {
         build.order_stands()
             && self
                 .semantic_ids
@@ -6154,6 +6283,7 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
         numeric_max,
         numeric_step,
         heading_level,
+        level,
         toggled,
         hidden,
         live_region,

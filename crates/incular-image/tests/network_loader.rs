@@ -953,3 +953,365 @@ fn an_eviction_leaves_the_other_waiting_pictures_alone() {
     }
     pump_until("two are stored", || files(directory.path()).len() == 2);
 }
+
+#[cfg(feature = "devtools")]
+type AttemptEntry = (
+    incular_core::http_diagnostics::HttpObservation,
+    Option<incular_core::http_diagnostics::LocalHttpRoute>,
+);
+
+#[cfg(feature = "devtools")]
+struct Attempts {
+    _observer: incular_core::http_diagnostics::HttpObserver,
+    entries: Arc<Mutex<Vec<AttemptEntry>>>,
+}
+
+#[cfg(feature = "devtools")]
+impl Attempts {
+    fn start() -> Self {
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let sink = entries.clone();
+        let observer =
+            incular_core::http_diagnostics::HttpObserver::install_local(move |event, route| {
+                sink.lock().unwrap().push((event, route.cloned()));
+            })
+            .unwrap();
+        Self {
+            _observer: observer,
+            entries,
+        }
+    }
+
+    fn completed(&self, count: usize) -> Vec<AttemptEntry> {
+        use incular_core::http_diagnostics::{HttpPhase, HttpScope};
+        pump_until("network observations finish", || {
+            self.entries
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(row, _)| row.phase != HttpPhase::Pending)
+                .count()
+                >= count
+        });
+        let entries = self.entries.lock().unwrap();
+        assert_eq!(entries.len(), count * 2);
+        for (row, _) in entries.iter() {
+            assert_eq!(row.scope, HttpScope::NetworkAttempt);
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|(other, _)| row.id == other.id && other.phase == HttpPhase::Pending)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|(other, _)| row.id == other.id && other.phase != HttpPhase::Pending)
+                    .count(),
+                1
+            );
+        }
+        entries
+            .iter()
+            .filter(|(row, _)| row.phase != HttpPhase::Pending)
+            .cloned()
+            .collect()
+    }
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn diagnostics_count_attempts_not_memory_disk_coalescing_or_stale_fallback() {
+    use incular_core::http_diagnostics::HttpPhase;
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(|request| {
+        if request.path == "/fresh.png" {
+            Answer::picture("cache-control: max-age=3600\r\n")
+        } else if request.path == "/no-store.png" {
+            Answer::picture("cache-control: no-store\r\n")
+        } else if request.headers.contains_key("if-none-match") {
+            Answer::new("304 Not Modified", "cache-control: max-age=0\r\n", &[])
+        } else {
+            Answer::picture("cache-control: max-age=0\r\netag: \"v1\"\r\n")
+        }
+    });
+    let log = Attempts::start();
+    let loader = launch(dir.path());
+    let image = loader.image(server.url("/fresh.png"));
+    let config = ImageConfiguration::empty();
+    let streams = [
+        image.resolve(&config),
+        ResizeImage::new(image.clone(), Some(1), None).resolve(&config),
+        ResizeImage::new(image, None, Some(1)).resolve(&config),
+    ];
+    for stream in &streams {
+        wait(stream).unwrap();
+    }
+    load(&loader, server.url("/fresh.png")).unwrap();
+    load(&launch(dir.path()), server.url("/fresh.png")).unwrap();
+    assert_eq!(log.completed(1)[0].0.received_bytes, Some(PNG.len() as u64));
+
+    load(&launch(dir.path()), server.url("/stale.png")).unwrap();
+    load(&launch(dir.path()), server.url("/stale.png")).unwrap();
+    for _ in 0..2 {
+        load(&launch(dir.path()), server.url("/no-store.png")).unwrap();
+    }
+    let entries = log.completed(5);
+    assert_eq!(
+        entries.iter().map(|(e, _)| e.status).collect::<Vec<_>>(),
+        [Some(200), Some(200), Some(304), Some(200), Some(200)]
+    );
+    assert_eq!(entries[2].0.received_bytes, Some(0));
+    assert_eq!(server.seen().len(), 5);
+    server.stop();
+    load(&launch(dir.path()), server.url("/stale.png")).unwrap();
+    let entries = log.completed(6);
+    assert_eq!(entries[5].0.phase, HttpPhase::Failed);
+    assert_eq!(entries[5].0.status, None);
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn diagnostics_keep_redirect_attempts_and_credentials_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = Server::start(|request| {
+        assert!(!request.headers.contains_key("authorization"));
+        assert!(!request.headers.contains_key("cookie"));
+        assert!(!request.headers.contains_key("proxy-authorization"));
+        Answer::picture("cache-control: no-store\r\n")
+    });
+    let next = target.url("/target.png?key=SYNTHETIC_QUERY");
+    let server = Server::start(move |request| {
+        assert_eq!(request.headers["authorization"], "SYNTHETIC_AUTH");
+        assert_eq!(request.headers["cookie"], "SYNTHETIC_COOKIE");
+        if request.path.starts_with("/first") {
+            Answer::new(
+                "302 Found",
+                "location: /next?key=SYNTHETIC_QUERY\r\nset-cookie: SYNTHETIC_SET_COOKIE\r\n",
+                b"SYNTHETIC_BODY",
+            )
+        } else {
+            Answer::new(
+                "307 Temporary Redirect",
+                &format!("location: {next}\r\n"),
+                &[],
+            )
+        }
+    });
+    let log = Attempts::start();
+    let request =
+        NetworkImageRequest::new(server.url("/first?key=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT"))
+            .header("Authorization", "SYNTHETIC_AUTH")
+            .header("Cookie", "SYNTHETIC_COOKIE")
+            .header("Proxy-Authorization", "SYNTHETIC_PROXY");
+    load(&launch(dir.path()), request).unwrap();
+    let entries = log.completed(3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|(row, _)| row.status)
+            .collect::<Vec<_>>(),
+        [Some(302), Some(307), Some(200)]
+    );
+    for (row, route) in &entries[..2] {
+        assert!(row.authorization && row.cookie && row.proxy_authorization);
+        assert_eq!(row.received_bytes, Some(0));
+        assert_eq!(route.as_ref().unwrap().query_names, ["key"]);
+    }
+    assert!(entries[0].0.set_cookie);
+    let (row, route) = &entries[2];
+    assert!(!row.authorization && !row.cookie && !row.proxy_authorization);
+    assert_eq!(route.as_ref().unwrap().path, "/target.png");
+    assert_eq!(row.received_bytes, Some(PNG.len() as u64));
+    let json = serde_json::to_string(&entries).unwrap();
+    assert!(!json.contains("SYNTHETIC_"), "{json}");
+    let strict = serde_json::to_string(row).unwrap();
+    assert!(!strict.contains("target.png"));
+    assert_eq!(server.seen().len(), 2);
+    assert_eq!(target.seen().len(), 1);
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn diagnostics_distinguish_status_transport_failure_decode_failure_and_cancellation() {
+    use incular_core::http_diagnostics::HttpPhase;
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(|request| match request.path.as_str() {
+        "/denied.png" => Answer::new("401 Unauthorized", "", b"private server message"),
+        "/truncated.png" => Answer(
+            "HTTP/1.1 200 OK\r\ncontent-length: 99999\r\n".into(),
+            PNG.to_vec(),
+        ),
+        _ => Answer::new("200 OK", "cache-control: no-store\r\n", b"not a picture"),
+    });
+    let log = Attempts::start();
+    let loader = launch(dir.path());
+    for path in ["/denied.png", "/truncated.png", "/not-image.png"] {
+        assert!(load(&loader, server.url(path)).is_err());
+    }
+    assert!(load(&loader, "not an HTTP address").is_err());
+    let entries = log.completed(3);
+    assert_eq!(
+        (
+            entries[0].0.status,
+            entries[0].0.phase,
+            entries[0].0.received_bytes
+        ),
+        (Some(401), HttpPhase::Completed, Some(0))
+    );
+    assert_eq!(
+        (entries[1].0.status, entries[1].0.phase),
+        (Some(200), HttpPhase::Failed)
+    );
+    assert_eq!(
+        (
+            entries[2].0.status,
+            entries[2].0.phase,
+            entries[2].0.received_bytes
+        ),
+        (Some(200), HttpPhase::Completed, Some(13))
+    );
+
+    let gate = Gate::default();
+    let (server, loader, streams) = queue(
+        dir.path(),
+        &gate,
+        &["/never-started.png"],
+        Some("synthetic-private"),
+    );
+    loader.evict(
+        &NetworkImageRequest::new(server.url("/never-started.png"))
+            .header("Authorization", "synthetic-private"),
+    );
+    loader.clear();
+    loader.clear_stored();
+    gate.open();
+    for stream in &streams {
+        assert!(wait(stream).is_err());
+    }
+    let entries = log.completed(4);
+    assert_eq!(entries[3].0.phase, HttpPhase::Cancelled);
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn concurrent_native_attempts_have_exactly_one_start_and_end() {
+    use incular_core::http_diagnostics::{HttpPhase, HttpTrace};
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(|_| Answer::picture("cache-control: no-store\r\n"));
+    let log = Attempts::start();
+    let loader = NetworkImageLoader::with_options(NetworkImageOptions {
+        max_downloads: 8,
+        ..options(dir.path())
+    });
+    let streams = (0..16)
+        .map(|index| {
+            loader
+                .image(server.url(&format!("/{index}.png")))
+                .resolve(&ImageConfiguration::empty())
+        })
+        .collect::<Vec<_>>();
+    for stream in &streams {
+        wait(stream).unwrap();
+    }
+    assert!(
+        log.completed(16)
+            .iter()
+            .all(|(row, _)| row.phase == HttpPhase::Completed)
+    );
+    assert_eq!(server.seen().len(), 16);
+
+    // Force a simultaneous observer snapshot independently of socket scheduling.
+    let ready = Arc::new(std::sync::Barrier::new(16));
+    thread::scope(|scope| {
+        for _ in 0..16 {
+            let ready = ready.clone();
+            scope.spawn(move || {
+                ready.wait();
+                HttpTrace::begin("GET", "https://example.invalid/test", []).finish(true);
+            });
+        }
+    });
+    log.completed(32);
+}
+
+#[cfg(not(feature = "devtools"))]
+#[test]
+fn diagnostics_feature_off_is_inert() {
+    use incular_core::http_diagnostics::HttpTrace;
+    assert!(!HttpTrace::is_observing());
+    assert_eq!(std::mem::size_of::<HttpTrace>(), 0);
+    HttpTrace::begin(
+        "GET",
+        "not parsed",
+        std::iter::from_fn(|| -> Option<&str> { panic!("feature-off must not inspect headers") }),
+    )
+    .finish(true);
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn diagnostics_self_instrumented_adapters_suppress_the_outer_row() {
+    use incular_assets::{
+        AssetBundle, AssetFetchCallback, AssetFetcher, AssetResponse, NetworkAssetBundle,
+    };
+    use incular_core::http_diagnostics::HttpTrace;
+    use incular_image::{NetworkImageHttpClient, NetworkImageResponse};
+
+    // These deterministic adapters simulate the inner transport boundary,
+    // and an internal cache hit. Only their own traces are allowed through.
+    struct Images;
+    impl NetworkImageHttpClient for Images {
+        fn observes_http_attempts(&self) -> bool {
+            true
+        }
+        fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
+            if !request.uri().ends_with("/cached") {
+                let mut trace = HttpTrace::begin("GET", request.uri(), []);
+                trace.response(200, []);
+                trace.received(PNG.len() as u64);
+                trace.finish(true);
+            }
+            Ok(NetworkImageResponse::new(
+                200,
+                Some(PNG.len() as u64),
+                [Ok(PNG.to_vec())].into_iter(),
+            ))
+        }
+    }
+    struct Assets;
+    impl AssetFetcher for Assets {
+        fn observes_http_attempts(&self) -> bool {
+            true
+        }
+        fn fetch(&self, url: &str, done: AssetFetchCallback) {
+            let mut trace = HttpTrace::begin("GET", url, []);
+            trace.response(200, []);
+            trace.received(1);
+            trace.finish(true);
+            done(Ok(AssetResponse::new(200, *b"x")));
+        }
+        fn fetch_blocking(&self, _: &str) -> Option<Result<AssetResponse, String>> {
+            // Simulated internal cache hit.
+            Some(Ok(AssetResponse::new(200, *b"x")))
+        }
+    }
+    let log = Attempts::start();
+    NetworkImageRequest::new("https://example.invalid/real")
+        .load(&Images, |_| {})
+        .unwrap();
+    NetworkImageRequest::new("https://example.invalid/cached")
+        .load(&Images, |_| {})
+        .unwrap();
+    let bundle = NetworkAssetBundle::new("https://example.invalid/", Assets);
+    bundle.load_async(
+        "asset",
+        Box::new(|bytes| assert_eq!(bytes.unwrap().as_ref(), b"x")),
+    );
+    assert_eq!(bundle.load("asset").unwrap().as_ref(), b"x");
+    let entries = log.completed(2);
+    assert_eq!(entries[0].0.received_bytes, Some(PNG.len() as u64));
+    assert_eq!(entries[1].0.received_bytes, Some(1));
+}

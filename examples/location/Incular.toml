@@ -1,0 +1,12 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Location"
+id = "dev.incular.examples.location"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]
+
+[permissions]
+location = "Shows you where you are and how far you went."

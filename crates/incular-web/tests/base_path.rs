@@ -1,9 +1,19 @@
 //! Routes of applications served from a folder.
 
-#[path = "../src/base_path.rs"]
-mod base_path;
+use incular_web::UrlStrategy;
 
-use base_path::{path_of, route_of};
+const SITE: &str = "https://example.com";
+
+fn route_of(base: &str, path: &str) -> String {
+    let base = format!("{SITE}{base}");
+    UrlStrategy::Path.route_at(&format!("{SITE}{path}"), Some(&base))
+}
+
+fn path_of(base: &str, route: &str) -> String {
+    let base = format!("{SITE}{base}");
+    let url = UrlStrategy::Path.url_for(route, SITE, Some(&base));
+    url.strip_prefix(SITE).expect("the same site").to_owned()
+}
 
 #[test]
 fn routes_leave_the_folder_out_and_paths_keep_it() {
@@ -26,5 +36,5 @@ fn addresses_near_the_folder_are_not_cut_short() {
     assert_eq!(route_of("/shop/", "/shopping"), "/shopping");
     assert_eq!(route_of("/shop/", "/other"), "/other");
     assert_eq!(route_of("/shop/index.html", "/shop/orders"), "/orders");
-    assert_eq!(path_of("/shop/", "details"), "details");
+    assert_eq!(path_of("/shop/", "details"), "/shop/details");
 }

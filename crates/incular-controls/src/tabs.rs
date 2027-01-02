@@ -117,9 +117,9 @@ impl From<Root> for Widget {
             .child
             .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into());
         let navigation = CompositeController::new().orientation_set(value.orientation);
-        Widget::stateful_builder(revision, move |_| {
+        Widget::stateful_builder(revision, move |context| {
             Widget::environment_scope(
-                navigation.clone(),
+                navigation.clone().in_context(context),
                 Widget::environment_scope(scope.clone(), child.clone()),
             )
         })

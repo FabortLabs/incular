@@ -11,12 +11,14 @@ pub mod server;
 pub mod watch;
 
 use crate::{
+    assets,
     cli::ServeArgs,
     process,
     project::{Profile, Project, Selection},
 };
 use anyhow::{Context, Result, bail};
-use page::Page;
+use incular_assets::{AppFiles, AssetManifestFormat, PACKAGE_DIRECTORY, startup_keys};
+use page::{Page, SiteFiles};
 use server::{Options, Report, Server, Site};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -63,6 +65,34 @@ pub fn build(
     features: Option<&[String]>,
     purpose: Purpose,
 ) -> Result<PathBuf> {
+    // Before the build, which takes longer than finding a mistake here.
+    let files = assets::collect(project)?;
+    let bindgen = compile(project, profile, features, &[])?;
+    package(project, profile, &bindgen, &files, purpose.directory())
+}
+
+/// Builds the app's module as it is in the site, but with its function names,
+/// and returns it. [`build`] makes the one in the site.
+pub(crate) fn program_with_names(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+) -> Result<PathBuf> {
+    let bindgen = compile(project, profile, features, &["-C", "strip=none"])?;
+    let dir = project.generated_dir("size");
+    clear(&dir)?;
+    bind(&bindgen, &module(project, profile), "app", &dir, &[])?;
+    Ok(dir.join("app_bg.wasm"))
+}
+
+/// Compiles the app, with arguments for `rustc` if any, and returns the
+/// `wasm-bindgen` that reads the module.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    rustc: &[&str],
+) -> Result<PathBuf> {
     let configured = project.web_features();
     let features = features.unwrap_or(&configured);
     if !has_target() {
@@ -78,7 +108,7 @@ pub fn build(
         );
     };
     let bindgen = bindgen::find(bindgen, project.is_offline())?;
-    let mut command = project.cargo("build");
+    let mut command = project.cargo(if rustc.is_empty() { "build" } else { "rustc" });
     command
         .args(["--target", TRIPLE, "--no-default-features"])
         .args(profile.cargo_args());
@@ -92,12 +122,30 @@ pub fn build(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
+    if !rustc.is_empty() {
+        command.arg("--").args(rustc);
+    } else if crate::symbols::enabled(profile, false) {
+        crate::symbols::configure(&mut command, profile, true);
+    }
     process::run(&mut command)?;
-    package(project, profile, &bindgen, purpose.directory())
+    Ok(bindgen)
+}
+
+/// Writes `module` and the script that loads it into `dir`, as `<name>_bg.wasm`
+/// and `<name>.js`.
+fn bind(bindgen: &Path, module: &Path, name: &str, dir: &Path, options: &[&str]) -> Result<()> {
+    process::run(
+        Command::new(bindgen)
+            .args(["--target", "web", "--no-typescript"])
+            .args(options)
+            .args(["--out-name", name, "--out-dir"])
+            .arg(dir)
+            .arg(module),
+    )
 }
 
 /// The module Cargo writes.
-fn module(project: &Project, profile: Profile) -> PathBuf {
+pub(crate) fn module(project: &Project, profile: Profile) -> PathBuf {
     project
         .target_dir
         .join(TRIPLE)
@@ -113,13 +161,19 @@ fn has_target() -> bool {
 }
 
 /// Writes the site for the module that Cargo built.
-fn package(project: &Project, profile: Profile, bindgen: &Path, name: &str) -> Result<PathBuf> {
+fn package(
+    project: &Project,
+    profile: Profile,
+    bindgen: &Path,
+    files: &AppFiles,
+    name: &str,
+) -> Result<PathBuf> {
     let site = project.generated_dir(name);
     // Written aside, and by this process alone, so that a page that is open
     // meanwhile finds its files.
     let staging = project.generated_dir(&format!("{name}.{}", std::process::id()));
-    let written =
-        write_site(project, profile, bindgen, &staging).and_then(|()| replace(&site, &staging));
+    let written = write_site(project, profile, bindgen, files, &staging)
+        .and_then(|()| replace(&site, &staging));
     if written.is_err() {
         // The first error is the one to report.
         let _ = clear(&staging);
@@ -151,7 +205,13 @@ pub fn replace(current: &Path, new: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Path) -> Result<()> {
+fn write_site(
+    project: &Project,
+    profile: Profile,
+    bindgen: &Path,
+    files: &AppFiles,
+    staging: &Path,
+) -> Result<()> {
     let module = module(project, profile);
     clear(staging)?;
     std::fs::create_dir_all(staging)
@@ -165,16 +225,22 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
         }
     }
     // A browser that kept an older version's files must not mix the two.
-    let script = format!("{}-{}", project.target.name(), digest(&module)?);
-    let mut command = Command::new(bindgen);
-    command
-        .args(["--target", "web", "--no-typescript"])
-        .args(["--out-name", &script, "--out-dir"])
-        .arg(staging);
-    if profile != Profile::Debug {
-        command.args(["--remove-name-section", "--remove-producers-section"]);
-    }
-    process::run(command.arg(&module))?;
+    let script = format!("{}-{}", project.target.name(), digest([&module])?);
+    let options: &[&str] = match profile {
+        Profile::Debug => &[],
+        // `web_artifact` keeps the names and takes them out of the site.
+        _ if crate::symbols::enabled(profile, false) => &["--remove-producers-section"],
+        _ => &["--remove-name-section", "--remove-producers-section"],
+    };
+    bind(bindgen, &module, &script, staging, options)?;
+    crate::symbols::web_artifact(
+        project,
+        profile,
+        &staging.join(format!("{script}_bg.wasm")),
+        staging,
+    )?;
+
+    let files = write_files(files, staging)?;
 
     let custom = overlay.join("index.html");
     let template = match std::fs::read_to_string(&custom) {
@@ -191,11 +257,39 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
             .into_iter()
             .find(|icon| staging.join(icon).is_file()),
         script: &script,
+        files: files.as_ref(),
     };
     let page = page
         .render(&template)
         .with_context(|| format!("in {}", custom.display()))?;
     process::write_if_changed(&staging.join("index.html"), page)
+}
+
+/// Puts the app's files in `site`, in a directory named after their contents:
+/// a browser or a cache that has an older version's can't mix the two.
+pub fn write_files(files: &AppFiles, site: &Path) -> Result<Option<SiteFiles>> {
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let format = AssetManifestFormat::WebJson;
+    assets::package(files, site, &[format])?;
+    let written = site.join(PACKAGE_DIRECTORY);
+    let metadata = files.metadata(format);
+    let names = metadata.iter().map(|(name, _)| *name);
+    // The manifest and the index have the names of all the others.
+    let contents: Vec<_> = names
+        .clone()
+        .chain(files.keys())
+        .map(|key| written.join(key))
+        .collect();
+    let directory = format!("{PACKAGE_DIRECTORY}-{}", digest(&contents)?);
+    let renamed = site.join(&directory);
+    std::fs::rename(&written, &renamed)
+        .with_context(|| format!("cannot write {}", renamed.display()))?;
+    let [(_, index), _] = &metadata;
+    let started = startup_keys(index).map_err(anyhow::Error::msg)?;
+    let preload = names.map(str::to_owned).chain(started).collect();
+    Ok(Some(SiteFiles { directory, preload }))
 }
 
 /// The app's own files for the site.
@@ -212,12 +306,19 @@ fn clear(dir: &Path) -> Result<()> {
     }
 }
 
-/// Twelve digits that differ between two builds.
-fn digest(module: &Path) -> Result<String> {
-    let bytes =
-        std::fs::read(module).with_context(|| format!("cannot read {}", module.display()))?;
+/// Twelve digits that differ between two builds of `files`.
+fn digest(files: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<String> {
+    let mut digest = Sha256::new();
+    for file in files {
+        let file = file.as_ref();
+        let bytes =
+            std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+        // The length keeps apart where one file ends and the next begins.
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    }
     let mut digits = String::new();
-    for byte in Sha256::digest(bytes).iter().take(6) {
+    for byte in digest.finalize().iter().take(6) {
         // Writing to a `String` can't fail.
         let _ = write!(digits, "{byte:02x}");
     }
@@ -297,11 +398,23 @@ fn inputs(project: &Project) -> Inputs {
     files.extend(manifests);
     files.insert(project.manifest.clone());
     files.insert(project.dir.join(crate::config::FILE_NAME));
+    let mut whole = BTreeSet::from([overlay(project), project.dir.join("assets")]);
+    let included = project.config.assets.include.iter().flatten();
+    let included = included.map(|path| project.dir.join(path));
+    whole.extend(included.filter(|path| path.is_dir()));
+    // A mistake in the list of files stops the build, which says what it is.
+    if let Ok(shipped) = assets::collect(project) {
+        for path in shipped.keys().map(|key| shipped.path(key)) {
+            let directory = path.parent().filter(|directory| *directory != project.dir);
+            whole.extend(directory.map(Path::to_path_buf));
+            files.insert(path);
+        }
+    }
     Inputs {
         files,
         sources: directories,
         crates: project.local_crates(),
-        overlay: overlay(project),
+        whole,
         ignored: project.target_dir.clone(),
     }
 }

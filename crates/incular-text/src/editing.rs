@@ -1,6 +1,7 @@
 //! Renderer-independent editing and selection state.
 
 mod storage;
+use crate::rope::utf16_len;
 use crate::{TextBoundaryKind, TextGeometry, TextStyle};
 use icu_segmenter::GraphemeClusterSegmenter;
 use incular_core::time::Instant;
@@ -439,8 +440,19 @@ pub fn project_flutter_caret(
     units: usize,
     affinity: TextAffinity,
 ) -> Option<(usize, Option<TextRange>)> {
-    let mut position = 0;
-    for (byte, scalar) in text.char_indices() {
+    // Count the units of whole stretches before the one to look at closely.
+    const STRETCH: usize = 256;
+    let (mut start, mut position) = (0, 0);
+    while start < text.len() {
+        let end = text.ceil_char_boundary(start + STRETCH);
+        let next = position + utf16_len(&text[start..end]);
+        if next > units {
+            break;
+        }
+        (start, position) = (end, next);
+    }
+    for (byte, scalar) in text[start..].char_indices() {
+        let byte = start + byte;
         if units == position {
             return Some((byte, None));
         }

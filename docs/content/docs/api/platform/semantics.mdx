@@ -8,6 +8,19 @@ Desktop accessibility uses AccessKit; screen-reader behavior needs native
 validation. Semantics expose logical counts and materialized indices without
 one node per logical row.
 
+Desktop readers walk the text of a field, and of `Widget::selectable_text`, by
+character, word and line, with nothing to set up. Readers hear the value of a
+password field neither as a whole nor in parts. In a field that often holds
+thousands of lines, `EditableText::paragraph_layout(true)` keeps typing fast
+with a reader as well as without one.
+
+On the web, a reader that turns accessibility on gets a page of elements that
+lie over the canvas and let pointers through. Sliders are range inputs there,
+scrollable nodes are scroll containers and links have an `href`, if their
+address is a web, mail or phone one. A dialog is modal (`aria-modal`) once the
+page behind it is out of reach, as under `BlockSemantics`. Tests that drive the
+page find a node by its `identifier`, in `data-incular-identifier`.
+
 ## Core types
 
 | Type | Purpose |
@@ -137,4 +150,5 @@ for recent removals. A node can be detached more than once and restored.
 Retire a published ID only once and only if `tree.node(id)` is still absent.
 If `detachments_since` returns `None`, check all previously published IDs.
 `exported_since` is `changed_since` without the nodes in which only framework
-tags changed, which no platform receives.
+tags changed, which no platform receives. `exports_and_moves_since` is
+`exported_since` with a flag for the nodes that only got new bounds.

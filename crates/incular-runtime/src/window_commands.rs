@@ -365,7 +365,9 @@ impl WindowHandle {
 
     /// Requests native cursor confinement/locking. The returned request
     /// completes with a typed platform result; the runtime does not claim a
-    /// grab succeeded merely because the command was enqueued.
+    /// grab succeeded merely because the command was enqueued. Check
+    /// `advanced_input.relative_mouse_motion` for confirmed mouse-look
+    /// support; an unverified native grab has no relative event stream.
     pub fn set_cursor_grab(
         &self,
         mode: CursorGrabMode,
@@ -390,6 +392,17 @@ impl WindowHandle {
     ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
         self.bridge
             .request(self.id, WindowOperation::SetCursorPosition(position))
+    }
+
+    /// Changes the window's scheduled animation cadence. Completion means
+    /// the host accepted the preference, not that the display runs at that
+    /// rate. Unsupported exact-rate requests leave the previous setting intact.
+    pub fn set_frame_rate(
+        &self,
+        preference: incular_platform::FrameRatePreference,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge
+            .request(self.id, WindowOperation::SetFrameRate(preference))
     }
 
     /// Requests the window's normalized content-capture policy. The command

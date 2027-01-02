@@ -103,14 +103,25 @@ fn scrolling(c: &mut Criterion) {
     tree.update(root, node("inbox", rows.clone()));
     desktop.sync(&tree, 1.).unwrap();
     let mut offset = 0.;
+    let mut scroll = |tree: &mut SemanticsTree| {
+        offset = 1. - offset;
+        for (i, &id) in rows.iter().enumerate() {
+            let origin = Offset::new(0., i as f32 * 12. - offset);
+            tree.update_geometry(id, Rect::from_origin_size(origin, Size::new(20., 10.)), &[]);
+        }
+    };
     c.bench_function("inbox/desktop_scroll", |b| {
         b.iter(|| {
-            offset = 1. - offset;
-            for (i, &id) in rows.iter().enumerate() {
-                let origin = Offset::new(0., i as f32 * 12. - offset);
-                tree.update_geometry(id, Rect::from_origin_size(origin, Size::new(20., 10.)), &[]);
-            }
+            scroll(&mut tree);
             desktop.sync(&tree, 1.).unwrap()
+        })
+    });
+    let mut mobile = MobileAccessibilityProjection::new();
+    mobile.sync(&tree).unwrap();
+    c.bench_function("inbox/mobile_scroll", |b| {
+        b.iter(|| {
+            scroll(&mut tree);
+            mobile.sync(&tree).unwrap()
         })
     });
 }

@@ -19,6 +19,52 @@ struct FrameTally {
     reads_destination_in_blend: bool,
 }
 
+/// A constant unbounded hard rectangle over the exact fresh target has
+/// the same opaque working-space bytes as the attachment clear. Restrict
+/// to the normalized eight-bit formats and integer device edges; no
+/// antialias, transforms/slots, blending or partial-history assumptions.
+fn first_opaque_fill(
+    batches: &[DrawBatch],
+    scale: f32,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> Option<wgpu::Color> {
+    // Native D3D11 has a different clear path. Keep its established draw
+    // until that backend has a byte-exact clear/readback proof as well.
+    if cfg!(incular_d3d11)
+        || !matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        )
+    {
+        return None;
+    }
+    let DrawBatch::Rectangles {
+        clip: ClipState::Unbounded,
+        instances,
+        ..
+    } = batches.first()?
+    else {
+        return None;
+    };
+    let first = instances.first()?;
+    if first.color.alpha != 255
+        || first.rect.origin != Offset::ZERO
+        || first.rect.size.width * scale != width as f32
+        || first.rect.size.height * scale != height as f32
+    {
+        return None;
+    }
+    let [r, g, b, _] = incular_painting::working_rgba(first.color);
+    Some(wgpu::Color {
+        r: f64::from(r),
+        g: f64::from(g),
+        b: f64::from(b),
+        a: 1.,
+    })
+}
+
 impl FrameTally {
     fn of(batches: &[DrawBatch]) -> Self {
         let mut tally = Self::default();
@@ -796,7 +842,13 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        #[cfg(not(incular_d3d11))]
+        if self.scroll_reuse.enabled {
+            self.scroll_reuse.begin();
+        }
         if self.shared.inner.gpu.is_lost() {
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             // Recording on it would only collect validation errors.
             return Err(RendererError::DeviceLost);
         }
@@ -825,7 +877,18 @@ impl WgpuRenderer {
         ) && self.shared.inner.gpu.is_lost()
         {
             // Whatever went wrong, only a new device helps.
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             return Err(RendererError::DeviceLost);
+        }
+        #[cfg(not(incular_d3d11))]
+        if self.scroll_reuse.enabled {
+            match &result {
+                Ok(outcome) => self.scroll_reuse.finish(outcome),
+                Err(_) => {
+                    self.scroll_reuse.invalidate();
+                }
+            }
         }
         let outcome = result?;
         match &outcome {
@@ -939,7 +1002,7 @@ impl WgpuRenderer {
         // The scene only moved or faded slots since the last lowering: draw
         // its batches again with a new slot table.
         let reuse = same_lowering && self.slots.prepare(slots, scale, prepare_started);
-        let batches = if reuse {
+        let mut batches = if reuse {
             self.counters.slot_table_frames += 1;
             std::mem::take(&mut self.slots.batches)
         } else {
@@ -951,7 +1014,20 @@ impl WgpuRenderer {
             );
             self.begin_backdrop_frame();
             if list.has_layer_images() {
-                self.prepare_retained_layer_images(list.commands())?;
+                self.prepare_retained_layer_images(
+                    list.commands(),
+                    slots
+                        .is_none()
+                        .then_some(super::layer_images::LayerImageVisibility {
+                            transform: Transform::translation(Offset::new(
+                                -target_origin.x,
+                                -target_origin.y,
+                            )),
+                            scale,
+                            width: target_width,
+                            height: target_height,
+                        }),
+                )?;
             }
             if let Some(sources) = &mut self.draw_sources {
                 sources.clear();
@@ -980,6 +1056,44 @@ impl WgpuRenderer {
             &self.slot_page,
         );
         let mut tally = FrameTally::of(&batches);
+        // Only a new full direct window pass. Its batches will be recycled
+        // rather than kept with a slot table, and no destination/stencil
+        // signatures or draw-source attribution can observe the elision.
+        let folded_clear = if !reuse
+            && slots.is_none()
+            && self.slots.lowered.len() <= 1
+            && !promote_destination
+            && !tally.has_destination_blend
+            && !tally.needs_stencil
+            && target_origin == self.scene_origin
+            && target_width == self.config.width
+            && target_height == self.config.height
+            && self.draw_sources.is_none()
+        {
+            first_opaque_fill(
+                &batches,
+                scale,
+                target_width,
+                target_height,
+                self.config.format,
+            )
+        } else {
+            None
+        };
+        let mut omit_prefix = 0;
+        if folded_clear.is_some() {
+            let DrawBatch::Rectangles { instances, .. } = &mut batches[0] else {
+                unreachable!("proved first fill")
+            };
+            tally.rectangles -= 1;
+            if instances.len() == 1 {
+                omit_prefix = 1;
+            } else {
+                // Keep later rectangles in order and preserve a conservative
+                // bound. This fresh, direct-only batch is not retained.
+                instances.remove(0);
+            }
+        }
         let retained = if tally.stencil_masks == 2 && !tally.has_destination_blend {
             self.enclosing_mask(&batches, target_width, target_height, scale)
         } else {
@@ -993,7 +1107,7 @@ impl WgpuRenderer {
             tally.paths -= omitted * mask.instances();
             &batches[usize::from(*hit)..batches.len() - 1]
         } else {
-            batches.as_slice()
+            &batches[omit_prefix..]
         };
         let FrameTally {
             rectangles,
@@ -1166,6 +1280,44 @@ impl WgpuRenderer {
             (draws + present_draw, text)
         } else {
             let mut encoder = self.command_encoder();
+            #[cfg(not(incular_d3d11))]
+            let result = if self.scroll_reuse.enabled
+                && slots.is_some()
+                && retained.is_none()
+                && scene_stencil.is_none()
+                && presentation_target.is_none()
+                && !reconfigure_after_present
+                && target_origin == self.scene_origin
+            {
+                self.encode_scroll_frame(
+                    &mut encoder,
+                    frame.texture(),
+                    &scene_view,
+                    &mut batches,
+                    list,
+                    lowered,
+                    reuse,
+                    scale,
+                    target_width,
+                    target_height,
+                    frame_bases,
+                )?
+            } else {
+                self.encode_batches(
+                    &mut encoder,
+                    &scene_view,
+                    scene_stencil.as_ref(),
+                    frame_batches,
+                    target_width,
+                    target_height,
+                    scale,
+                    folded_clear.unwrap_or_else(|| self.scene_background_clear()),
+                    None,
+                    false,
+                    frame_bases,
+                )?
+            };
+            #[cfg(incular_d3d11)]
             let result = self.encode_batches(
                 &mut encoder,
                 &scene_view,
@@ -1174,7 +1326,7 @@ impl WgpuRenderer {
                 target_width,
                 target_height,
                 scale,
-                self.scene_background_clear(),
+                folded_clear.unwrap_or_else(|| self.scene_background_clear()),
                 None,
                 false,
                 frame_bases,
@@ -1219,6 +1371,8 @@ impl WgpuRenderer {
         }
         let present_us = us_since(present_started);
         if reconfigure_after_present {
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             if let Some(native) = &self.window_gpu.native {
                 configure_surface(&native.surface, &self.device, &self.config);
             }
@@ -1311,6 +1465,7 @@ impl WgpuRenderer {
             rounded_rect_instances: rounded as u32 + stencil_masks as u32,
             path_draws: path_draws_this_frame as u32,
             render_passes: 1
+                + (after.scroll_extra_passes - before.scroll_extra_passes) as u32
                 + (after.clip_stack_extra_passes - before.clip_stack_extra_passes) as u32
                 + (after.offscreen_render_passes - before.offscreen_render_passes) as u32
                 + (after.surface_present_conversion_passes
@@ -1351,3 +1506,7 @@ fn blend_region(batch: &DrawBatch, scale: f32, width: u32, height: u32) -> Optio
         height: y1 - y0,
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/clear_fold.rs"]
+mod tests;

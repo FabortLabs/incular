@@ -56,6 +56,10 @@ result uninterested and the UI bridge discards it. Shutdown aborts tracked work
 and calls Tokio's bounded `shutdown_timeout` policy rather than waiting
 indefinitely for blocking jobs.
 
+`LatestTasks` runs replaceable work, such as previews while the user types:
+new work for a key replaces what the key asked for before, a few jobs run at a
+time and the others wait their turn, and only the newest result arrives.
+
 `RuntimeEnvironment` is the normalized logical environment snapshot: viewport,
 physical size, DPI, brightness, text scale, logical insets, locale/direction,
 motion, and input capability. `BuildContext` records typed field reads so an
@@ -232,6 +236,14 @@ checks run in a scope that ends with the form. The first builder that reads the
 form gives it the application to run them in, and work from before then waits.
 Changes to a form never subscribe the effect that makes them.
 
+## Translated texts
+
+`Translations` keeps the languages of one `translations!` on the UI thread.
+`Translations::of` resolves the locale around a builder and subscribes it to
+that. A language that is not in the program loads from the asset bundle when it
+is first wanted, and the previous one shows until then. A failure is tried again
+after ten seconds, or with `Translations::load`.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It
@@ -398,3 +410,15 @@ count mounted layouts, application-owned caches or codec workspaces.
 Root-bundle strings and opaque structured values have no reliable size;
 the host still clears them on a warning. Device caches have a separate
 budget owned by `SharedGpuContext`.
+
+### Application error reporting
+
+Use `Application::on_error` to collect recoverable framework errors for the
+lifetime of the UI-thread host, including after the Android/web run wrapper
+returns. `Application::with_error_handler` covers constructor-time reports.
+For `FlutterError::report_error`, a temporary scoped FlutterError handler takes
+precedence over the latest live application hook, then the presenter is the
+fallback. Dropping an application hook restores the next live hook. Ordinary
+returned Results and uncaught process panics are not automatically reported. Typed local
+observers remain available; the app callback is invoked once at the recovery
+boundary, not at panic initiation.

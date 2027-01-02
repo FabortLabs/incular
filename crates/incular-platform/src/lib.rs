@@ -16,6 +16,7 @@ mod application_shell;
 pub mod autofill;
 mod back_gesture;
 pub mod background;
+pub mod badge;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;
@@ -37,6 +38,8 @@ mod deferred_component;
 pub mod device;
 mod display;
 mod file_dialog;
+mod frame_rate;
+pub use frame_rate::{FrameRate, FrameRatePreference, InvalidFrameRate};
 pub mod files;
 mod flutter_app_exit;
 mod flutter_basic_message_channel;
@@ -58,6 +61,7 @@ mod flutter_text_input_style;
 mod flutter_text_selection_actions;
 mod handwriting;
 mod haptic_feedback;
+pub mod haptics;
 mod keyboard_inserted_content;
 pub use android_text_input::{flutter_android_autofill_hint, flutter_android_input_type};
 pub use flutter_text_input_config::FlutterTextInputConfiguration;
@@ -73,18 +77,23 @@ pub use flutter_text_input_style::{
 pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 mod android_view_motion;
+pub mod icon_shortcuts;
 pub mod links;
 pub mod message_codecs;
+pub mod network;
 pub mod notifications;
 mod operation;
 pub mod permissions;
 mod platform_view;
 mod pointer;
 mod process_text;
+pub mod screen;
 mod scribe;
 mod semantics_messages;
 mod sensitive_content_service;
+pub mod share;
 mod spell_check;
+pub mod store_review;
 mod system_chrome;
 mod system_context_menu;
 mod system_environment;
@@ -92,6 +101,7 @@ mod system_navigator;
 mod system_sound;
 mod system_ui_overlay_style;
 mod undo_manager;
+pub mod web_auth;
 mod window_control;
 mod window_placement;
 
@@ -126,7 +136,9 @@ pub use channel_buffer_control::FlutterChannelControlError;
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,
-    ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
+    ContentSensitivityOutcome, HidingContentSensitivityBackend, MemoryContentSensitivityBackend,
+    NoopContentSensitivityBackend, WINDOW_SHARING_CHANGED, is_app_hidden_from_own_capture,
+    set_app_hidden_from_own_capture,
 };
 pub use data_transfer::{
     Clipboard, ClipboardCapabilities, ClipboardError, ClipboardTextReadCompletion,
@@ -232,7 +244,7 @@ pub use platform_view::{
 };
 pub use pointer::{
     CursorGrabMode, HoverDeviceChange, HoverDeviceEvent, LogicalWindowPosition,
-    LogicalWindowPositionError, NativePointerSample, PointerMetadata,
+    LogicalWindowPositionError, NativePointerSample, PointerMetadata, RelativeMouseMotionEvent,
 };
 pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use spell_check::{
@@ -251,7 +263,7 @@ pub use system_context_menu::{
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
-    canonicalize_system_locales,
+    canonicalize_system_locales, system_text_scale,
 };
 pub use system_navigator::{RouteInformationUpdate, SystemNavigator};
 pub use system_sound::{SystemSound, SystemSoundType};
@@ -392,6 +404,8 @@ pub enum Fullscreen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
     pub title: String,
+    /// Preferred cadence of scheduled animation frames.
+    pub frame_rate: FrameRatePreference,
     pub initial_logical_size: Size,
     /// Selects whether native viewport metrics or retained content own size.
     ///
@@ -430,6 +444,7 @@ impl Default for WindowOptions {
         let defaults = ApplicationDefaults::DEFAULT;
         Self {
             title: defaults.window_title.to_owned(),
+            frame_rate: FrameRatePreference::Automatic,
             initial_logical_size: defaults.initial_window_size,
             size_policy: defaults.window_size_policy,
             minimum_logical_size: None,
@@ -715,6 +730,8 @@ pub enum WindowOperation {
     SetCursorPosition(LogicalWindowPosition),
     /// Applies the retained tree's effective capture-protection policy.
     SetContentSensitivity(incular_config::ContentSensitivity),
+    /// Changes the animation frame-rate preference for this window.
+    SetFrameRate(FrameRatePreference),
     /// Moves the window to another parent without moving it on screen.
     SetParent(WindowId),
     /// Places the window against its parent again.
@@ -1387,6 +1404,8 @@ pub enum PlatformEvent {
     /// A hover-capable device is added or removed at a known position.
     /// Does not synthesize an ordinary move or a pointer press.
     HoverDevice(HoverDeviceEvent),
+    /// Position-free input for a window with a confirmed mouse lock.
+    RelativeMouseMotion(RelativeMouseMotionEvent),
     /// Action chosen by a native software keyboard (for example Done, Next,
     /// or Search). Desktop backends normally express the same behavior as a
     /// physical Enter key, while mobile hosts can forward the IME action
