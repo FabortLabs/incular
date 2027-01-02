@@ -254,25 +254,22 @@ impl WidgetTree {
         scratch.gone.clear();
         let mut absorbed = std::mem::take(&mut self.absorbed_semantics);
         let mut any_parent = false;
-        for build in builds.iter() {
-            if let Collected::Full(build) = build {
-                absorbed.remove(build.element);
-                any_parent |= self.can_absorb(build.element, build.role, &build.state);
-            }
+        for build in builds.iter_full() {
+            absorbed.remove(build.element);
+            any_parent |= self.can_absorb(build.element, build.role, &build.state);
         }
         if any_parent && !edges.is_empty() {
             self.absorb_children(builds, edges, scratch, &mut absorbed);
         }
         self.absorbed_semantics = absorbed;
-        full || !builds.iter().any(|build| {
-            matches!(build, Collected::Full(build)
-                if self.regroups_with_parent(build, builds, edges))
-        })
+        full || !builds
+            .iter_full()
+            .any(|build| self.regroups_with_parent(build, builds, edges))
     }
 
     fn absorb_children(
         &self,
-        builds: &mut Vec<Collected>,
+        builds: &mut Builds,
         edges: &mut Vec<(u32, u32, ElementId)>,
         scratch: &mut AbsorbScratch,
         absorbed: &mut AbsorbedSemantics,
@@ -312,7 +309,7 @@ impl WidgetTree {
             if children.is_empty() {
                 continue;
             }
-            let Collected::Full(parent) = &builds[index] else {
+            let Some(parent) = builds.full(index) else {
                 continue;
             };
             if !self.can_absorb(parent.element, parent.role, &parent.state) {
@@ -342,9 +339,9 @@ impl WidgetTree {
             for &slot in &*fitting {
                 let child = edges[slot].2;
                 let part = match indices.get(&child).copied() {
-                    Some(at) if matches!(builds[at as usize], Collected::Full(_)) => {
+                    Some(at) if builds.is_full(at as usize) => {
                         moved[at as usize] = index as u32;
-                        let Collected::Full(part) = builds[at as usize].take() else {
+                        let Collected::Full(part) = builds.take(at as usize) else {
                             unreachable!("checked above");
                         };
                         if let Some(&id) = self.semantic_ids.get(&child) {
@@ -391,9 +388,7 @@ impl WidgetTree {
                 };
                 // Mark the edge to the child as gone.
                 edges[slot].1 = KEPT;
-                let Collected::Full(parent) = &mut builds[index] else {
-                    unreachable!("the parent is a whole build");
-                };
+                let parent = builds.full_mut(index).expect("the parent is a whole build");
                 absorbed.record(parent.element, &part);
                 absorb(parent, part);
             }
@@ -438,11 +433,7 @@ impl WidgetTree {
                 edge.0 = at;
             }
         }
-        let mut index = 0;
-        builds.retain(|_| {
-            index += 1;
-            moved[index - 1] == KEPT
-        });
+        builds.retain(|index| moved[index] == KEPT);
     }
 
     /// What `child` claims of the node of `parent`, or `None` if it needs a
@@ -452,17 +443,17 @@ impl WidgetTree {
         child: ElementId,
         parent: ElementId,
         indices: &FastHashMap<ElementId, u32>,
-        builds: &'a [Collected],
+        builds: &'a Builds,
     ) -> Option<Claims<'a>> {
         let (role, value, actions, state) =
-            match indices.get(&child).map(|&at| &builds[at as usize]) {
-                Some(Collected::Full(build)) => (
+            match indices.get(&child).and_then(|&at| builds.full(at as usize)) {
+                Some(build) => (
                     build.role,
                     build.value.as_deref(),
                     &*build.actions,
                     &build.state,
                 ),
-                _ => {
+                None => {
                     let node = self.semantics.node(*self.semantic_ids.get(&child)?)?;
                     (
                         node.role,
@@ -538,7 +529,7 @@ impl WidgetTree {
     fn regroups_with_parent(
         &self,
         build: &SemanticBuild,
-        builds: &[Collected],
+        builds: &Builds,
         edges: &[(u32, u32, ElementId)],
     ) -> bool {
         let Some(node) = self
@@ -561,8 +552,7 @@ impl WidgetTree {
                 &build.state,
             )
             || edges.iter().any(|&(parent, _, child)| {
-                child == build.element
-                    && matches!(builds.get(parent as usize), Some(Collected::Full(_)))
+                child == build.element && builds.is_full(parent as usize)
             })
         {
             return false;

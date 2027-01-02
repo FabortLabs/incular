@@ -81,6 +81,10 @@ name = "semantics"
 harness = false
 
 [[bench]]
+name = "semantics_memory"
+harness = false
+
+[[bench]]
 name = "widget_eq_probe"
 harness = false
 
