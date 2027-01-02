@@ -132,6 +132,27 @@ fn preferred_locale_uses_icu_parent_fallback_before_catalog_default() {
 }
 
 #[test]
+fn direction_follows_the_script_of_the_locale() {
+    for tag in [
+        "ar", "fa", "ur", "ps", "sd", "ug", "he", "iw", "yi", "dv", "ckb", "ks", "az-Arab",
+        "uz-Arab", "pa-Arab", "pa-PK", "uz-AF",
+    ] {
+        assert_eq!(
+            LocaleResolver::text_direction(&locale(tag)),
+            TextDirection::Rtl,
+            "{tag}"
+        );
+    }
+    for tag in ["az", "uz", "pa", "ks-Deva", "ar-Latn", "ku", "hi", "ja"] {
+        assert_eq!(
+            LocaleResolver::text_direction(&locale(tag)),
+            TextDirection::Ltr,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
 fn direction_and_formats_use_icu_data() {
     assert_eq!(
         LocaleResolver::text_direction(&locale("ar")),
@@ -181,4 +202,45 @@ fn plural_selection_uses_icu_cardinal_categories() {
         LocaleResolver::select_plural(&locale("ru"), 22, russian),
         Ok("few")
     );
+}
+
+#[test]
+fn a_locale_is_found_for_the_first_language_before_the_second() {
+    let resolve = |preferred: &str, supported: &str| {
+        let parse = |list: &str| list.split(' ').map(locale).collect::<Vec<_>>();
+        let found = LocaleResolver::resolve(&parse(preferred), &parse(supported));
+        found.expect("a supported locale").to_string()
+    };
+    assert_eq!(resolve("zh-Hans-CN en-US", "en zh-Hans zh-Hant"), "zh-Hans");
+    assert_eq!(resolve("zh-CN en-US", "en zh-Hant zh-Hans"), "zh-Hans");
+    assert_eq!(
+        resolve("zh-Hant-TW en-US", "en zh-Hant zh-Hant-TW"),
+        "zh-Hant-TW"
+    );
+    assert_eq!(resolve("zh-HK en-US", "en zh-Hans zh-Hant"), "zh-Hant");
+    assert_eq!(resolve("pt-PT en-US", "en pt-BR"), "pt-BR");
+    assert_eq!(resolve("en-GB fr-FR", "en-US fr"), "en-US");
+    assert_eq!(resolve("nb-NO en-US", "en no"), "no");
+    // Another script is another thing to read.
+    assert_eq!(resolve("zh-TW en-US", "en zh-Hans"), "en");
+    assert_eq!(resolve("zh-TW ja", "en zh-Hans"), "zh-Hans");
+    assert_eq!(resolve("ja", "en fr"), "en");
+}
+
+#[test]
+fn an_application_follows_flutter_except_for_scripts_and_tags_that_only_icu_knows() {
+    let resolve = |preferred: &str, supported: &str| {
+        let parse = |list: &str| list.split(' ').map(locale).collect::<Vec<_>>();
+        let found = LocaleResolver::resolve_application(&parse(preferred), &parse(supported));
+        found.expect("a supported locale").to_string()
+    };
+    assert_eq!(resolve("zh-TW en-US", "en zh-Hans zh-Hant"), "zh-Hant");
+    assert_eq!(resolve("zh-HK", "en zh-Hans zh-Hant"), "zh-Hant");
+    assert_eq!(resolve("zh-CN", "en zh-Hant zh-Hans"), "zh-Hans");
+    assert_eq!(resolve("nb-NO en-US", "en no"), "no");
+    let supported = "en-US fr-TN zh-CN zh-Hant-TW";
+    assert_eq!(resolve("zh zh-Hant-TW", supported), "zh-Hant-TW");
+    assert_eq!(resolve("zh en-US", supported), "zh-CN");
+    assert_eq!(resolve("de ar-TN", supported), "fr-TN");
+    assert_eq!(resolve("es-MX es-US", "es-ES es-US"), "es-US");
 }

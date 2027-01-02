@@ -1018,6 +1018,27 @@ impl Text {
         *style = std::mem::take(style).color(color);
         self
     }
+    /// Sets the font size, which then wins over the nearest
+    /// [`DefaultTextStyle`](crate::DefaultTextStyle)'s.
+    #[must_use]
+    pub fn font_size(mut self, size: f32) -> Self {
+        let style = Arc::make_mut(&mut self.style);
+        *style = std::mem::take(style).font_size(size);
+        self
+    }
+    /// Sets the font weight, which then wins over the nearest
+    /// [`DefaultTextStyle`](crate::DefaultTextStyle)'s.
+    #[must_use]
+    pub fn font_weight(mut self, weight: incular_text::FontWeight) -> Self {
+        let style = Arc::make_mut(&mut self.style);
+        *style = std::mem::take(style).font_weight(weight);
+        self
+    }
+    /// `font_weight(FontWeight::BOLD)`.
+    #[must_use]
+    pub fn bold(self) -> Self {
+        self.font_weight(incular_text::FontWeight::BOLD)
+    }
     /// Sets the highlight for a selected range in this paragraph. When
     /// omitted, the nearest DefaultSelectionStyle supplies the color.
     #[must_use]
@@ -1052,8 +1073,8 @@ impl Text {
     /// [`DefaultTextStyle`](crate::DefaultTextStyle) cap, else no cap
     /// (Flutter's null `maxLines`).
     #[must_use]
-    pub fn max_lines(mut self, max_lines: Option<usize>) -> Self {
-        self.max_lines = max_lines.map(Some);
+    pub fn max_lines(mut self, max_lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = max_lines.into().map(Some);
         self
     }
     /// Sets the overflow policy. Without it the nearest
@@ -2301,8 +2322,8 @@ impl EditableText {
     }
 
     #[must_use]
-    pub fn max_lines(mut self, lines: Option<usize>) -> Self {
-        self.max_lines = lines.map(|value| value.max(1));
+    pub fn max_lines(mut self, lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = lines.into().map(|value| value.max(1));
         self.multiline = !matches!(self.max_lines, Some(1));
         self
     }

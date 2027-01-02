@@ -240,6 +240,9 @@ pub struct MobileAccessibilityProjection {
     /// Nodes whose value an increase or decrease action changed ahead of the
     /// next sync, in action order.
     optimistic_values: Vec<u64>,
+    /// Nodes whose published value may differ from the tree's for that reason
+    /// until a sync compares them.
+    adjusted: Vec<u64>,
     diagnostics: AccessibilityDiagnostics,
 }
 
@@ -264,6 +267,7 @@ impl MobileAccessibilityProjection {
             force_full_update: true,
             masks_passwords: false,
             optimistic_values: Vec::new(),
+            adjusted: Vec::new(),
             diagnostics: AccessibilityDiagnostics::default(),
         }
     }
@@ -345,15 +349,16 @@ impl MobileAccessibilityProjection {
                 &mut self.native_to_semantic,
             );
         }
-        for (id, node) in tree.exported_since(since) {
+        for (id, node, only_moved) in tree.exports_and_moves_since(since) {
             let Some(native_id) = self.ensure_native_id(id) else {
                 self.active = false;
                 self.force_full_update = true;
                 return None;
             };
-            changed.push((native_id, node));
+            let only_moved = only_moved && !self.adjusted.contains(&native_id);
+            changed.push((native_id, node, only_moved));
         }
-        changed.compact_sort_by_key(|&(native_id, _)| native_id);
+        changed.compact_sort_by_key(|&(native_id, ..)| native_id);
         let removed = removed_nodes(
             tree,
             &self.previous,
@@ -373,7 +378,28 @@ impl MobileAccessibilityProjection {
                 self.previous.remove(id);
             }
         }
-        for (native_id, node) in changed {
+        for (native_id, node, only_moved) in changed {
+            if only_moved && let Some(old) = self.previous.get_mut(&node.id) {
+                // What was published is this node but for its bounds.
+                if old.bounds == node.bounds {
+                    continue;
+                }
+                // Copies nothing once the bridge has dropped the last update.
+                Arc::make_mut(old).bounds = node.bounds;
+                events.push(MobileAccessibilityEvent {
+                    native_id,
+                    kind: MobileAccessibilityEventKind::BoundsChanged,
+                });
+                nodes.push(MobileAccessibilityNode {
+                    native_id,
+                    semantic: mobile_semantic_node(old, self.masks_passwords),
+                    children: native_children(&node.children, &self.semantic_to_native),
+                });
+                continue;
+            }
+            if !self.adjusted.is_empty() {
+                self.adjusted.retain(|&adjusted| adjusted != native_id);
+            }
             let semantic = platform_semantic_node(node);
             let id = semantic.id;
             let events_before = events.len();
@@ -432,32 +458,13 @@ impl MobileAccessibilityProjection {
                 // Changed and changed back since the last sync.
                 continue;
             }
-            let children = semantic
-                .children
-                .iter()
-                .filter_map(|child| self.semantic_to_native.get(child).copied())
-                .collect();
-            let only_moved = matches!(
-                &events[events_before..],
-                [MobileAccessibilityEvent {
-                    kind: MobileAccessibilityEventKind::BoundsChanged,
-                    ..
-                }]
-            );
-            let published = if only_moved && let Some(old) = self.previous.get_mut(&id) {
-                // Copies nothing once the bridge has dropped the last update.
-                Arc::make_mut(old).bounds = semantic.bounds;
-                Arc::clone(old)
-            } else {
-                let node = Arc::new(semantic.into_owned());
-                self.previous.insert(id, Arc::clone(&node));
-                node
-            };
+            let published = into_shared(semantic);
             nodes.push(MobileAccessibilityNode {
                 native_id,
                 semantic: mobile_semantic_node(&published, self.masks_passwords),
-                children,
+                children: native_children(&published.children, &self.semantic_to_native),
             });
+            self.previous.insert(id, published);
         }
         if !full && nodes.is_empty() && removed.is_empty() && !roots_changed {
             self.synced_revision = Some(revision);
@@ -472,6 +479,7 @@ impl MobileAccessibilityProjection {
         for id in removed {
             if let Some(native_id) = self.semantic_to_native.remove(&id) {
                 self.native_to_semantic.remove(&native_id);
+                self.adjusted.retain(|&adjusted| adjusted != native_id);
             }
         }
         if roots_changed {
@@ -554,6 +562,9 @@ impl MobileAccessibilityProjection {
             && let Some(semantic) = self.previous.get_mut(&node)
         {
             Arc::make_mut(semantic).value = Some(value);
+            if !self.adjusted.contains(&native_id) {
+                self.adjusted.push(native_id);
+            }
             if !self.optimistic_values.contains(&native_id) {
                 self.optimistic_values.push(native_id);
             }
@@ -590,11 +601,7 @@ impl MobileAccessibilityProjection {
             nodes.push(MobileAccessibilityNode {
                 native_id,
                 semantic: mobile_semantic_node(semantic, self.masks_passwords),
-                children: semantic
-                    .children
-                    .iter()
-                    .filter_map(|child| self.semantic_to_native.get(child).copied())
-                    .collect(),
+                children: native_children(&semantic.children, &self.semantic_to_native),
             });
             events.push(MobileAccessibilityEvent {
                 native_id,
@@ -629,6 +636,16 @@ impl MobileAccessibilityProjection {
     }
 }
 
+fn native_children(
+    children: &[SemanticNodeId],
+    native: &FastHashMap<SemanticNodeId, u64>,
+) -> Vec<u64> {
+    children
+        .iter()
+        .filter_map(|child| native.get(child).copied())
+        .collect()
+}
+
 fn whole_label_language(node: &SemanticNode) -> Option<&str> {
     let [StringAttribute::Locale { range, locale }] =
         node.state.text_attributes.as_ref()?.label.as_slice()
@@ -650,6 +667,13 @@ fn platform_semantic_node(node: &SemanticNode) -> Cow<'_, SemanticNode> {
     let mut node = node.clone();
     node.state.tags = Box::default();
     Cow::Owned(node)
+}
+
+fn into_shared(node: Cow<'_, SemanticNode>) -> Arc<SemanticNode> {
+    match node {
+        Cow::Borrowed(node) => Arc::new(node.clone()),
+        Cow::Owned(node) => Arc::new(node),
+    }
 }
 
 /// Keeps clear-text password values inside the retained runtime while making
@@ -1011,14 +1035,20 @@ impl AccessKitProjection {
                 .reserve(tree.len().saturating_sub(self.previous.len()));
         }
         let mut bounds_updates = 0;
-        for (id, semantic) in tree.exported_since(since) {
+        for (id, semantic, only_moved) in tree.exports_and_moves_since(since) {
             let Some(native_id) = self.ensure_native_id(id) else {
                 self.force_full_update = true;
                 return None;
             };
-            let old = self.previous.insert(id, PublishedNode::new(semantic));
+            let old_bounds = if only_moved && let Some(old) = self.previous.get_mut(&id) {
+                Some(std::mem::replace(&mut old.bounds, semantic.bounds))
+            } else {
+                self.previous
+                    .insert(id, PublishedNode::new(semantic))
+                    .map(|old| old.bounds)
+            };
             bounds_updates +=
-                u64::from(old.is_some_and(|old| rescaled || old.bounds != semantic.bounds));
+                u64::from(old_bounds.is_some_and(|old| rescaled || old != semantic.bounds));
             // Resolve all forward child IDs before publishing. Carry the
             // sort key and the node reference through both subsequent passes.
             changed.push((native_id, semantic));
@@ -1438,6 +1468,8 @@ impl AccessKitProjection {
         }
         if let Some(level) = semantic.state.heading_level {
             node.set_level(usize::from(level));
+        } else if let Some(level) = semantic.state.level {
+            node.set_level(usize::from(level));
         }
         if let Some(value) = semantic
             .state
@@ -1597,6 +1629,8 @@ fn map_role(role: Role, obscured: bool, input_type: SemanticsInputType) -> Acces
         Role::TextArea => AccessKitRole::MultilineTextInput,
         Role::List => AccessKitRole::List,
         Role::ListItem => AccessKitRole::ListItem,
+        Role::Tree => AccessKitRole::Tree,
+        Role::TreeItem => AccessKitRole::TreeItem,
         Role::Table => AccessKitRole::Table,
         Role::Row => AccessKitRole::Row,
         Role::Cell => AccessKitRole::Cell,

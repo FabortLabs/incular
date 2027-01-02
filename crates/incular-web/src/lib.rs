@@ -16,7 +16,9 @@ mod announcements;
 #[cfg(target_arch = "wasm32")]
 mod background;
 #[cfg(target_arch = "wasm32")]
-mod base_path;
+mod badge;
+#[cfg(target_arch = "wasm32")]
+mod child_order;
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
@@ -30,6 +32,8 @@ mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
+#[cfg(target_arch = "wasm32")]
+mod haptics;
 mod history;
 mod html_element_view;
 #[cfg(target_arch = "wasm32")]
@@ -37,17 +41,35 @@ mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod mouse_look;
+#[cfg(target_arch = "wasm32")]
+mod network;
+#[cfg(target_arch = "wasm32")]
 mod notifications;
+#[cfg(target_arch = "wasm32")]
+mod package_files;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
+mod pen;
+#[cfg(target_arch = "wasm32")]
 mod permissions;
+#[cfg(target_arch = "wasm32")]
+mod screen;
 #[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
 mod semantics;
 #[cfg(target_arch = "wasm32")]
+mod share;
+#[cfg(target_arch = "wasm32")]
 mod text_input;
+#[cfg(target_arch = "wasm32")]
+mod web_auth;
+#[cfg(target_arch = "wasm32")]
+mod wheel;
+#[cfg(target_arch = "wasm32")]
+mod wheel_sample;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
@@ -101,6 +123,11 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 ///
 /// In a service worker, which has no page, nothing is drawn: the browser
 /// started the application for its background tasks.
+///
+/// A page with the app's files names their directory:
+/// `<meta name="incular-assets" content="incular_assets/">`. The application
+/// then starts once its fonts and preloaded files have arrived, after this
+/// function returned, so a failure to start is logged to the console instead.
 pub fn run_application_in(
     application: incular_runtime::Application,
     canvas: CanvasTarget,
@@ -124,15 +151,26 @@ pub fn run_application_in(
                     std::rc::Rc::new(BrowserRouteInformationProvider::new())
                 });
             }
-            Ok(incular_desktop::run_application_with_services(
-                application,
-                services,
-            )?)
+            let run = move || {
+                Ok(incular_desktop::run_application_with_services(
+                    application,
+                    services,
+                )?)
+            };
+            let Some(directory) = package_files::directory() else {
+                register_default_font();
+                return run();
+            };
+            wasm_bindgen_futures::spawn_local(async move {
+                package_files::load(directory).await;
+                if let Err(error) = run() {
+                    report_failed_start(&error);
+                }
+            });
+            Ok(())
         });
-        // `main` usually returns the error, and nothing prints it in a page.
         if let Err(error) = &started {
-            incular_core::console_error!("Incular could not start: {error}");
-            dispatch_window_event(START_FAILED_EVENT);
+            report_failed_start(error);
         }
         started
     }
@@ -143,6 +181,14 @@ pub fn run_application_in(
     }
 }
 
+/// Says in the console and to the page why the app is not there. `main` usually
+/// returns the error, and nothing prints it in a page.
+#[cfg(target_arch = "wasm32")]
+fn report_failed_start(error: &RunError) {
+    incular_core::console_error!("Incular could not start: {error}");
+    dispatch_window_event(START_FAILED_EVENT);
+}
+
 /// Runs a standalone retained runtime in a canvas that fills the page.
 pub fn run_window(
     runtime: incular_runtime::Runtime,
@@ -151,6 +197,7 @@ pub fn run_window(
     #[cfg(target_arch = "wasm32")]
     {
         let services = WebPlatformServices::new(resolve_canvas(CanvasTarget::Page)?, false);
+        register_default_font();
         incular_desktop::run_window_with_services(runtime, on_action, services)?;
         Ok(())
     }
@@ -234,12 +281,21 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
     Ok(Some(canvas))
 }
 
+/// The family of the font this crate brings.
+#[cfg(target_arch = "wasm32")]
+const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
+    "Inter"
+} else {
+    ""
+};
+
 /// Registers the bundled Inter faces with every text engine on this thread.
 /// Engines pick them up at their next layout, so text measured before launch
 /// is re-laid out with them.
-#[cfg(all(target_arch = "wasm32", feature = "default-font"))]
+#[cfg(target_arch = "wasm32")]
 fn register_default_font() {
-    incular_text::register_application_font(incular_assets::INTER);
+    #[cfg(feature = "default-font")]
+    incular_text::register_default_font(DEFAULT_FONT_FAMILY, incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -255,14 +311,15 @@ struct WebPlatformServices {
     first_frame_event_queued: std::cell::Cell<bool>,
     dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
+    pens: pen::Pens,
+    mouse_look: mouse_look::MouseLook,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl WebPlatformServices {
     fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
-        #[cfg(feature = "default-font")]
-        register_default_font();
         page_events::install();
+        wheel::install();
         fonts::install();
         segmentation::install();
         text_input::install();
@@ -276,6 +333,8 @@ impl WebPlatformServices {
             first_frame_event_queued: std::cell::Cell::new(false),
             dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
+            pens: pen::Pens::default(),
+            mouse_look: mouse_look::MouseLook::default(),
         }
     }
 
@@ -290,6 +349,59 @@ impl WebPlatformServices {
 impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
+    }
+
+    fn refine_advanced_input_capabilities(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        capabilities: &mut incular_platform::PlatformCapabilities,
+    ) {
+        if system == incular_platform::NativeWindowSystem::Web {
+            capabilities.advanced_input.stylus =
+                incular_platform::CapabilitySupport::from_supported(pen::supported());
+            capabilities.advanced_input.relative_mouse_motion =
+                incular_platform::CapabilitySupport::from_supported(mouse_look::supported());
+        }
+    }
+
+    fn start_native_pen_input(&self, deliver: incular_desktop::NativePenSink) {
+        self.pens.start(deliver);
+    }
+
+    fn register_native_pen_window(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_platform::CapabilitySupport> {
+        Some(self.pens.register(window))
+    }
+
+    fn unregister_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.unregister(window.id());
+    }
+
+    fn reset_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.reset(window.id());
+    }
+
+    fn begin_mouse_look(
+        &self,
+        window: &winit::window::Window,
+        sink: incular_desktop::NativeMouseLookSink,
+    ) -> Option<
+        Result<incular_desktop::NativeMouseLookStart, incular_platform::PlatformOperationError>,
+    > {
+        Some(self.mouse_look.begin(window, sink))
+    }
+
+    fn end_mouse_look(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_desktop::NativeMouseLookEnd> {
+        Some(self.mouse_look.end(window))
+    }
+
+    fn mouse_look_active(&self, window: &winit::window::Window) -> bool {
+        self.mouse_look.active(window)
     }
 
     fn configure_window_attributes(
@@ -357,6 +469,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_keyboard_traversal(&self, window: &std::sync::Arc<winit::window::Window>) {
         page_events::install_tab_gate(window);
+        wheel::install_window(window);
     }
 
     fn release_keyboard_traversal(&self, window: &winit::window::Window) {
@@ -434,6 +547,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
         self.dom_views.remove_window(window.id());
         page_events::remove_tab_gate(window.id());
+        wheel::remove_window(window.id());
         semantics::unregister(window.id());
         // Winit leaves a closed window's canvas, and its last frame, in the
         // document.
@@ -477,6 +591,29 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+        web_auth::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_haptics(&self) {
+        haptics::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
+    }
+
+    fn install_icon_services(&self, _application: &incular_runtime::Application) {
+        badge::install();
+        incular_platform::icon_shortcuts::install_unsupported();
+        incular_platform::store_review::install_unsupported();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
@@ -500,6 +637,12 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         &self,
     ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
         text_input::take_events()
+    }
+
+    fn take_pointer_scroll_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_core::PointerScrollEvent)> {
+        wheel::take_events()
     }
 
     fn publish_semantics(

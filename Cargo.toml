@@ -57,25 +57,30 @@ incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.
 incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
+incular-sensors = { path = "crates/incular-sensors", version = "0.1.6" }
 incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
+incular-secrets = { path = "crates/incular-secrets", version = "0.1.6" }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6", default-features = false }
 incular-core = { path = "crates/incular-core", version = "0.1.6" }
 incular-config = { path = "crates/incular-config", version = "0.1.6" }
 incular-controls = { path = "crates/incular-controls", version = "0.1.6" }
 incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
+incular-messages = { path = "crates/incular-messages", version = "0.1.6" }
 incular-macros = { path = "crates/incular-macros", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }
 incular-material-icons = { path = "crates/incular-material-icons", version = "0.1.6" }
+incular-markdown = { path = "crates/incular-markdown", version = "0.1.6" }
 incular-material = { path = "crates/incular-material", version = "0.1.6" }
 incular-ios = { path = "crates/incular-ios", version = "0.1.6" }
 incular-desktop = { path = "crates/incular-desktop", version = "0.1.6" }
 incular-host = { path = "crates/incular-host", version = "0.1.6" }
 incular-mobile = { path = "crates/incular-mobile", version = "0.1.6" }
 incular-linux = { path = "crates/incular-linux", version = "0.1.6" }
+incular-location = { path = "crates/incular-location", version = "0.1.6" }
 incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-package = { path = "crates/incular-package", version = "0.1.6" }
@@ -84,7 +89,9 @@ incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
 incular-printing = { path = "crates/incular-printing", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
 incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
+incular-svg = { path = "crates/incular-svg", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
+incular-audio = { path = "crates/incular-audio", version = "0.1.6" }
 incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
 incular-codec = { path = "crates/incular-codec", version = "0.1.6" }
 incular-screen-capture = { path = "crates/incular-screen-capture", version = "0.1.6" }
@@ -95,7 +102,7 @@ incular-devtools-protocol = { path = "crates/incular-devtools-protocol", version
 incular-devtools = { path = "crates/incular-devtools", version = "0.1.6" }
 incular-updater = { path = "crates/incular-updater", version = "0.1.6" }
 incular-windows = { path = "crates/incular-windows", version = "0.1.6" }
-incular-web = { path = "crates/incular-web", version = "0.1.6" }
+incular-web = { path = "crates/incular-web", version = "0.1.6", default-features = false }
 
 wgpu = { version = "=30.0.0", default-features = false, features = ["std", "parking_lot", "naga-ir"] }
 wgpu-profiler = "0.28"
@@ -163,10 +170,13 @@ arboard = { version = "3.7", features = ["wayland-data-control"] }
 # the XDG FileChooser portal directly through ashpd instead of requiring
 # external zenity/kdialog executables.
 native-dialog = { version = "0.9.7", features = ["async"] }
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings", "open_uri"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings", "open_uri", "inhibit"] }
+# The Markdown parser, without its HTML writer and command line.
+pulldown-cmark = { version = "0.13", default-features = false }
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
+memmap2 = "0.9"
 ab_glyph_rasterizer = "0.1.10"
 skrifa = "0.44"
 palette = "0.7.6"
@@ -201,6 +211,10 @@ similar = "3"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tar = { version = "0.4", default-features = false }
+# `cargo incular size`: sections, symbols and embedded files of built apps.
+memchr = "2.8"
+object = { version = "0.37", default-features = false, features = ["coff", "elf", "macho", "pe", "read_core", "std", "unaligned", "wasm"] }
+rustc-demangle = "0.1"
 ureq = { version = "3", features = ["platform-verifier"] }
 base64 = "0.22.1"
 stacker = "0.1.25"
@@ -232,13 +246,17 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 # whose evented object model is not exposed by windows-sys.
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 windows-future = "0.3"
-# The versions that `windows` uses, whose types are its own.
+# The versions that `windows` uses. This makes the lists that WinRT takes.
+windows-collections = "0.3"
+# `windows::core::implement` names it.
 windows-core = "0.62"
 windows-numerics = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
 block2 = "0.6.2"
+core-foundation = "0.10"
+security-framework = { version = "3.7", default-features = false }
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPasteboard", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 dispatch2 = "0.3"
@@ -262,6 +280,7 @@ ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
 # PDFKit, which prints on macOS.
 objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
+objc2-store-kit = { version = "0.3.2", default-features = false, features = ["std", "SKStoreReviewController"] }
 objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 

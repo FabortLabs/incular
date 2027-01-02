@@ -1060,6 +1060,30 @@ impl WidgetTree {
                 self.mark_render_paint(id);
             }
         }
+        for render in self.expire_layout_builders() {
+            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        }
+    }
+
+    /// Makes every builder that is given constraints run again. It may have
+    /// measured text itself, with the fonts there were.
+    fn expire_layout_builders(&mut self) -> Vec<RenderObjectId> {
+        self.elements
+            .iter_mut()
+            .filter_map(|(_, element)| {
+                matches!(
+                    element.widget.kind(),
+                    WidgetKind::LayoutBuilder {
+                        constraint_dependent: true,
+                        ..
+                    }
+                )
+                .then(|| {
+                    element.expire_layout_builder_child();
+                    element.render
+                })
+            })
+            .collect()
     }
 
     /// Whether fonts registered since the last layout still have to reach
@@ -1077,6 +1101,7 @@ impl WidgetTree {
         if !self.dry_shape_refreshed_fonts.replace(false) && !refreshed {
             return;
         }
+        self.expire_layout_builders();
         let renders = self
             .renders
             .iter()
@@ -1912,6 +1937,7 @@ impl WidgetTree {
                 )
             })
             .collect();
+        let mut parked_offsets = Vec::new();
         for vicinity in keep_alive {
             // Cached cells outside the materialized rectangle retain their
             // elements but don't participate in this layout or paint pass.
@@ -1919,10 +1945,13 @@ impl WidgetTree {
                 && let Some(child) = viewport.cached_child(vicinity)
             {
                 desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
+                parked_offsets.push(viewport.parked_offset(vicinity, viewport_size));
             }
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
-        self.two_dimensional_state_live_mut(id).layout = Some(layout);
+        let state = self.two_dimensional_state_live_mut(id);
+        state.layout = Some(layout);
+        state.parked_offsets = parked_offsets;
         if let (Some((was_horizontal, was_vertical, old_horizontal, old_vertical)), Some(mode)) =
             (old_pan_state, drag_mode)
             && let (Some(horizontal_attachment), Some(vertical_attachment)) =
@@ -2393,26 +2422,12 @@ impl WidgetTree {
     }
 
     pub(super) fn render_world_transform(&self, id: RenderObjectId) -> CoreTransform {
-        self.collect_affine_world_transform::<false>(id)
-            .expect("ordinary affine composition never requests a projective fallback")
-    }
-
-    pub(super) fn focus_affine_world_transform(&self, id: RenderObjectId) -> Option<CoreTransform> {
-        self.collect_affine_world_transform::<true>(id)
-    }
-
-    fn collect_affine_world_transform<const CHECK_PROJECTION: bool>(
-        &self,
-        id: RenderObjectId,
-    ) -> Option<CoreTransform> {
-        // The ancestor path, leaf first: on the stack up to `INLINE` deep,
-        // since focus geometry asks for every focusable node each layout.
+        // The ancestor path, leaf first: on the stack up to `INLINE` deep.
         const INLINE: usize = 64;
         let mut inline = [id; INLINE];
         let mut deeper = Vec::new();
         let mut len = 0;
         let mut current = id;
-        let mut node = self.render_live(current, "world-transform ancestor must remain live");
         loop {
             if len < INLINE {
                 inline[len] = current;
@@ -2423,13 +2438,10 @@ impl WidgetTree {
             if self.view_space_overlay_roots.contains(&current) {
                 break;
             }
+            let node = self.render_live(current, "world-transform ancestor must remain live");
             let Some(parent) = node.parent else {
                 break;
             };
-            node = self.render_live(parent, "world-transform ancestor must remain live");
-            if CHECK_PROJECTION && edge_has_projective_paint(node, current, true) {
-                return None;
-            }
             current = parent;
         }
         // Root first, composed in the same order as before so the result is
@@ -2440,10 +2452,7 @@ impl WidgetTree {
             .chain(inline[..len.min(INLINE)].iter().rev())
             .copied()
             .peekable();
-        let mut world = path
-            .peek()
-            .and_then(|root| self.rendered_overlay_spaces.get(root))
-            .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view);
+        let mut world = self.world_root_transform(current);
         while let Some(current) = path.next() {
             let node = self.render_live(current, "world-transform path render must remain live");
             world = world.then(self.render_placement(current, node));
@@ -2451,8 +2460,68 @@ impl WidgetTree {
                 world = world.then(self.child_content_transform(current));
             }
         }
-        Some(world)
+        world
     }
+
+    /// The space a path's topmost render object is placed in.
+    fn world_root_transform(&self, root: RenderObjectId) -> CoreTransform {
+        self.rendered_overlay_spaces
+            .get(&root)
+            .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view)
+    }
+
+    /// [`Self::render_world_transform`] for many targets at once: what several of
+    /// them have in common is composed once. `None` below a projection.
+    pub(super) fn focus_affine_world_transform(
+        &self,
+        id: RenderObjectId,
+        shared: &mut ContentWorlds,
+    ) -> Option<CoreTransform> {
+        let ContentWorlds { known, path } = shared;
+        path.clear();
+        let mut current = id;
+        let mut node = self.render_live(current, "world-transform ancestor must remain live");
+        // Leaf first, up to the root or to an ancestor that is known.
+        let mut world = loop {
+            path.push(current);
+            let parent = if self.view_space_overlay_roots.contains(&current) {
+                None
+            } else {
+                node.parent
+            };
+            let Some(parent) = parent else {
+                break Some(self.world_root_transform(current));
+            };
+            node = self.render_live(parent, "world-transform ancestor must remain live");
+            if edge_has_projective_paint(node, current, true) {
+                break None;
+            }
+            if node.children.len() > 1
+                && let Some(&world) = known.get(&parent)
+            {
+                break world;
+            }
+            current = parent;
+        };
+        // Root first, in the order of `render_world_transform`, so the result
+        // is bit-identical.
+        for &ancestor in path[1..].iter().rev() {
+            world = world.map(|world| {
+                let node =
+                    self.render_live(ancestor, "world-transform path render must remain live");
+                world
+                    .then(self.render_placement(ancestor, node))
+                    .then(self.child_content_transform(ancestor))
+            });
+            // Only where paths part can another one come by.
+            if self.render_live(ancestor, "shared ancestor").children.len() > 1 {
+                known.insert(ancestor, world);
+            }
+        }
+        let node = self.render_live(id, "world-transform path render must remain live");
+        world.map(|world| world.then(self.render_placement(id, node)))
+    }
+
     fn inline_child_has_no_paint_placement(
         &self,
         child: RenderObjectId,
@@ -4372,6 +4441,23 @@ fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
             | RenderKind::Opacity { .. }
             | RenderKind::RepaintBoundary
     )
+}
+
+/// The spaces that render objects place their children in, as far as the world
+/// transforms of one pass have needed them. `None` is below a projection.
+pub(super) struct ContentWorlds {
+    known: FastHashMap<RenderObjectId, Option<CoreTransform>>,
+    path: Vec<RenderObjectId>,
+}
+
+impl ContentWorlds {
+    pub(super) fn new() -> Self {
+        Self {
+            known: FastHashMap::default(),
+            // As deep as most pages are, so that it does not grow.
+            path: Vec::with_capacity(64),
+        }
+    }
 }
 
 fn edge_has_projective_paint(

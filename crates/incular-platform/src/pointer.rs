@@ -64,6 +64,32 @@ pub enum CursorGrabMode {
     Locked,
 }
 
+/// Relative mouse motion while the host owns a confirmed pointer lock.
+///
+/// Deltas are raw native relative-motion units (+X right, +Y down), not
+/// absolute positions or logical pixels. Device acceleration/resolution and
+/// browser movement units can differ; applications choose their sensitivity.
+/// A zero device ID means the backend cannot identify a distinct device.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RelativeMouseMotionEvent {
+    pub device: u64,
+    pub delta_x: f64,
+    pub delta_y: f64,
+}
+
+impl RelativeMouseMotionEvent {
+    /// Reject non-finite motion and empty packets at the input boundary.
+    #[must_use]
+    pub fn new(device: u64, delta_x: f64, delta_y: f64) -> Option<Self> {
+        (delta_x.is_finite() && delta_y.is_finite() && (delta_x != 0.0 || delta_y != 0.0))
+            .then_some(Self {
+                device,
+                delta_x,
+                delta_y,
+            })
+    }
+}
+
 /// Finite logical cursor position relative to a window's client area.
 ///
 /// The validated wrapper prevents NaN/infinity from reaching native APIs whose

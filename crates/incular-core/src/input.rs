@@ -2,7 +2,9 @@
 
 use crate::{Offset, Size};
 mod flutter_keyboard;
+mod shortcut_letters;
 pub use flutter_keyboard::{LogicalKeyboardKey, PhysicalKeyboardKey};
+pub use shortcut_letters::shortcut_letter;
 
 /// Whether a logical key label is exactly one C0 or C1 control character,
 /// matching Flutter's `LogicalKeyboardKey.isControlCharacter`.
@@ -437,6 +439,51 @@ pub enum ImeEvent {
     End,
 }
 
+/// One discrete pointer signal from a host that knows the device category.
+///
+/// Positions and scroll distances are logical pixels, with positive deltas
+/// scrolling down/right. A scale signal is a positive, multiplicative factor
+/// at the pointer, not a scroll or a synthetic pan/zoom gesture. Hosts that
+/// receive OS/browser momentum deliver each sample once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerScrollEvent {
+    pub position: Offset,
+    pub delta: Offset,
+    pub kind: PointerDeviceKind,
+    /// Zero when the host cannot identify a distinct physical device.
+    pub device: u64,
+    /// Present for a discrete pinch; its scroll distance is not dispatched.
+    pub scale: Option<f32>,
+    /// Modifier snapshot when the host supplies one with the signal.
+    pub modifiers: Option<Modifiers>,
+}
+
+impl PointerScrollEvent {
+    #[must_use]
+    pub const fn new(position: Offset, delta: Offset, kind: PointerDeviceKind) -> Self {
+        Self {
+            position,
+            delta,
+            kind,
+            device: 0,
+            scale: None,
+            modifiers: None,
+        }
+    }
+
+    /// True when every coordinate and the optional scale can be delivered.
+    #[must_use]
+    pub fn is_valid(self) -> bool {
+        self.position.x.is_finite()
+            && self.position.y.is_finite()
+            && self.delta.x.is_finite()
+            && self.delta.y.is_finite()
+            && self
+                .scale
+                .is_none_or(|scale| scale.is_finite() && scale > 0.)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputEvent {
     Pointer {
@@ -487,6 +534,9 @@ pub enum InputEvent {
         position: Offset,
         delta: Offset,
     },
+    /// A scroll or discrete scale signal with source-device metadata.
+    /// Legacy Scroll and ScrollAt remain mouse-wheel inputs.
+    PointerScroll(PointerScrollEvent),
     Key(KeyboardEvent),
     Text(String),
     Ime(ImeEvent),

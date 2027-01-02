@@ -637,6 +637,17 @@ mod audio_session {
     /// of other apps alone.
     pub(super) fn play_aloud(mix: bool) {
         const MIX_WITH_OTHERS: usize = 1;
+        // An open microphone would go deaf in any other category, and this one
+        // ignores the switch as well. `incular-audio` puts it back.
+        let recording = NSString::from_str("AVAudioSessionCategoryPlayAndRecord");
+        // SAFETY: the signatures are `AVAudioSession`'s.
+        let now: objc2::rc::Retained<NSString> = unsafe {
+            let session: *mut AnyObject = msg_send![class!(AVAudioSession), sharedInstance];
+            msg_send![session, category]
+        };
+        if now == recording {
+            return;
+        }
         let category = NSString::from_str("AVAudioSessionCategoryPlayback");
         let options = if mix { MIX_WITH_OTHERS } else { 0 };
         // SAFETY: the signatures are `AVAudioSession`'s; the constant's value

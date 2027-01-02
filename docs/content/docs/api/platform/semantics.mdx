@@ -143,4 +143,5 @@ for recent removals. A node can be detached more than once and restored.
 Retire a published ID only once and only if `tree.node(id)` is still absent.
 If `detachments_since` returns `None`, check all previously published IDs.
 `exported_since` is `changed_since` without the nodes in which only framework
-tags changed, which no platform receives.
+tags changed, which no platform receives. `exports_and_moves_since` is
+`exported_since` with a flag for the nodes that only got new bounds.

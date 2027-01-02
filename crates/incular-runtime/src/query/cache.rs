@@ -9,6 +9,10 @@ use std::{
 };
 
 use incular_core::{ConsumerId, time::SystemTime};
+use incular_platform::{
+    device::DeviceEvents,
+    network::{self, Status},
+};
 use incular_widgets::{BuildContext, Widget};
 use serde::Serialize;
 
@@ -74,11 +78,21 @@ pub(crate) fn resume_all() {
         caches.clone()
     });
     for cache in caches.iter().filter_map(Weak::upgrade) {
-        cache.sweep();
-        for entry in cache.all() {
-            entry.resume();
-        }
+        cache.resume();
     }
+}
+
+/// Waits until there is a network again after there was none. `None` where the
+/// system does not tell.
+async fn network_is_back(mut changes: DeviceEvents<Status>) -> Option<DeviceEvents<Status>> {
+    let mut was_online = true;
+    while let Ok(Some(status)) = changes.try_next().await {
+        if status.online && !was_online {
+            return Some(changes);
+        }
+        was_online = status.online;
+    }
+    None
 }
 
 impl QueryCache {
@@ -198,6 +212,37 @@ impl CacheInner {
             .collect()
     }
 
+    /// Loads what is on screen again where it is stale or failed.
+    fn resume(&self) {
+        self.sweep();
+        for entry in self.all() {
+            entry.resume();
+        }
+    }
+
+    /// Resumes each time the device is connected again.
+    fn follow_network(
+        self: Rc<Self>,
+        spawner: &RuntimeSpawner,
+        scope: &TaskScope,
+        changes: DeviceEvents<Status>,
+    ) {
+        let (cache, again) = (Rc::downgrade(&self), spawner.clone());
+        let _task = spawner.spawn_into_in(scope, network_is_back(changes), move |changes, _| {
+            let (Some(cache), Ok(Some(changes))) = (cache.upgrade(), changes) else {
+                return;
+            };
+            for entry in cache.all() {
+                entry.forgive();
+            }
+            cache.resume();
+            let executor = cache.executor.borrow().clone();
+            if let Some((_, scope)) = executor {
+                cache.follow_network(&again, &scope, changes);
+            }
+        });
+    }
+
     fn find<T: PartialEq + 'static, E: Send + 'static>(
         &self,
         key: &str,
@@ -301,7 +346,7 @@ impl CacheInner {
         }
     }
 
-    fn bind(&self) {
+    fn bind(self: &Rc<Self>) {
         let bound = self
             .executor
             .borrow()
@@ -327,6 +372,8 @@ impl CacheInner {
         for job in self.waiting.take() {
             job(&spawner, &scope);
         }
+        self.clone()
+            .follow_network(&spawner, &scope, network::changes());
     }
 }
 

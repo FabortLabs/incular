@@ -1,6 +1,6 @@
 //! Toolbar compound parts. Navigation is shared through CompositeController.
 pub use crate::composite::CompositeController;
-use incular_widgets::Widget;
+use incular_widgets::{Builder, Widget};
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, Default, TypedBuilder)]
@@ -32,7 +32,10 @@ impl From<Root> for Widget {
         let child = value
             .child
             .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into());
-        Widget::environment_scope(value.controller, child)
+        Builder::new(move |context| {
+            Widget::environment_scope(value.controller.clone().in_context(context), child.clone())
+        })
+        .into()
     }
 }
 macro_rules! toolbar_part {

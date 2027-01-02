@@ -1,5 +1,8 @@
 //! Number-field model and anatomy. The root owns one text editor/value model;
 //! custom parts bind to that model through a typed retained scope.
+use crate::direction::text_direction;
+use incular_config::TextDirection;
+use incular_text::TextAlign;
 use incular_widgets::internal::{ActionSurface, TextEditingController};
 use incular_widgets::{EditableText, Row, Text, Widget};
 use std::{cell::Cell, rc::Rc};
@@ -151,7 +154,9 @@ impl From<Root> for Widget {
         let child = value.child.unwrap_or_else(|| {
             Row::new([
                 Widget::from(Decrement::new(Text::new("−"))),
-                Widget::from(Input::new(Text::new(format_number(value.value)))),
+                Widget::from(Input::new(
+                    Text::new(format_number(value.value)).text_direction(TextDirection::Ltr),
+                )),
                 Widget::from(Increment::new(Text::new("+"))),
             ])
             .into()
@@ -204,6 +209,13 @@ impl From<Input> for Widget {
             let editor: Widget = EditableText::new(scope.editor.clone())
                 .center_single_line_vertically(true)
                 .selection_color(crate::EDITOR_SELECTION_COLOR)
+                // Digits run from left to right in every language, and in
+                // right-to-left text the minus sign would go behind them.
+                .text_direction(TextDirection::Ltr)
+                .text_align(match text_direction(context) {
+                    TextDirection::Ltr => TextAlign::Left,
+                    TextDirection::Rtl => TextAlign::Right,
+                })
                 .on_changed(move |text: &str| {
                     if let Ok(number) = text.trim().parse::<f64>() {
                         scope_for_edit.commit(number);

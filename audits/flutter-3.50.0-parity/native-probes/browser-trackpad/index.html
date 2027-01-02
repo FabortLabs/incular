@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Browser trackpad probe</title>
+<style>
+  html,body { margin: 0; overflow: hidden; }
+  #surface { width: 640px; height: 480px; display: block; }
+</style>
+<canvas id="surface"></canvas>
+<div id="outside">Outside the canvas</div>
+<script type="module">
+  window.addEventListener("flutter-first-frame", () => window.ready = true);
+  window.addEventListener("incular-start-failed", () => window.failed = true);
+  import init, {mount,trace} from "./browser_trackpad.js";
+  try {
+    await init();
+    window.trace = () => JSON.parse(trace());
+    mount();
+  } catch (error) {
+    window.failed = String(error);
+    console.error(error);
+  }
+</script>

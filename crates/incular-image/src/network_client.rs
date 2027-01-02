@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use incular_core::http_diagnostics::HttpTrace;
 use ureq::{
     Agent, Body,
     http::{HeaderMap, Response, header},
@@ -101,6 +102,7 @@ fn share(request: &NetworkImageRequest) -> Share {
 /// An answer after its redirects.
 struct Reply {
     response: Response<Body>,
+    trace: HttpTrace,
     /// What the redirects allow a cache.
     redirects: Policy,
     /// Where it came from, as [`Notes::source`].
@@ -203,18 +205,44 @@ impl HttpClient {
                     call = call.header("if-modified-since", modified.as_str());
                 }
             }
-            let response = call.call().map_err(|error| failed(request, &error))?;
+            // This is below both disk lookups and the manually followed
+            // redirect loop. Only valid prepared calls can start an attempt.
+            let mut trace = if HttpTrace::is_observing() {
+                call.headers_ref()
+                    .map_or_else(HttpTrace::default, |headers| {
+                        HttpTrace::begin(
+                            "GET",
+                            url.as_str(),
+                            headers.keys().map(|name| name.as_str()),
+                        )
+                    })
+            } else {
+                HttpTrace::default()
+            };
+            let response = match call.call() {
+                Ok(response) => response,
+                Err(error) => {
+                    trace.finish(false);
+                    return Err(failed(request, &error));
+                }
+            };
             let status = response.status().as_u16();
+            trace.response(status, response.headers().keys().map(|name| name.as_str()));
             let location = matches!(status, 301 | 302 | 303 | 307 | 308)
                 .then(|| text(response.headers(), header::LOCATION.as_str()))
                 .flatten();
             let Some(location) = location else {
                 return Ok(Reply {
                     response,
+                    trace,
                     redirects,
                     source,
                 });
             };
+            // The existing redirect path deliberately does not read its
+            // body. A later hop (or rejected Location) is a separate outcome.
+            trace.received(0);
+            trace.finish(true);
             let header = |name: &str| text(response.headers(), name);
             redirects = redirects.within(if matches!(status, 301 | 308) {
                 Policy::of(header, SystemTime::now())
@@ -266,6 +294,7 @@ impl HttpClient {
             patience: self.timeout,
             expected,
             received: 0,
+            trace: reply.trace,
             writing: writing.clone(),
         };
         NetworkImageResponse::new(200, expected, download).settled_by(
@@ -291,6 +320,10 @@ struct Since<'a> {
 }
 
 impl NetworkImageHttpClient for Since<'_> {
+    fn observes_http_attempts(&self) -> bool {
+        true
+    }
+
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
         let key = key(request);
         let disk = self.client.disk.as_ref();
@@ -303,11 +336,17 @@ impl NetworkImageHttpClient for Since<'_> {
             .send(request, stored.as_ref().map(|stored| &stored.notes));
         // Better an old picture than none.
         let usable_stale = |stored: &mut Stored| !stored.notes.must_revalidate;
-        let reply = match reply {
+        let mut reply = match reply {
             Ok(reply) => reply,
             Err(error) => return stored.take_if(usable_stale).map(from_disk).ok_or(error),
         };
         let status = reply.response.status().as_u16();
+        if status != 200 {
+            // Error/304 bodies are already discarded by this transport. A
+            // revalidated disk body is not received network data.
+            reply.trace.received(0);
+            std::mem::take(&mut reply.trace).finish(true);
+        }
         match status {
             200 => {
                 let writing = || disk?.write(&key, self.generation);
@@ -350,6 +389,10 @@ impl NetworkImageHttpClient for Since<'_> {
 }
 
 impl NetworkImageHttpClient for HttpClient {
+    fn observes_http_attempts(&self) -> bool {
+        true
+    }
+
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
         self.since(self.generation()).get(request)
     }
@@ -377,6 +420,7 @@ struct Download {
     patience: Duration,
     expected: Option<u64>,
     received: u64,
+    trace: HttpTrace,
     /// Emptied when the response cannot be stored.
     writing: Arc<Mutex<Option<Writing>>>,
 }
@@ -394,12 +438,15 @@ impl Iterator for Download {
                     .is_none_or(|expected| expected == self.received) =>
             {
                 self.reader = None;
+                self.trace.received(0);
+                std::mem::take(&mut self.trace).finish(true);
                 return None;
             }
             Ok(0) => "the connection closed too early".to_owned(),
             Ok(read) => {
                 chunk.truncate(read);
                 self.received += read as u64;
+                self.trace.received(read as u64);
                 let time = self.started.elapsed();
                 if time <= self.patience
                     || self.received >= time.as_secs().saturating_mul(SLOWEST_BYTES_PER_SECOND)
@@ -413,6 +460,7 @@ impl Iterator for Download {
             Err(error) => error.to_string(),
         };
         self.reader = None;
+        std::mem::take(&mut self.trace).finish(false);
         drop(take(&self.writing));
         Some(Err(could_not_load(&self.uri, &problem)))
     }

@@ -67,6 +67,11 @@ every timing's change paired round by round: the median, the range, and in
 how many rounds head was slower. A change is real when the whole range sits
 on one side of zero. The table is also written to `<out>/ab.md`.
 
+## Tokens
+
+[tokens](tokens/README.md) compares what common screens cost a coding agent to
+write in Flutter and in Incular.
+
 ## CI
 
 [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml)
