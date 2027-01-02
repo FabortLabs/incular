@@ -116,6 +116,8 @@ mod ensure_visible;
 mod environment;
 #[path = "equal_subtrees.rs"]
 mod equal_subtrees;
+#[path = "explicit_child_keys.rs"]
+mod explicit_child_keys;
 #[path = "explicit_transitions.rs"]
 mod explicit_transitions;
 #[path = "external_drop.rs"]

@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Changing one cell of a table whose columns fit their content takes about a
+  quarter less time, and finding a child of an explicit sliver list by its key
+  reads only as far as that child, as in Flutter
+  (`crates/incular-widgets/benches/layout.rs`).
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
