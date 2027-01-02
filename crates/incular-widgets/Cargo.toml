@@ -148,3 +148,7 @@ harness = false
 [[bench]]
 name = "relayout_boundary"
 harness = false
+
+[[bench]]
+name = "prepend_feed"
+harness = false
