@@ -2856,6 +2856,7 @@ struct TrackedElements {
     /// a leader placed elsewhere in the tree.
     followers: BTreeSet<ElementId>,
     text_fields: BTreeSet<ElementId>,
+    selectable_texts: BTreeSet<ElementId>,
     /// Elements whose render object owns scroll state (overlay scrollbars).
     scroll_views: BTreeSet<ElementId>,
     /// Explicit overlays also need to paint even without an automatic scrollbar.
@@ -3040,7 +3041,8 @@ impl TrackedElements {
             14 => &mut self.tap_region_surfaces,
             15 => &mut self.tap_regions,
             16 => &mut self.ticker_gates,
-            _ => unreachable!("membership has seventeen bits"),
+            17 => &mut self.selectable_texts,
+            _ => unreachable!("membership has eighteen bits"),
         }
     }
 
@@ -3084,6 +3086,7 @@ impl TrackedElements {
         };
         let by_widget = match element.widget.kind() {
             WidgetKind::TextField(_) => 1 << 2,
+            WidgetKind::SelectableText { .. } => 1 << 17,
             WidgetKind::SliverViewport { .. } => 1 << 4,
             WidgetKind::ListWheelScrollView { .. }
             | WidgetKind::ListWheelViewport { .. }

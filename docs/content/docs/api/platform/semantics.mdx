@@ -8,6 +8,12 @@ Desktop accessibility uses AccessKit; screen-reader behavior needs native
 validation. Semantics expose logical counts and materialized indices without
 one node per logical row.
 
+Desktop readers walk the text of a field, and of `Widget::selectable_text`, by
+character, word and line, with nothing to set up. Readers hear the value of a
+password field neither as a whole nor in parts. In a field that often holds
+thousands of lines, `EditableText::paragraph_layout(true)` keeps typing fast
+with a reader as well as without one.
+
 ## Core types
 
 | Type | Purpose |

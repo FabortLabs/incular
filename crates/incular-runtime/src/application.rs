@@ -3152,10 +3152,8 @@ impl Application {
                 if record.metrics.physical_size.is_zero() {
                     projection.sync_zero_surface(record.metrics.scale_factor)
                 } else {
-                    projection.sync(
-                        record.runtime.tree().semantics(),
-                        record.metrics.scale_factor,
-                    )
+                    let tree = record.runtime.tree();
+                    projection.sync_with_text(tree.semantics(), tree, record.metrics.scale_factor)
                 }
             })
             .flatten();
