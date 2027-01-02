@@ -33,6 +33,7 @@
     "testing",
     "diagnostics",
     "devtools",
+    "devtools-http",
     "hot-reload"
   ]
 }

@@ -6,6 +6,7 @@ mod console;
 mod geometry;
 mod header;
 mod hover;
+mod http_activity;
 pub mod icons;
 mod inspection;
 mod memory;
@@ -22,6 +23,7 @@ pub mod theme;
 mod tree;
 mod widget_inspector;
 
+pub use self::http_activity::http_activity_view;
 pub use self::memory::{memory_breakdown_view, memory_byte_comparison_view};
 pub use self::shared::{
     accent_text, background, border, compact_button, control, control_active, control_focus,
@@ -529,6 +531,7 @@ pub(crate) fn create_application(
                         transport_filter.clone(),
                         transport_query.clone(),
                         transport_selected.clone(),
+                        app_bridge.clone(),
                     ),
                     ToolView::Memory => {
                         memory::build_memory(Arc::clone(&app_shared), app_bridge.clone())
@@ -674,7 +677,12 @@ pub(crate) fn create_application(
                                         | crate::activity::RequestStatus::Disconnected
                                 )
                             })
-                            .count(),
+                            .count()
+                            + state
+                                .http_activity
+                                .entries()
+                                .filter(|entry| entry.failed())
+                                .count(),
                     }
                 })
                 .unwrap_or_default();
@@ -1092,6 +1100,7 @@ fn command_runner(context: CommandContext) -> Rc<dyn Fn(CommandAction)> {
             CommandAction::ClearTransport => {
                 if let Ok(mut state) = shared.lock() {
                     state.activity.clear_completed();
+                    state.http_activity.clear_completed();
                 }
             }
             CommandAction::ToggleTheme => theme.update(|value| *value = value.toggled()),
