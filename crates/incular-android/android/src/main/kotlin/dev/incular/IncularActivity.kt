@@ -39,6 +39,8 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         private set
     private lateinit var viewport: Viewport
     private lateinit var settings: SystemSettings
+    private var frameworkHandlesBack = false
+    private var nativeBackGestureActive = false
     private var backCallback: OnBackInvokedCallback? = null
     /**
      * Android takes the launch screen away once the window has drawn, so the window waits until
@@ -188,13 +190,18 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
      * activity or back-to-home predictive animation.
      */
     internal fun setFrameworkHandlesBack(handles: Boolean) {
+        frameworkHandlesBack = handles
+        updateBackCallback()
+    }
+
+    internal fun updateBackCallback() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (handles && started) {
+        if ((frameworkHandlesBack || nativeBackGestureActive || PlatformViewHost.backOwner() != null) && started) {
             if (backCallback != null) return
             val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 createAnimatedBackCallback()
             } else {
-                OnBackInvokedCallback { if (!IncularNative.nativeBack()) finish() }
+                OnBackInvokedCallback { if (!PlatformViewHost.handleBack() && !IncularNative.nativeBack()) finish() }
             }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -208,19 +215,45 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun createAnimatedBackCallback(): OnBackInvokedCallback = object : OnBackAnimationCallback {
+        private var owner: Long? = null
+        private var gesture = false
         override fun onBackStarted(event: BackEvent) {
+            gesture = true
+            owner = PlatformViewHost.backOwner()
+            nativeBackGestureActive = owner != null
+            if (owner != null) return
             IncularNative.nativeBackGesture(BACK_START, event.touchX, event.touchY, event.progress, event.swipeEdge)
         }
 
         override fun onBackProgressed(event: BackEvent) {
+            if (owner != null) return
             IncularNative.nativeBackGesture(BACK_PROGRESS, event.touchX, event.touchY, event.progress, event.swipeEdge)
         }
 
         override fun onBackInvoked() {
+            val nativeOwner = owner
+            val hadGesture = gesture
+            owner = null
+            gesture = false
+            nativeBackGestureActive = false
+            if (!hadGesture && PlatformViewHost.handleBack()) {
+                updateBackCallback()
+                return
+            }
+            if (nativeOwner != null) {
+                // If ownership changed while the gesture was in flight, do not
+                // send Back into a different view or commit an unstarted route.
+                PlatformViewHost.handleBack(nativeOwner)
+                updateBackCallback()
+                return
+            }
             if (!IncularNative.nativeBackGesture(BACK_COMMIT, 0f, 0f, 0f, 0)) finish()
         }
 
         override fun onBackCancelled() {
+            gesture = false
+            nativeBackGestureActive = false
+            if (owner != null) { owner = null; updateBackCallback(); return }
             IncularNative.nativeBackGesture(BACK_CANCEL, 0f, 0f, 0f, 0)
         }
     }
@@ -228,7 +261,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Android 13+ uses the mounted OnBackInvokedCallback")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (started && IncularNative.nativeBack()) return
+        if (started && (PlatformViewHost.handleBack() || IncularNative.nativeBack())) return
         super.onBackPressed()
     }
 
@@ -263,6 +296,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         Permissions.detach(this)
         ActivityResults.detach(this)
         started = false
+        nativeBackGestureActive = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
         super.onDestroy()

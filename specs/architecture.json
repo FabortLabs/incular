@@ -289,6 +289,7 @@
         "incular-animation",
         "incular-assets",
         "incular-audio",
+        "incular-webview",
         "incular-biometrics",
         "incular-sensors",
         "incular-bluetooth",
@@ -407,6 +408,22 @@
       ],
       "path": "crates/incular-sensors",
       "evidence": "crates/incular-sensors/README.md"
+    },
+    {
+      "name": "incular-webview",
+      "default_api_class": "application",
+      "owner": "Embedded web content and its portable controller, with platform-native hosts.",
+      "support": "Android WebView, Apple WKWebView and sandboxed browser iframes; Windows and Linux report Unsupported.",
+      "allowed_dependencies": [
+        "incular-platform",
+        "incular-widgets",
+        "incular-android",
+        "incular-macos",
+        "incular-ios",
+        "incular-web"
+      ],
+      "path": "crates/incular-webview",
+      "evidence": "crates/incular-webview/README.md"
     },
     {
       "name": "incular-biometrics",

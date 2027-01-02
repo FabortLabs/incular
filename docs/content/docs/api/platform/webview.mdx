@@ -1,0 +1,25 @@
+---
+title: Web views
+description: Opt-in embedded web content with a portable controller.
+---
+
+Enable the `webview` feature and use `incular::webview::WebViewController`.
+Retain the controller, subscribe before mounting its widget, and load content
+after the Ready event. Every request returns a device future; unsupported
+operations return `DeviceError::Unsupported`. This is an overlay platform
+view, not a frame that WGPU can sample or paint over.
+
+| Host | View |
+| --- | --- |
+| Android | System WebView |
+| iOS / macOS | WKWebView |
+| Web | Sandboxed iframe |
+| Windows / Linux | Unsupported (desktop hosts not implemented yet) |
+
+JavaScript is disabled by default. For messages, enable JavaScript and
+explicitly list exact HTTP(S) origins. Messages are untrusted data from
+the approved main frame. A navigation policy is not a network firewall.
+Browser cross-origin access follows the same-origin policy; restrictive
+navigation policy, shared history and cookie/UA control cannot be provided.
+Only enable `trusted_same_origin` for content that is trusted with your app's
+origin. See the crate README for current capability and security limits.

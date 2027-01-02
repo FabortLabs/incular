@@ -34,6 +34,13 @@ internal object PlatformViewHost {
     /** Whether the keyboard belongs to one of the views rather than to a text field of the app. */
     val hasFocus: Boolean get() = focused != null
 
+    fun backOwner(): Long? = focused?.takeIf { frames[it]?.platformView?.canHandleBack() == true }
+    fun handleBack(owner: Long? = backOwner()): Boolean =
+        owner != null && owner == focused && frames[owner]?.platformView?.handleBack() == true
+    fun backAvailabilityChanged() {
+        (layer?.activity as? IncularActivity)?.updateBackCallback()
+    }
+
     fun attach(layer: Layer) {
         this.layer?.let(::detach)
         this.layer = layer
@@ -155,6 +162,7 @@ internal object PlatformViewHost {
         val now = frames.entries.firstOrNull { it.value.hasFocus() }?.key
         if (now == focused) return
         focused = now
+        backAvailabilityChanged()
         if (now != null) {
             IncularNative.nativePlatformViewFocused(now)
         } else if (IncularNative.input?.onCheckIsTextEditor() != true) {

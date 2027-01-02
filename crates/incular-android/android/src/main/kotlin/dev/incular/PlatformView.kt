@@ -11,6 +11,10 @@ interface PlatformView {
 
     /** The widget is gone and the view was removed. */
     fun dispose() {}
+
+    /** A focused native view may consume Back before the framework. */
+    fun canHandleBack(): Boolean = false
+    fun handleBack(): Boolean = false
 }
 
 /** Makes the views of one type. */
@@ -23,6 +27,9 @@ fun interface PlatformViewFactory {
 
     companion object {
         private val factories = ConcurrentHashMap<String, PlatformViewFactory>()
+
+        /** Notify the host when the focused native view's Back availability changes. */
+        @JvmStatic fun backAvailabilityChanged() = PlatformViewHost.backAvailabilityChanged()
 
         /** Uses [factory] for `AndroidView` widgets of [viewType] from now on. */
         @JvmStatic fun register(viewType: String, factory: PlatformViewFactory) {

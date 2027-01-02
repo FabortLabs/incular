@@ -1,0 +1,34 @@
+[package]
+name = "incular-webview-example"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Local HTML embedded through the portable web view controller"
+publish = false
+license.workspace = true
+repository.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "webview"
+path = "main.rs"
+doc = false
+test = false
+bench = false
+
+[features]
+default = ["desktop"]
+desktop = ["incular/desktop"]
+mobile = ["incular/mobile"]
+web = ["incular/web"]
+hot-reload = ["incular/hot-reload"]
+# Uniform workspace gallery build flags; this example uses no design system.
+controls = []
+material = []
+
+[dependencies]
+incular = { workspace = true, features = ["webview"] }
