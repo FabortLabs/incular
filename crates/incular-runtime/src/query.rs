@@ -139,7 +139,8 @@ impl<T: 'static, E: Send + 'static> Query<T, E> {
 
     /// How old the data may get before it counts as stale; 30 seconds unless
     /// set. Stale data stays visible, and is loaded again when another builder
-    /// starts to watch it or the user returns to the app. `Duration::MAX`
+    /// starts to watch it, the user returns to the app or the device is
+    /// connected to a network again. `Duration::MAX`
     /// keeps it until it is invalidated. Only a load that succeeds makes data
     /// fresh: after a failure, the next builder to watch tries again.
     #[must_use]

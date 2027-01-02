@@ -3,7 +3,7 @@
 //! blocks survive an edit. Only their origins in the new version change.
 
 use crate::TextLayout;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const EXACT_PIXELS: f32 = 16_777_216.;
 
@@ -45,9 +45,18 @@ pub(crate) struct Block {
     width: f32,
     baseline: f32,
     exact: bool,
+    /// Asked for only by selections of the `Max` width. An edited document
+    /// shares the blocks it did not change, with the answers they have.
+    longest_selection_line: OnceLock<f32>,
 }
 
 impl Block {
+    fn longest_selection_line(&self) -> f32 {
+        *self
+            .longest_selection_line
+            .get_or_init(|| longest_selection_line(&self.slots))
+    }
+
     fn can_shift(&self, top: f32) -> bool {
         // Snapped heights are normally whole pixels. Only regroup f32
         // additions when every intermediate position is exact.
@@ -55,6 +64,13 @@ impl Block {
             && f64::from(top) + f64::from(self.slots[self.slots.len() - 1].y)
                 <= f64::from(EXACT_PIXELS)
     }
+}
+
+fn longest_selection_line(slots: &[ParagraphSlot]) -> f32 {
+    slots
+        .iter()
+        .map(|slot| slot.layout.longest_selection_line())
+        .fold(0., f32::max)
 }
 
 #[derive(Debug)]
@@ -81,6 +97,16 @@ impl Paragraphs {
                 .map(|s| s.layout.metrics.size.width)
                 .fold(0., f32::max),
             Self::Blocks(blocks) => blocks.iter().map(|b| b.width).fold(0., f32::max),
+        }
+    }
+
+    pub(crate) fn longest_selection_line(&self) -> f32 {
+        match self {
+            Self::Flat(slots) => longest_selection_line(slots),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .map(Block::longest_selection_line)
+                .fold(0., f32::max),
         }
     }
 
@@ -237,6 +263,7 @@ impl ParagraphBuilder {
             width,
             baseline,
             exact,
+            longest_selection_line: OnceLock::new(),
             slots: self.pending.drain(..count).collect(),
         });
         self.len += count;

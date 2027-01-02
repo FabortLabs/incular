@@ -6,6 +6,7 @@
     "layout-builder",
     "orientation",
     "directionality",
+    "translations",
     "localization",
     "default-text-style",
     "ticker-mode",

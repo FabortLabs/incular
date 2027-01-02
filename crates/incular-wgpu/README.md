@@ -94,7 +94,10 @@ continue to grow with demand. This is a driver-dependent hint, not a memory cap.
 WGPU backend selection honors `WGPU_BACKEND` (for example `vulkan`, `dx12`, or `gl`).
 Without an explicit override, Windows tries DX12 first to avoid loading unused
 graphics backends, retrying the broader set if DX12 cannot meet the surface
-contract or finds only a CPU adapter. The device reserves 8,192 live non-sampler
+contract or finds only a CPU adapter. Android uses Vulkan alone. A host whose
+renderer fails to start, or keeps losing its device, calls
+`SharedGpuContext::give_up_backend`, and OpenGL ES has the next turn. After it
+failed as well, Vulkan is tried again. The device reserves 8,192 live non-sampler
 bindings instead of WGPU's million-entry default DX12 heap. This shared-device
 capacity is finite; exceptionally large applications can set
 `INCULAR_GPU_MAX_NON_SAMPLER_BINDINGS=65536` (or another positive `u32` value)
@@ -423,6 +426,13 @@ cycles through 256, 32 and zero new meshes per capture.
 Path fill and stroke are implemented through Lyon and the GPU path pipeline;
 quadratic and cubic verbs, fill rules, caps, joins, and miter limits are passed
 to Lyon. The current edge treatment is Lyon tessellation without MSAA.
+For compound paths with many independent contours, a transient bounded
+contour index narrows the longest-edge winding probes before tessellation.
+Only complete closed contours proven to contribute zero are skipped; the
+scalar crossing calculation and resulting mesh remain unchanged. Small,
+numerically difficult and heavily overlapping contour sets use the original
+linear scan. The index is released after the winding probes, before Lyon
+allocates the mesh; it is not cached on the path.
 
 Normalized gradient stops are cached as retained 256-sample `Rgba8Unorm` 1D
 lookup textures (implemented as `256×1` textures), keyed by stops identity
@@ -435,6 +445,23 @@ input stop contributes to the LUT. Like images, uploaded lookups are
 additionally retained in the device-owned shared gradient cache (budgeted,
 LRU-evicted across windows, generations distinguishing re-uploads), with the
 same per-frame use reporting and idle reclamation.
+
+## Retained layer images
+
+An immutable layer-image recording which paints exactly one opaque
+pixel-aligned solid rectangle over every physical source texel can retain
+one texel instead of its full raster. Equal colors share a bounded,
+format-specific weak cache of up to 64 entries on the renderer; uncommon
+colors beyond that bound use an individual one-texel raster. Weak entries
+never own a GPU allocation by themselves. The composite still uses the
+recording's original dimensions, coordinates, sampling, clip and opacity.
+Nonintegral source edges, padding, other paints, slots, nonidentity
+transforms, sRGB attachments and unsupported sizes keep the full raster
+and its normal validation. Explicit capture/readback always creates the
+requested-size owned image. Memory diagnostics count shared texels once;
+pressure and idle cleanup release dead recordings. The
+`tests/uniform_layer_images.rs` workload compares the retained image with
+a forced full raster and measures one, fifty and five hundred recordings.
 
 ## Non-rectangular clips
 
@@ -776,7 +803,7 @@ can outlive shared admission until completion or generation reclamation.
 
 Set `INCULAR_EXPERIMENTAL_TILE_RASTER=1` before creating the renderer, or
 call `WgpuRenderer::set_experimental_tile_raster(true)` on a native wgpu
-renderer, to try GPU coverage for dense hard-edge paths. It is off by
+renderer, to try alternate coverage for hard-edge paths. It is off by
 default. A useful workload is a single `Canvas::draw_path` containing many
 pixel-aligned contours, such as a barcode or a rectilinear diagram, with
 `Paint::anti_alias(false)` and an opaque solid fill.
@@ -792,9 +819,23 @@ with the path tessellation and upload counters. This trades CPU mesh work
 for binning, an additional compute pass and mask storage; it is not a
 general speedup.
 
-Small, sparse or over-budget shapes, nonintegral vertices, non-axis-aligned
+For sparse rectilinear contours, the same switch first tries a bounded
+CPU sweep of signed vertical-edge events. It merges identical adjacent
+horizontal winding runs into disjoint pixel rectangles and draws them
+through the existing hard-rectangle stream. This needs neither a GPU mask
+nor a tessellated mesh. It is admitted only for a sparse, bounded result
+(at most 512 spans, at most a quarter of the bounding pixels covered, and
+a small instance stream), an ordinary hard scissor and exact integral
+device edges. The sweep retains no resource cache; ordinary dense tile
+masks and the mesh fallback remain available. See
+`tests/gradient_path_cost.rs` for a small island/comb workload and
+pixel-exact comparison against the unchanged mesh renderer, including
+winding rules, reflection, DPI and clip-left carry.
+
+Dense or complex span rejections keep the previous tile-mask selection;
+small or over-budget tile shapes, nonintegral vertices, non-axis-aligned
 transforms, active transform slots, soft clips, gradients, curves, strokes
-and antialiased paths keep their existing renderer. Browsers, the native
+and antialiased paths keep the existing fallback. Browsers, the native
 D3D11 backend and devices without the required compute or texture support
 also use the existing renderer.
 
@@ -835,3 +876,56 @@ native opacity precision and desktop color processing can also affect edge
 pixels. The clock shares the original slot start and end, including delay and
 late submissions. Captures always evaluate a fresh portable slot sample and
 do not promise to reproduce interpolation in a desktop screenshot.
+
+### Experimental scroll-pixel reuse
+
+Set `INCULAR_EXPERIMENTAL_SCROLL_REUSE=1` before starting an app, or use the
+low-level renderer opt-in:
+
+```rust,ignore
+let supported = renderer.set_experimental_scroll_reuse(true);
+// A false result means the normal full-redraw path remains active.
+```
+
+The default is full redraw. This first experiment only enables native
+Vulkan with an RGBA8/BGRA8 UNORM surface that supports both texture copy
+directions and does not require a separate straight-alpha presentation pass.
+Other backends (including WebGL, WebGPU and native D3D11) use full redraw.
+
+It can reuse previous viewport pixels only for an unchanged retained
+recording/lowering and exactly one static translation slot, a hard,
+pixel-aligned viewport clip, integral device movement and solid
+pixel-aligned square fills or snapped glyphs with opaque ink. Fixed
+rectangles must precede the moving content and either miss the viewport
+or uniformly cover it with an opaque color. The rest of the window
+continues to redraw. Fractional motion/edges, rotated/scaled placement,
+nested clips, opacity groups, nonuniform static content, overlays,
+images, destination reads, effects, and running animations use the
+ordinary renderer. Changed content, scene/texture generation, resized or
+lost surfaces, origin changes and trim/pressure discard prior validity.
+
+An eligible frame clears the new target and redraws the newly exposed
+strip(s); it copies the overlap from a distinct history texture, then
+copies the fully initialized viewport back into that texture. The second
+strip of diagonal movement needs an extra load pass. The history is
+bounded to 8 MiB of nominal RGBA texels and is released on idle trim or
+memory pressure, on disabling the experiment, and after failed/skipped
+frames. No assumption is made about persistence of swapchain contents.
+Capture reads the completed frame after the copies.
+
+Compare `GpuCounters::scroll_reused_frames`, `scroll_reused_pixels`,
+`scroll_redrawn_pixels`, `scroll_copy_bytes`, `scroll_extra_passes` and
+`slot_instances_skipped`; the pixel counters describe the viewport's
+regions, not actual fragment shader invocation counts. The memory report
+lists the history texture separately. This trades texture copy bandwidth
+and retained memory against drawing the overlap again, and is not a
+general speedup or a hardware latency promise.
+
+The focused renderer fixture is `incular_wgpu::scroll_reuse` in the shared
+test binary:
+
+```sh
+cargo test --locked -j1 -p incular-tests --features vulkan --test suite -- incular_wgpu::scroll_reuse --test-threads=1
+# Optional paired warmed list numbers, not a correctness threshold:
+cargo test --locked -j1 -p incular-tests --features vulkan --test suite -- incular_wgpu::scroll_reuse::warmed_list_scroll_cost --ignored --nocapture --test-threads=1
+```

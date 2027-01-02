@@ -1,5 +1,5 @@
 use super::{TextEditingValue, TextRange, TextSelection};
-use crate::rope::Rope;
+use crate::rope::{Rope, utf16_len};
 use std::{cell::OnceCell, ops::Deref};
 
 /// An immutable text root with independently editable ranges. Used by
@@ -108,10 +108,9 @@ impl Stored {
             .unwrap_or_else(|| self.snapshot().value())
     }
     pub fn units_before(&self, byte: usize) -> usize {
-        self.root.get().map_or_else(
-            || self.text[..byte].encode_utf16().count(),
-            |r| r.units_before(byte),
-        )
+        self.root
+            .get()
+            .map_or_else(|| utf16_len(&self.text[..byte]), |r| r.units_before(byte))
     }
     pub fn project(
         &self,
@@ -173,7 +172,7 @@ impl EditingSnapshot {
 impl EditingSnapshot {
     pub(super) fn replaced(&self, range: TextRange, replacement: &str) -> (Stored, bool) {
         let removed = self.root.slice(range.as_range());
-        let same_length = removed.encode_utf16().count() == replacement.encode_utf16().count();
+        let same_length = utf16_len(&removed) == utf16_len(replacement);
         let (selection, composing) = super::remap_ranges(
             self.selection,
             self.composing,

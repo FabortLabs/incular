@@ -77,7 +77,7 @@ pub use hit_test::{
     SliverHitTestResult,
 };
 pub use incular_core::DeviceGestureSettings;
-pub use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase};
+pub use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase, PointerScrollEvent};
 pub use keyboard::{
     Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase,
     ActionInvocationSubscription, ActionListenerSubscription, ActionOutput,

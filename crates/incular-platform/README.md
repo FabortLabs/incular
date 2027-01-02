@@ -54,6 +54,20 @@ what opens them (`links::install_host`). Incoming ones arrive through
 `links::deliver` and to the outermost mounted router; a host never does so
 itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
 
+`screen` keeps the screen on while an app holds a `KeepOn`. It counts them, so a
+host only turns its one setting on and off. `haptics` plays one effect.
+
+`share` opens the share sheet. It checks what the app passes, and
+`Content::paths_in` gives a native host files that other apps can read.
+
+`network` tells how the device is connected. Shells install what starts to watch the
+system (`network::install_host`) and call `network::report` for each change, also
+for the same status; the module waits until it settles.
+
+`icon_shortcuts`, `badge` and `store_review` are about the app's icon and its
+store. Shortcuts open links, so a host hands them over like any other. A shell
+without one of the three calls its `install_unsupported`.
+
 `notifications` shows notifications through a `NotificationHost`. It checks what
 the app passes, asks for the permission and makes one call after the other, so a
 host only shows and cancels. A host keeps `Notification::response` with each
@@ -79,6 +93,17 @@ and then takes its place. A `Turn` keeps the calls for one file in order.
 
 `FileDialogService` in the runtime stays for desktop apps that need a title, a
 first folder or a certain window; the desktop shell opens its dialogs through it.
+
+## Browser authorization
+
+`web_auth::open(url, redirect)` starts one system browser authorization and
+returns a validated callback or `Cancelled`. Exact redirect and OAuth state
+matching, one-shot bounded loopback HTTP on Windows/Linux, native Apple
+authentication sessions, Android Custom Tabs and same-origin browser popups;
+no embedded web view or token exchange. Dropping the future cancels. Android
+can deliver a cold-start callback once through `take_resumed(redirect, state)`.
+See [browser sign-in](../../docs/content/docs/api/platform/web-auth.mdx) for the
+worked OAuth2/PKCE example, restart handling and platform limitations.
 
 ## Window contract
 
