@@ -685,7 +685,7 @@ fn a_mac_app_bundle_is_signed_and_runs() {
         .unwrap();
     // Twice: the second build replaces a signed bundle.
     for _ in 0..2 {
-        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path()).unwrap();
+        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path(), None).unwrap();
         ok(Command::new("plutil")
             .arg("-lint")
             .arg(app.join("Contents/Info.plist")));
@@ -704,4 +704,105 @@ fn a_mac_app_bundle_is_signed_and_runs() {
         std::fs::write(&path, plist).unwrap();
         ok(Command::new("plutil").arg("-lint").arg(path));
     }
+}
+
+#[test]
+fn one_branding_setting_controls_android_resources_and_theme() {
+    use incular_cli::package::{branding, icons::Icon};
+    let branded = config(&format!("{APP}\n[package]\nicon = \"logo.png\"\n"));
+    let names = BTreeSet::new();
+    let files = gradle(&branded, &names).files();
+    let app = file(&files, GRADLE);
+    let manifest = file(&files, MANIFEST);
+    assert!(app.contains("res.srcDir(\"incular-branding\")"), "{app}");
+    assert!(manifest.contains("android:icon=\"@mipmap/incular_app_icon\""));
+    assert!(manifest.contains("android:theme=\"@style/Incular_Launch\""));
+    assert!(manifest.contains("dev.incular.runtime_theme"));
+    let dir = tempfile::tempdir().unwrap();
+    branding::android_resources(&Icon::plain("test"), dir.path()).unwrap();
+    let adaptive =
+        std::fs::read_to_string(dir.path().join("mipmap-anydpi-v26/incular_app_icon.xml")).unwrap();
+    assert!(adaptive.contains("@drawable/incular_app_foreground"));
+    for (density, legacy, frame, safe) in [
+        ("mdpi", 48, 108, 66),
+        ("hdpi", 72, 162, 99),
+        ("xhdpi", 96, 216, 132),
+        ("xxhdpi", 144, 324, 198),
+        ("xxxhdpi", 192, 432, 264),
+    ] {
+        let legacy_image = image::open(
+            dir.path()
+                .join(format!("mipmap-{density}/incular_app_icon.png")),
+        )
+        .unwrap()
+        .into_rgba8();
+        assert_eq!(legacy_image.dimensions(), (legacy, legacy));
+        let pixels = image::open(
+            dir.path()
+                .join(format!("drawable-{density}/incular_app_foreground.png")),
+        )
+        .unwrap()
+        .into_rgba8();
+        assert_eq!(pixels.dimensions(), (frame, frame));
+        assert!(pixels.get_pixel(frame / 2, frame / 2)[3] > 0);
+        assert!(pixels.enumerate_pixels().all(|(x, y, p)| {
+            let inset = (frame - safe) / 2;
+            (x >= inset && x < inset + safe && y >= inset && y < inset + safe) || p[3] == 0
+        }));
+    }
+    assert!(
+        std::fs::read_to_string(dir.path().join("values-v31/incular_launch.xml"))
+            .unwrap()
+            .contains("android:windowSplashScreenAnimatedIcon")
+    );
+    let plain = config(APP);
+    let files = gradle(&plain, &names).files();
+    assert!(!file(&files, GRADLE).contains("incular-branding"));
+    assert!(!file(&files, MANIFEST).contains("Incular_Launch"));
+}
+
+#[test]
+fn apple_icon_catalog_and_partial_plist_preserve_explicit_overrides() {
+    use incular_cli::package::{branding, icons::Icon};
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = dir.path().join("Assets with spaces.xcassets");
+    branding::ios_catalog(&Icon::plain("test"), &catalog).unwrap();
+    let icon = image::open(catalog.join("AppIcon.appiconset/AppIcon.png")).unwrap();
+    assert_eq!((icon.width(), icon.height()), (1024, 1024));
+    assert_eq!(icon.color(), image::ColorType::Rgb8);
+    for scale in 1..=3 {
+        let icon =
+            image::open(catalog.join(format!("IncularLaunchIcon.imageset/Launch@{scale}x.png")))
+                .unwrap();
+        assert_eq!((icon.width(), icon.height()), (160 * scale, 160 * scale));
+    }
+    let cmd = branding::ios_actool(
+        &catalog,
+        &dir.path().join("app"),
+        &dir.path().join("partial.plist"),
+        "iphonesimulator",
+        "16.0",
+    );
+    assert!(cmd.get_args().any(|arg| arg == catalog.as_os_str()));
+    assert!(cmd.get_args().any(|arg| arg == "iphonesimulator"));
+    let partial = branding::ios_icon_entries(
+        br#"{"CFBundleIconName":"AppIcon","CFBundleIdentifier":"wrong"}"#,
+    )
+    .unwrap();
+    assert_eq!(partial.len(), 1);
+    assert!(branding::ios_icon_entries(br#"{"CFBundleIconName":12}"#).is_err());
+    let branded = config(&format!("{APP}\n[package]\nicon = \"logo.png\"\n"));
+    let plist =
+        ios::info_plist_with_icon_entries(&branded, "demo", Destination::Simulator, &partial);
+    assert!(plist.contains("<key>CFBundleIconName</key>"));
+    assert!(plist.contains("IncularLaunchIcon"));
+    assert!(!plist.contains("wrong"));
+    let custom = config(&format!(
+        "{APP}\n[package]\nicon = \"logo.png\"\n[ios.info]\nUILaunchStoryboardName = \"Custom\"\nCFBundleIconName = \"OwnIcon\"\n"
+    ));
+    let plist = ios::info_plist_with_icon_entries(&custom, "demo", Destination::Device, &partial);
+    assert!(plist.contains("OwnIcon"));
+    assert!(plist.contains("Custom"));
+    assert!(!plist.contains("IncularLaunchIcon"));
+    assert_eq!(plist.matches("<key>CFBundleIconName</key>").count(), 1);
 }

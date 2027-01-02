@@ -493,3 +493,61 @@ fn only_a_missing_tool_is_called_missing() {
     let error = process::or_missing(failed, hint).unwrap_err().to_string();
     assert!(error.contains("no-such-flag") && !error.contains(hint));
 }
+
+#[test]
+fn configured_branding_is_bounded_and_shared_by_desktop_and_web() {
+    use incular_cli::package::branding;
+    use incular_cli::web::page::{DEFAULT, Page};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("logo.png");
+    let plain = config("");
+    assert!(Icon::configured(&plain, dir.path()).unwrap().is_none());
+    let configured = config("[package]\nicon = \"logo.png\"\n");
+    std::fs::write(&path, b"not a PNG").unwrap();
+    assert!(Icon::configured(&configured, dir.path()).is_err());
+    std::fs::write(&path, Icon::plain("test").png(512).unwrap()).unwrap();
+    let icon = Icon::configured(&configured, dir.path()).unwrap().unwrap();
+    let splash = branding::windows_splash(&icon).unwrap();
+    let splash = image::load_from_memory(&splash).unwrap().into_rgb8();
+    assert_eq!(splash.dimensions(), (620, 300));
+    assert_eq!(splash.get_pixel(0, 0).0, [255; 3]);
+    assert!(
+        windows::manifest(&configured, "demo.exe", "x86_64")
+            .unwrap()
+            .contains("uap:SplashScreen")
+    );
+    assert!(
+        !windows::manifest(&plain, "demo.exe", "x86_64")
+            .unwrap()
+            .contains("uap:SplashScreen")
+    );
+    assert!(desktop::info_plist(&configured, "demo").contains("<key>CFBundleIconFile</key>"));
+    assert!(!desktop::info_plist(&plain, "demo").contains("<key>CFBundleIconFile</key>"));
+    let entry =
+        desktop::desktop_entry_with_icon(&configured, Path::new("/app/demo"), "demo", Some(&path));
+    assert!(entry.contains(&format!("Icon={}\n", path.display())));
+    let branding = branding::web_image(&icon, dir.path()).unwrap();
+    assert_eq!(
+        branding,
+        incular_cli::package::branding::web_image(&icon, dir.path()).unwrap()
+    );
+    let page = Page {
+        name: "Test",
+        base: None,
+        icon: Some(&branding),
+        script: "app",
+        files: None,
+    };
+    let html = page.render_with_branding(DEFAULT, Some(&branding)).unwrap();
+    assert!(html.contains(&format!("rel=\"icon\" href=\"./{branding}\"")));
+    assert!(html.contains(&format!("class=\"brand-loading\" src=\"./{branding}\"")));
+    assert!(
+        !page
+            .render(DEFAULT)
+            .unwrap()
+            .contains("class=\"brand-loading\"")
+    );
+    assert!(!html.contains("{{loading}}"));
+    std::fs::write(dir.path().join(&branding), b"collision").unwrap();
+    assert!(incular_cli::package::branding::web_image(&icon, dir.path()).is_err());
+}

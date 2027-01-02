@@ -301,8 +301,8 @@ base = "/shop/"                # the site's folder with the app; only for routes
 cleartext = false              # plain HTTP to any host
 cleartext-domains = []         # plain HTTP to these hosts and their subdomains
 
-[package]                      # installers; see "Installers" below
-icon = "icon.png"              # default: a plain tile
+[package]                      # app branding and installers
+icon = "icon.png"              # optional app/launch branding; installers otherwise use a plain tile
 description = "Keeps notes."   # default: the package's description
 publisher = "Example Ltd"      # default: the app's name
 category = "Utility"
@@ -325,6 +325,42 @@ they replace both keys everywhere. A plain `cargo build` doesn't read
 The generated projects live under `target/incular/<binary>/{android,ios,web,desktop}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### App icon and launch branding
+
+Set one image in `Incular.toml`:
+
+```toml
+[package]
+icon = "icon.png"
+```
+
+Use a square PNG from 512 to 8192 pixels, at most 64 MiB. Paths are
+relative to the config. Keep it outside the bundled assets unless the app
+also needs the original file. The same image supplies installer icons and:
+
+- Android: density-specific launcher and adaptive icons with safe-area
+  padding, and a white launch screen (Android 12+ uses the native splash
+  API). The activity restores its ordinary theme before app UI starts.
+  An app's explicitly supplied manifest/theme can override this.
+- iOS: a generated AppIcon asset catalog (opaque white behind transparent
+  pixels) and launch-screen image; Xcode compiles these for the selected
+  device/simulator. Explicit `[ios.info]` icon/launch settings win.
+- macOS: a branded app bundle, including normal `cargo incular build desktop`
+  builds. Linux: a generated desktop entry and icon in the generated
+  project; install the entry or use the packaged application's icon.
+- Windows: MSIX installer/taskbar icons and an optional system splash
+  bitmap. Windows decides whether the packaged launch shows it. This is
+  not a resource editor for the standalone Win32 executable or a guarantee
+  of a system launch screen on desktop. macOS and Linux do not have a
+  corresponding common native app launch screen.
+- Web: favicon and the default loading page's logo until the first frame.
+  An existing favicon in `platform/web` takes precedence; custom
+  `index.html` templates can use `{{loading}}` for the generated loader.
+
+Without the setting, normal builds retain their previous launch behavior
+and packaging retains its default tile. This does not change in-app window
+icon selection or paint a splash over an app after its first frame.
 
 ### Files and fonts
 

@@ -78,8 +78,16 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val info = IncularNative.activityInfo(this, componentName)
+        val launchTheme = info.metaData?.getInt("dev.incular.launch_theme") ?: 0
+        val runtimeTheme = info.metaData?.getInt("dev.incular.runtime_theme") ?: 0
+        // Android already prepared its launch window from the manifest. The
+        // app itself uses the original theme, not a logo behind its surface.
+        // A custom manifest theme is not replaced.
+        if (launchTheme != 0 && runtimeTheme != 0 && info.themeResource == launchTheme)
+            setTheme(runtimeTheme)
         super.onCreate(savedInstanceState)
-        System.loadLibrary(IncularNative.libraryName(this, componentName))
+        System.loadLibrary(IncularNative.libraryName(info))
         surfaceView = IncularInputView(this)
         systemBars = SystemBars(this, surfaceView)
         textServices = TextServices(this)
