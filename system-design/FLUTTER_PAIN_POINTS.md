@@ -44,9 +44,10 @@ is a recommendation: impact first, then how well it fits what exists.
 7. **A tree view**, done: `TreeView` in `incular-controls` has virtual rows,
    lazy branches, range selection, the usual keys and drag and drop, also
    between trees. DevTools still uses its own private one.
-8. **Dockable panes and tabs that tear off** into windows. Satellite windows,
-   parents and cross-window placement now exist; Flutter cannot do this without
-   native code.
+8. **Dockable panes and tabs that tear off** into windows, done: `DockArea` in
+   `incular-controls`, with a layout that saves as text. Flutter cannot do this
+   without native code. Dragging a window's tab back does not work on Wayland,
+   which hides window positions.
 9. **Installers and updates.** Flutter stops at a folder of files on desktop.
    `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files,
    and `incular::updates` lets the app update itself from a signed feed and go

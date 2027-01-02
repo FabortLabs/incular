@@ -31,6 +31,8 @@ mod custom;
 mod data_grid;
 #[path = "../../../examples/devtools_playground/tests/example_tests.rs"]
 mod devtools_playground;
+#[path = "../../../examples/dock/tests/example_tests.rs"]
+mod dock;
 #[path = "../../../examples/effects/tests/example_tests.rs"]
 mod effects;
 #[path = "../../../examples/environment/tests/example_tests.rs"]

@@ -157,6 +157,7 @@ pub use crate::tree::{
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,
 };
+pub use crate::tree::{FrameDelegate, FrameGeometry, FrameTick};
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
 pub use crate::utilities::HostPerformanceOverlay;

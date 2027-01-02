@@ -59,6 +59,14 @@ closes together with its parent.
 size limits and the usable area of the display. A resizable one does so once;
 after that its size is the user's.
 
+A `WindowPlacement` puts a window beside its parent or an anchor in it.
+`WindowPlacement::at_point(point)` puts it at any point, given in the
+parent's coordinates, even outside the parent or on another display. A
+controller's `offset_from_parent()` tells where the window's frame is, and
+`client_offset_from_parent()` where its content is, which turns a pointer
+position in one window into the other's. To save where a window was, read them
+in `WindowDelegate::on_closing`, which runs right before it goes.
+
 Open them from any widget with `WindowRegistry`. The controller it returns
 reads and changes the window from then on:
 

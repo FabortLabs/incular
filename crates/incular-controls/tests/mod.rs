@@ -12,6 +12,10 @@ mod context_menu_pointer;
 mod controls_test;
 #[path = "data_grid.rs"]
 mod data_grid;
+#[path = "dock_area.rs"]
+mod dock_area;
+#[path = "dock_layout.rs"]
+mod dock_layout;
 #[path = "document_editor.rs"]
 mod document_editor;
 #[path = "migrated_tests.rs"]

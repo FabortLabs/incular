@@ -32,6 +32,7 @@ incular-text = { workspace = true }
 incular-semantics = { workspace = true }
 incular-scroll = { workspace = true }
 incular-widgets = { workspace = true }
+incular-platform = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

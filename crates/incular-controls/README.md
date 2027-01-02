@@ -74,6 +74,15 @@ A `DataGridController` holds the selection, sort order, widths and scroll
 position. Material's `DataTable` is a separate, Flutter-shaped widget that
 builds every row.
 
+## Dockable panes
+
+`dock::DockArea` shows tabs in resizable splits. The user drags tabs to
+rearrange them and tears them off into native windows, or into panels inside
+the page where the system has no such windows. A `DockController` owns the
+layout, which saves as one line of text. The crate depends on
+`incular-platform` for the options of those windows; it opens them through the
+`WindowRegistry` of `incular-widgets`.
+
 ## Tree view
 
 `TreeController` holds keyed `TreeNode`s, the open branches and the selection;

@@ -1647,7 +1647,10 @@ impl DesktopHost {
             return;
         };
         let mut observed = observed_window_state(&state.window, &self.displays, system);
-        observed.offset_from_parent = self.offset_from_parent(id, &state.window);
+        (
+            observed.offset_from_parent,
+            observed.client_offset_from_parent,
+        ) = self.offsets_from_parent(id, &state.window).unzip();
         if state.reveal_deadline.is_some() {
             // Hidden only until its first frame: report what it will be.
             observed.visible = Some(true);
@@ -2706,6 +2709,7 @@ fn observed_window_state(
         outer_position,
         outer_size: Some(PhysicalSize::new(outer_size.width, outer_size.height)),
         offset_from_parent: None,
+        client_offset_from_parent: None,
         current_display: window
             .current_monitor()
             .as_ref()
