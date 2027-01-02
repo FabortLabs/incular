@@ -2307,7 +2307,7 @@ impl WidgetTree {
                 candidates.get(next).copied()
             }
             incular_core::Code::ArrowLeft | incular_core::Code::ArrowRight => {
-                let outward = match self.environment.text_direction {
+                let outward = match self.text_direction_at(focused) {
                     TextDirection::Ltr => incular_core::Code::ArrowRight,
                     TextDirection::Rtl => incular_core::Code::ArrowLeft,
                 };
@@ -2326,7 +2326,7 @@ impl WidgetTree {
                     });
                 }
 
-                let inward = match self.environment.text_direction {
+                let inward = match self.text_direction_at(focused) {
                     TextDirection::Ltr => incular_core::Code::ArrowLeft,
                     TextDirection::Rtl => incular_core::Code::ArrowRight,
                 };

@@ -47,5 +47,30 @@ mount with `TreeError::MissingDirectionality`. A horizontal `Row`/`Flex` and a
 - `TextAlign::Start` and `End` resolve against the paragraph direction, and
   `Left` and `Right` are physical.
 
+## Controls follow it
+
+In right-to-left text the controls of `incular-controls` mirror: sliders and
+progress bars fill from the right, switches turn on to the left, and popups and
+menus open toward the left. A drawer opens at the end of the line. Name sides by
+the line, and not by the screen, to get this in your own code:
+
+```rust
+use incular::{
+    controls::{ControlIcon, drawer, overlay::Side},
+    prelude::*,
+};
+
+fn navigation(open: bool, links: impl Into<Widget>) -> Widget {
+    drawer::Root::new()
+        .open(open)
+        .side(Side::Start)
+        .panel(Row::new([links.into(), ControlIcon::ChevronEnd.into()]))
+        .into()
+}
+```
+
+`Side::Left` and `ControlIcon::ChevronRight` stay where they are in both
+directions. A screen reader that asks a slider for more always gets more.
+
 Related: [`TextDirection`](/docs/api/values/text-direction),
 [`Localization`](/docs/api/environment/localization).

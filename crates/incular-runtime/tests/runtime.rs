@@ -1459,11 +1459,7 @@ fn menu_arrow_navigation_crosses_nested_transient_boundaries_in_text_direction()
                 .into();
         let mut runtime =
             Runtime::new(Directionality::new(direction, menu).into()).expect("nested menu runtime");
-        let environment = RuntimeEnvironment {
-            text_direction: direction,
-            ..RuntimeEnvironment::default()
-        };
-        let _ = runtime.set_environment(environment);
+        // The direction around the menu decides, and not that of the app.
         runtime
             .run_frame(Constraints::tight(Size::new(320., 240.)))
             .expect("nested menu frame");
