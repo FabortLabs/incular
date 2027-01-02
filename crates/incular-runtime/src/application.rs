@@ -2558,6 +2558,24 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// Cancels an interrupted native gesture without reporting a fling.
+    #[doc(hidden)]
+    pub fn cancel_window_pointer_pan_zoom(
+        &mut self,
+        window_id: WindowId,
+        device: u64,
+        pointer: u64,
+    ) {
+        let window = (u64::from(window_id.index()) << 32) | u64::from(window_id.generation());
+        let _ = self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .tree
+                .cancel_pointer_pan_zoom_in_window(window, device, pointer);
+            record.runtime.request_frame();
+        });
+    }
+
     /// Stops the scroll view under `position` from coasting: the user put a
     /// finger back on the trackpad.
     #[doc(hidden)]

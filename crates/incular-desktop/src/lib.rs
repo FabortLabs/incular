@@ -60,7 +60,8 @@ pub use platform_menus::{
 };
 pub use platform_services::{
     DefaultDesktopPlatformServices, DesktopApplicationShellServices, DesktopPlatformServices,
-    DesktopSemanticsEvent, bind_desktop_system_alert, transient_role,
+    DesktopSemanticsEvent, NativeTrackpadInput, NativeTrackpadSink, bind_desktop_system_alert,
+    transient_role,
 };
 #[doc(hidden)]
 pub use single_instance::{
@@ -191,6 +192,7 @@ enum RuntimeWakeEvent {
     SystemEnvironmentChanged,
     NativePen(Box<(NativeWindowId, NativePenEvent)>),
     MouseLook(Box<(NativeWindowId, u64, NativeMouseLookEvent)>),
+    NativeTrackpad(NativeWindowId, IncularWindowId, NativeTrackpadInput),
     /// The compositor thread finished a frame; settle it on this thread.
     #[cfg(not(target_arch = "wasm32"))]
     CompositorFrame,
@@ -225,6 +227,17 @@ impl From<AccessKitEvent> for RuntimeWakeEvent {
     fn from(event: AccessKitEvent) -> Self {
         Self::Accessibility(event)
     }
+}
+
+fn native_trackpad_sink(
+    proxy: &winit::event_loop::EventLoopProxy<RuntimeWakeEvent>,
+    native: NativeWindowId,
+    owner: IncularWindowId,
+) -> NativeTrackpadSink {
+    let proxy = proxy.clone();
+    Arc::new(move |input| {
+        let _ = proxy.send_event(RuntimeWakeEvent::NativeTrackpad(native, owner, input));
+    })
 }
 
 struct DesktopWake(winit::event_loop::EventLoopProxy<RuntimeWakeEvent>);
@@ -756,6 +769,7 @@ impl DesktopHost {
     fn transient_context(&mut self) -> crate::transients::TransientContext<'_> {
         crate::transients::TransientContext {
             application: &mut self.application,
+            event_proxy: &self.event_proxy,
             windows: &mut self.windows,
             native_ids: &self.native_ids,
             transient_windows: &mut self.transient_windows,
@@ -1310,6 +1324,12 @@ impl DesktopHost {
         if let Some(support) = self.platform_services.register_native_pen_window(&window) {
             capabilities.advanced_input.stylus = support;
         }
+        if let Some(support) = self.platform_services.install_native_trackpad(
+            &window,
+            native_trackpad_sink(&self.event_proxy, window.id(), id),
+        ) {
+            capabilities.advanced_input.trackpad_gestures = support;
+        }
         let _ = self.application.set_window_capabilities(id, capabilities);
         if let Some(error) = unsupported_initial_window_policy(&options, &capabilities) {
             let _ = self.application.record_platform_operation_error(id, error);
@@ -1530,6 +1550,8 @@ impl DesktopHost {
                 }
                 self.platform_services
                     .unregister_native_pen_window(&state.window);
+                self.platform_services
+                    .uninstall_native_trackpad(&state.window);
                 self.platform_services.window_destroyed(&state.window);
                 self.track_native_window_drop(native_id);
                 state.accessibility.projection.note_adapter_destroyed();
@@ -2723,6 +2745,51 @@ impl DesktopHost {
         host_environment::note_input(&mut self.application, &mut self.windows, id, kind);
     }
 
+    fn handle_native_trackpad(
+        &mut self,
+        native_id: NativeWindowId,
+        owner: IncularWindowId,
+        input: NativeTrackpadInput,
+    ) {
+        if let NativeTrackpadInput::Cancel { device, pointer } = input {
+            self.application
+                .cancel_window_pointer_pan_zoom(owner, device, pointer);
+            return;
+        }
+        if let Some(state) = self.windows.get(&native_id)
+            && state.surface.id() == owner
+        {
+            match input {
+                NativeTrackpadInput::Motion { event, valid }
+                    if valid.load(std::sync::atomic::Ordering::Acquire) =>
+                {
+                    self.note_window_input(native_id, InputKind::Trackpad);
+                    self.route_window_event(
+                        native_id,
+                        IncularWindowEvent::platform(
+                            owner,
+                            PlatformEvent::Input(incular_core::InputEvent::PointerPanZoom(event)),
+                        ),
+                    );
+                }
+                NativeTrackpadInput::StopInertia(position) => {
+                    self.application
+                        .cancel_window_scroll_inertia(owner, position);
+                }
+                NativeTrackpadInput::Unavailable => {
+                    if let Some(mut caps) = self.application.window_capabilities(owner) {
+                        caps.advanced_input.trackpad_gestures = CapabilitySupport::Unsupported;
+                        let _ = self.application.set_window_capabilities(owner, caps);
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            self.transient_context()
+                .handle_transient_trackpad(native_id, owner, input);
+        }
+    }
+
     fn handle_native_input(
         &mut self,
         native_id: NativeWindowId,
@@ -3893,6 +3960,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::MouseLook(event) => {
                 let (window, generation, event) = *event;
                 self.native_mouse_look_event(window, generation, event);
+            }
+            RuntimeWakeEvent::NativeTrackpad(native, owner, input) => {
+                self.handle_native_trackpad(native, owner, input);
             }
             #[cfg(target_arch = "wasm32")]
             RuntimeWakeEvent::WindowRendererReady(ready) => {

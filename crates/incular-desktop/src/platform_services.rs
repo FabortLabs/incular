@@ -25,6 +25,25 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
+/// Native trackpad data queued back into the desktop event loop. A cancelled
+/// generation cannot deliver motion that was already queued before focus loss.
+#[doc(hidden)]
+pub enum NativeTrackpadInput {
+    Motion {
+        event: incular_core::PointerPanZoomEvent,
+        valid: Arc<std::sync::atomic::AtomicBool>,
+    },
+    Cancel {
+        device: u64,
+        pointer: u64,
+    },
+    StopInertia(incular_core::Offset),
+    Unavailable,
+}
+
+#[doc(hidden)]
+pub type NativeTrackpadSink = Arc<dyn Fn(NativeTrackpadInput) + Send + Sync>;
+
 /// Narrow seam for desktop semantics Winit intentionally does not expose as a
 /// portable contract.
 ///
@@ -301,6 +320,19 @@ pub trait DesktopPlatformServices {
     fn mouse_look_active(&self, _window: &Window) -> bool {
         false
     }
+
+    /// Registers a confirmed native gesture source for this owned window.
+    /// None leaves the existing Winit capability unchanged; Some reports
+    /// whether the native registration succeeded for this window.
+    fn install_native_trackpad(
+        &self,
+        _window: &Window,
+        _sink: NativeTrackpadSink,
+    ) -> Option<CapabilitySupport> {
+        None
+    }
+
+    fn uninstall_native_trackpad(&self, _window: &Window) {}
 
     /// Drains native metadata captured for one Winit pointer contact. This is
     /// intentionally a pull on the event-loop thread: native message hooks only

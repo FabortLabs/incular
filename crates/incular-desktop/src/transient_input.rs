@@ -44,6 +44,10 @@ pub(crate) fn offset_transient_platform_event(
             phase,
             position: position + offset,
         }),
+        PlatformEvent::Input(InputEvent::PointerPanZoom(mut event)) => {
+            event.position = event.position + offset;
+            PlatformEvent::Input(InputEvent::PointerPanZoom(event))
+        }
         other => other,
     }
 }
