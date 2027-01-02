@@ -249,7 +249,8 @@ pub use pointer::{
 pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use spell_check::{
     DefaultSpellCheckService, FLUTTER_SPELL_CHECK_CHANNEL, FlutterSpellCheckReply,
-    SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
+    SpellCheckCallback, SpellCheckResultCallback, SpellCheckResults, SpellCheckService,
+    SpellCheckSuggestionsCallback, SpellCheckWordAction, SpellCheckWordCallback, SuggestionSpan,
 };
 pub use system_chrome::{
     ApplicationSwitcherDescription, DeviceOrientation, SystemChrome, SystemUiChangeCallback,

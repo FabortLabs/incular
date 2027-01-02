@@ -1,4 +1,5 @@
 //! Windows desktop adapter for Incular's shared desktop shell.
+
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
@@ -43,6 +44,8 @@ mod resize;
 mod screen;
 #[cfg(target_os = "windows")]
 mod share;
+#[cfg(all(feature = "spell-check", target_os = "windows"))]
+mod spell_check;
 #[cfg(target_os = "windows")]
 mod store_review;
 #[cfg(target_os = "windows")]
@@ -100,6 +103,14 @@ struct WindowsDesktopPlatformServices {
 
 #[cfg(target_os = "windows")]
 impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices {
+    #[cfg(feature = "spell-check")]
+    fn default_spell_check_provider(
+        &self,
+        spawner: incular_runtime::RuntimeSpawner,
+    ) -> Option<incular_widgets::DefaultSpellCheckProvider> {
+        Some(spell_check::provider(spawner))
+    }
+
     fn flush_resize(&self, deadline: incular_core::time::Instant) {
         self.resize.wait_until(deadline);
     }

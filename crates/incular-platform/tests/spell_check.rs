@@ -164,3 +164,37 @@ fn touching_suggestion_endpoints_start_at_the_lower_midpoint_like_flutter() {
     assert_eq!(results.suggestion_span_at(2), Some(&left));
     assert_eq!(results.suggestion_span_at(4), Some(&right));
 }
+
+#[test]
+fn missing_service_is_typed_unsupported_but_legacy_remains_none() {
+    use incular_platform::PlatformOperationErrorKind;
+    let service = DefaultSpellCheckService::new();
+    let locale: Locale = "en-US".parse().unwrap();
+    let typed = Rc::new(RefCell::new(None));
+    let result = typed.clone();
+    service.fetch_spell_check_result(
+        &locale,
+        "wrong",
+        Box::new(move |value| {
+            *result.borrow_mut() = Some(value);
+        }),
+    );
+    assert_eq!(
+        typed
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap_err()
+            .kind(),
+        PlatformOperationErrorKind::Unsupported
+    );
+    let legacy = Rc::new(RefCell::new(None));
+    let result = legacy.clone();
+    service.fetch_spell_check_suggestions(
+        &locale,
+        "wrong",
+        Box::new(move |value| *result.borrow_mut() = Some(value)),
+    );
+    assert!(legacy.borrow().as_ref().unwrap().is_none());
+}

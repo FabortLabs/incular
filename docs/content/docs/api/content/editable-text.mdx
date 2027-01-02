@@ -119,3 +119,83 @@ masking, and the rectangle includes the current text scroll offset.
 
 The renderer can also report the current scroll extent. A multiline editor
 uses all its wrapped lines, even when `max_lines` limits the viewport.
+
+## Native desktop spelling
+
+Enable the optional `desktop-spell-check` Cargo feature on the desktop runner.
+This example uses the neutral `controls` feature (included by default) for menu buttons.
+Then opt a field in using the same spelling configuration as on mobile:
+
+```rust
+use incular::prelude::*;
+use incular::controls::Button;
+use incular::widgets::SpellCheckConfiguration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controller = TextEditingController::new();
+    let app = Application::new(move |_| {
+        Directionality::new(
+            TextDirection::Ltr,
+            EditableText::new(controller.clone())
+                .size(Size::new(360.0, 100.0))
+                .multiline(true)
+                .locale("en-US".parse().expect("valid locale"))
+                .context_menu_builder(|_, _| SizedBox::shrink().into())
+                .spell_check_configuration(
+                    SpellCheckConfiguration::new().misspelled_text_style(
+                        TextStyle::new()
+                            .color(Color::rgba(190, 32, 32, 255))
+                            .decoration(TextDecoration::UNDERLINE),
+                    ).spell_check_suggestions_toolbar_builder(|_, menu| {
+                        Column::new(menu.button_items.iter().map(|item| {
+                            let item = item.clone();
+                            Button::new(item.resolved_label()).on_click(move || item.press())
+                        })).into()
+                    }),
+                ),
+        ).into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+Type a misspelling, then right-click it (or use the context-menu key or Shift+F10
+with the caret in the word) to open the app's spelling suggestions toolbar.
+The app chooses the toolbar layout and controls. The desktop provider
+adds Learn spelling and Ignore spelling after replacement suggestions. Learn
+asks the installed dictionary to remember the word; Ignore is local to this
+editor and locale. Neither is automatic. Password, obscured and password-oriented
+autofill fields do not send text to any spelling provider.
+
+The desktop provider caches the unchanged paragraphs of the current editor
+only, retaining completed unchanged paragraphs across rapid edits, even if the
+previous request was superseded. Changing the effective locale or entering a
+private field invalidates that cache. A successful Learn in any editor in this
+process retires older dictionary results and causes all other editors to
+recheck their paragraphs on the next spelling request. External dictionary
+changes are not watched. It returns UTF-8 byte ranges, including for text
+with emoji, and discards stale asynchronous answers.
+Checking the document underlines misspellings without computing replacement
+words. Only opening the suggestions toolbar requests replacements for its
+selected word; dismissal, another word, edits, focus loss and private fields
+cancel or discard pending guesses. Existing custom and mobile providers keep
+their original eager suggestions behavior. Windows uses the system Spell Checking API on a worker; Linux
+loads `libenchant-2.so.2` on demand and needs an installed dictionary; macOS uses
+AppKit's NSSpellChecker. The macOS synchronous API runs only changed
+paragraphs in post-frame slices
+(yielding at paragraph boundaries after 4 KiB or 4 ms). An individual native
+call cannot be preempted; a paragraph above 64 KiB is rejected as InvalidState, and native
+Mac frame latency has not been measured. Desktop requests above 4 MiB
+are rejected as InvalidState. Dictionary absence or an unsupported locale produces no answer
+rather than marking every word wrong. No desktop feature is installed on
+Android, iOS or web; their existing service/custom-checker behavior is unchanged.
+For callers that own a spelling service, `fetch_spell_check_result` gives
+a typed result: no native checker is Unsupported, an unavailable dictionary
+is Unavailable, and a clean document is a successful empty list. The original
+Flutter-compatible callback still gives `None` on failure. Explicit
+dictionary actions on a provider without support return Unsupported.
+
+No spelling worker or dictionary is opened until an app opts in a field and
+the user edits it. The framework makes no network requests for spelling; the system's installed
+dictionary provider owns native checking.

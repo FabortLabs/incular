@@ -416,8 +416,9 @@ pub use incular_platform::autofill::AutofillContextAction;
 pub use incular_platform::{
     BackGestureEvent, DefaultSpellCheckService, PlatformViewCommand, PlatformViewCompositing,
     PlatformViewId, PlatformViewPointerEvent, PredictiveBackEvent, SmartDashesType,
-    SmartQuotesType, SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
-    SwipeEdge, SystemUiOverlayStyle,
+    SmartQuotesType, SpellCheckCallback, SpellCheckResultCallback, SpellCheckResults,
+    SpellCheckService, SpellCheckWordAction, SpellCheckWordCallback, SuggestionSpan, SwipeEdge,
+    SystemUiOverlayStyle,
 };
 pub use incular_platform::{SystemSound, SystemSoundType};
 pub use incular_rendering::{

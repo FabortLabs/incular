@@ -1,5 +1,8 @@
 //! macOS desktop adapter for Incular's shared desktop shell.
 
+#[cfg(all(feature = "spell-check", target_os = "macos"))]
+mod spell_check;
+
 #[cfg(target_os = "macos")]
 mod activation;
 #[cfg(target_os = "macos")]
@@ -71,6 +74,14 @@ struct MacosDesktopPlatformServices {
 
 #[cfg(target_os = "macos")]
 impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
+    #[cfg(feature = "spell-check")]
+    fn default_spell_check_provider(
+        &self,
+        spawner: incular_runtime::RuntimeSpawner,
+    ) -> Option<incular_widgets::DefaultSpellCheckProvider> {
+        Some(spell_check::provider(spawner))
+    }
+
     fn refine_advanced_input_capabilities(
         &self,
         system: incular_platform::NativeWindowSystem,

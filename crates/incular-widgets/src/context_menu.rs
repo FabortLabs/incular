@@ -20,6 +20,10 @@ use std::{
     fmt,
     hash::{Hash, Hasher},
     rc::{Rc, Weak},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 struct ActiveContextMenu {
@@ -601,6 +605,7 @@ pub struct TextContextMenuState {
     incarnation: Cell<u64>,
     disposed: Cell<bool>,
     system_menu: RefCell<Option<crate::SystemContextMenuRequest>>,
+    pending_spell_suggestions: RefCell<Option<Arc<AtomicBool>>>,
 }
 
 impl RetainedState for TextContextMenuState {
@@ -608,6 +613,7 @@ impl RetainedState for TextContextMenuState {
 
     fn dispose(&self) {
         self.disposed.set(true);
+        self.cancel_spell_suggestions();
         // A captured menu state may outlive the portal. Retire ownership
         // immediately without scheduling a repaint of a disposed owner.
         self.menu.borrow_mut().take();
@@ -621,6 +627,7 @@ impl RetainedState for TextContextMenuState {
 
 impl Drop for TextContextMenuState {
     fn drop(&mut self) {
+        self.cancel_spell_suggestions();
         release_context_menu(&self.owner);
     }
 }
@@ -634,6 +641,7 @@ impl TextContextMenuState {
             incarnation: Cell::new(0),
             disposed: Cell::new(false),
             system_menu: RefCell::new(None),
+            pending_spell_suggestions: RefCell::new(None),
         }
     }
 
@@ -720,6 +728,30 @@ impl TextContextMenuState {
             .map(|_| self.incarnation.get())
     }
 
+    fn cancel_spell_suggestions(&self) {
+        if let Some(flag) = self.pending_spell_suggestions.borrow_mut().take() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    /// The dedicated presentation and cancellation token for a lazy spelling
+    /// menu request. A dismissed or replaced menu cancels the native work.
+    #[doc(hidden)]
+    pub fn begin_spell_suggestions(&self) -> Option<(u64, Arc<AtomicBool>)> {
+        let presentation = self.spell_presentation()?;
+        self.cancel_spell_suggestions();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.pending_spell_suggestions
+            .replace(Some(cancelled.clone()));
+        Some((presentation, cancelled))
+    }
+
+    #[doc(hidden)]
+    pub fn spell_presentation(&self) -> Option<u64> {
+        self.is_spell_check_showing()
+            .then(|| self.incarnation.get())
+    }
+
     /// Whether the open toolbar is for spelling rather than editing commands.
     #[must_use]
     pub fn is_spell_check_showing(&self) -> bool {
@@ -738,6 +770,7 @@ impl TextContextMenuState {
         if self.disposed.get() {
             return false;
         }
+        self.cancel_spell_suggestions();
         let incarnation = NEXT_EDITABLE_MENU_PRESENTATION.with(|next| {
             let id = next.get();
             next.set(id.wrapping_add(1));
@@ -818,6 +851,7 @@ impl TextContextMenuState {
 
     /// Closes the menu. Returns whether one was showing.
     pub fn hide(&self) -> bool {
+        self.cancel_spell_suggestions();
         let menu = self.menu.borrow_mut().take();
         if menu.is_some() {
             release_context_menu(&self.owner);

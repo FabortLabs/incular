@@ -746,7 +746,9 @@ impl WidgetTree {
             {
                 editor.unavailable_spell_check_notice = None;
             }
-            editor.spell_check_session = None;
+            if let Some(session) = editor.spell_check_session.take() {
+                session.clear();
+            }
             editor.native_spell_checker = None;
             return;
         }
@@ -810,6 +812,14 @@ impl WidgetTree {
         {
             editor.unavailable_spell_check_notice = None;
         }
+        if editor
+            .spell_check_session
+            .as_ref()
+            .is_some_and(|session| session.bound_controller_changed(&controller))
+        {
+            editor.spell_check_session = None;
+            editor.native_spell_checker = None;
+        }
         let service = if let Some(custom) = custom {
             editor.native_spell_checker = None;
             custom
@@ -825,18 +835,29 @@ impl WidgetTree {
             .spell_check_session
             .get_or_insert_with(Rc::default)
             .clone();
+        let native_locale =
+            (service.supports_word_actions() || service.supports_lazy_suggestions()).then(&locale);
+        session.bind(&service, &controller, native_locale.as_ref());
         let (on_edit_session, on_edit_service, on_edit_locale) =
             (session.clone(), service.clone(), locale.clone());
+        let observed_controller = controller.clone();
         editor.spell_check_subscription = Some(controller.observe_user_edits(move |value| {
             if !value.text.is_empty() {
-                on_edit_session.request(&on_edit_service, &on_edit_locale(), &value.text);
+                on_edit_session.request(
+                    &on_edit_service,
+                    &on_edit_locale(),
+                    &value.text,
+                    &observed_controller,
+                );
+            } else {
+                on_edit_session.clear();
             }
         }));
         if let Some(text) = refresh
             .then(|| controller.text())
             .filter(|text| !text.is_empty())
         {
-            session.request(&service, &locale(), &text);
+            session.request(&service, &locale(), &text, &controller);
         }
     }
 

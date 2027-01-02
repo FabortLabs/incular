@@ -48,6 +48,8 @@ desktop = ["desktop-minimal", "image-formats", "network-images", "chinese-japane
 desktop-minimal = ["desktop-host", "incular-windows?/native-gpu", "incular-macos?/native-gpu", "incular-linux?/native-gpu"]
 # Linux tray icons (StatusNotifierItem). Without it the capability reports
 # unsupported. Ignored on other platforms.
+# Optional local desktop spelling dictionaries (no network).
+desktop-spell-check = ["incular-linux?/spell-check", "incular-macos?/spell-check", "incular-windows?/spell-check"]
 linux-tray = ["desktop-host", "incular-linux?/tray"]
 # Titled Adwaita-style frames on Wayland compositors without server-side
 # decorations (GNOME). Without it, Winit's plain frame. Ignored elsewhere.

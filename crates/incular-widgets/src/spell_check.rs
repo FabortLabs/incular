@@ -2,7 +2,15 @@
 //! configuration an [`EditableText`](crate::EditableText) takes, and the
 //! text span that styles misspelled words.
 
-use std::{fmt, ops::Range, rc::Rc};
+use std::{
+    fmt,
+    ops::Range,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use incular_config::TargetPlatform;
 use incular_platform::{SpellCheckResults, SpellCheckService, SuggestionSpan};
@@ -467,10 +475,21 @@ pub(crate) fn build_spell_check_text_span(
 /// `EditableTextState.spellCheckResults`. Checks answer asynchronously; a
 /// session dropped with its field ignores late answers, as Flutter's
 /// `mounted` check does.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct SpellCheckSession {
     results: std::cell::RefCell<Option<SpellCheckResults>>,
     revision: std::cell::Cell<u64>,
+    generation: std::cell::Cell<u64>,
+    last_service: std::cell::RefCell<Option<(Rc<dyn SpellCheckService>, incular_config::Locale)>>,
+    binding: std::cell::RefCell<Option<incular_text::TextEditingController>>,
+}
+
+impl fmt::Debug for SpellCheckSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpellCheckSession")
+            .field("revision", &self.revision.get())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SpellCheckSession {
@@ -481,9 +500,16 @@ impl SpellCheckSession {
         service: &Rc<dyn SpellCheckService>,
         locale: &incular_config::Locale,
         text: &str,
+        controller: &incular_text::TextEditingController,
     ) {
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        self.last_service
+            .replace(Some((service.clone(), locale.clone())));
         let session = Rc::downgrade(self);
         let checked = text.to_owned();
+        let snapshot = (service.supports_word_actions() || service.supports_lazy_suggestions())
+            .then(|| (controller.clone(), controller.revisions().0));
         service.fetch_spell_check_suggestions(
             locale,
             text,
@@ -491,12 +517,228 @@ impl SpellCheckSession {
                 let (Some(spans), Some(session)) = (spans, session.upgrade()) else {
                     return;
                 };
+                if session.generation.get() != generation
+                    || snapshot
+                        .as_ref()
+                        .is_some_and(|(controller, revision)| controller.revisions().0 != *revision)
+                {
+                    return;
+                }
                 *session.results.borrow_mut() = Some(SpellCheckResults::new(checked, spans));
                 session.revision.set(session.revision.get() + 1);
                 // The field lays out again with the new spans.
                 incular_animation::scheduler::schedule_frame();
             }),
         );
+    }
+
+    pub(crate) fn bound_controller_changed(
+        &self,
+        controller: &incular_text::TextEditingController,
+    ) -> bool {
+        self.binding
+            .borrow()
+            .as_ref()
+            .is_some_and(|previous| previous != controller)
+    }
+
+    pub(crate) fn bind(
+        &self,
+        service: &Rc<dyn SpellCheckService>,
+        controller: &incular_text::TextEditingController,
+        native_locale: Option<&incular_config::Locale>,
+    ) {
+        let replaced =
+            self.bound_controller_changed(controller)
+                || self.last_service.borrow().as_ref().is_some_and(
+                    |(previous, previous_locale)| {
+                        !Rc::ptr_eq(previous, service)
+                            || native_locale.is_some_and(|locale| locale != previous_locale)
+                    },
+                );
+        if replaced {
+            self.clear();
+        }
+        self.binding.replace(Some(controller.clone()));
+    }
+
+    pub(crate) fn clear(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.results.borrow_mut().take();
+        let previous = self.last_service.borrow_mut().take();
+        if let Some((service, _)) = previous {
+            service.cancel_pending();
+        }
+        self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub(crate) fn word_buttons(
+        self: &Rc<Self>,
+        controller: &incular_text::TextEditingController,
+        span: &SuggestionSpan,
+    ) -> Vec<crate::ContextMenuButtonItem> {
+        let Some((service, locale)) = self.last_service.borrow().clone() else {
+            return Vec::new();
+        };
+        if !service.supports_word_actions() {
+            return Vec::new();
+        }
+        let Some(results) = self.results() else {
+            return Vec::new();
+        };
+        if !controller.with_value(|value| value.text == results.spell_checked_text) {
+            return Vec::new();
+        }
+        let Some(word) = results
+            .spell_checked_text
+            .get(span.range.clone())
+            .map(str::to_owned)
+        else {
+            return Vec::new();
+        };
+        let revision = controller.revisions();
+        let generation = self.generation.get();
+        [
+            (
+                "Learn spelling",
+                incular_platform::SpellCheckWordAction::Learn,
+            ),
+            (
+                "Ignore spelling",
+                incular_platform::SpellCheckWordAction::Ignore,
+            ),
+        ]
+        .into_iter()
+        .map(|(label, action)| {
+            let session = Rc::downgrade(self);
+            let controller = controller.clone();
+            let service = Rc::downgrade(&service);
+            let locale = locale.clone();
+            let word = word.clone();
+            crate::ContextMenuButtonItem::custom(label, move || {
+                let (Some(session), Some(service)) = (session.upgrade(), service.upgrade()) else {
+                    return;
+                };
+                if session.generation.get() != generation || controller.revisions() != revision {
+                    return;
+                }
+                let weak = Rc::downgrade(&session);
+                let controller = controller.clone();
+                let next_service = Rc::downgrade(&service);
+                let next_locale = locale.clone();
+                service.word_action(
+                    &locale,
+                    &word,
+                    action,
+                    Box::new(move |result| {
+                        let (Some(session), Some(service)) =
+                            (weak.upgrade(), next_service.upgrade())
+                        else {
+                            return;
+                        };
+                        let same_binding = !session.bound_controller_changed(&controller)
+                            && session.last_service.borrow().as_ref().is_some_and(
+                                |(current, current_locale)| {
+                                    Rc::ptr_eq(current, &service) && *current_locale == next_locale
+                                },
+                            );
+                        if result.is_ok() && same_binding {
+                            session.request(
+                                &service,
+                                &next_locale,
+                                &controller.text(),
+                                &controller,
+                            );
+                        }
+                    }),
+                );
+            })
+        })
+        .collect()
+    }
+
+    pub(crate) fn lazy_suggestions(&self) -> bool {
+        self.last_service
+            .borrow()
+            .as_ref()
+            .is_some_and(|(service, _)| service.supports_lazy_suggestions())
+    }
+
+    pub(crate) fn fetch_word_suggestions(
+        self: &Rc<Self>,
+        controller: &incular_text::TextEditingController,
+        span: &SuggestionSpan,
+        cancelled: Arc<AtomicBool>,
+        done: incular_platform::SpellCheckSuggestionsCallback,
+    ) -> bool {
+        let Some((service, locale)) = self.last_service.borrow().clone() else {
+            return false;
+        };
+        if !service.supports_lazy_suggestions() || cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+        let paragraph = {
+            let Some(results) = self.received() else {
+                return false;
+            };
+            let text = &results.spell_checked_text;
+            if !controller.with_value(|value| value.text == *text) {
+                return false;
+            }
+            let (Some(before), Some(word), Some(after)) = (
+                text.get(..span.range.start),
+                text.get(span.range.clone()),
+                text.get(span.range.end..),
+            ) else {
+                return false;
+            };
+            let delimiters = ['\n', '\r', '\u{2028}', '\u{2029}'];
+            if word.is_empty() || word.contains(delimiters) {
+                return false;
+            }
+            let start = before.rfind(delimiters).map_or(0, |at| {
+                at + before[at..].chars().next().expect("delimiter").len_utf8()
+            });
+            let end = after.find(delimiters).map_or(text.len(), |at| {
+                span.range.end + at + after[at..].chars().next().expect("delimiter").len_utf8()
+            });
+            (
+                text[start..end].to_owned(),
+                (span.range.start - start)..(span.range.end - start),
+            )
+        };
+        let generation = self.generation.get();
+        let revisions = controller.revisions();
+        let controller = controller.clone();
+        let weak = Rc::downgrade(self);
+        let token = cancelled.clone();
+        service.fetch_word_suggestions(
+            &locale,
+            &paragraph.0,
+            paragraph.1,
+            cancelled,
+            Box::new(move |result| {
+                if !token.load(Ordering::Acquire)
+                    && weak.upgrade().is_some_and(|session| {
+                        session.generation.get() == generation
+                            && !session.bound_controller_changed(&controller)
+                            && controller.revisions() == revisions
+                    })
+                {
+                    done(result);
+                }
+            }),
+        );
+        true
+    }
+
+    pub(crate) fn requires_current_text(&self) -> bool {
+        self.last_service
+            .borrow()
+            .as_ref()
+            .is_some_and(|(service, _)| {
+                service.supports_word_actions() || service.supports_lazy_suggestions()
+            })
     }
 
     /// Flutter `_spellCheckResultsReceived`: the results, when they have at

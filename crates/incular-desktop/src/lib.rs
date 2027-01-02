@@ -28,6 +28,9 @@ mod pen_input;
 mod platform_menus;
 mod platform_services;
 mod pointer;
+#[cfg(all(feature = "spell-check", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub mod spell_check;
 pub use pen_input::{NativePenChange, NativePenEvent, NativePenSink};
 mod presentation;
 mod resize;
@@ -1335,6 +1338,18 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         self.application.set_window_clipboard(id, clipboard);
+        #[cfg(all(feature = "spell-check", not(target_arch = "wasm32")))]
+        {
+            let services = &self.platform_services;
+            let provider = self
+                .application
+                .with_window_runtime(id, |runtime| {
+                    services.default_spell_check_provider(runtime.spawner())
+                })
+                .flatten();
+            self.application
+                .set_window_default_spell_check_provider(id, provider);
+        }
         if let (Some(sound), Some(alert)) = (
             self.application.window_system_sound(id),
             self.platform_services.window_system_alert(&window),

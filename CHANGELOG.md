@@ -594,6 +594,10 @@ a version and date when publishing.
   text actions such as Translate, share, and take pictures and GIFs from the
   keyboard.
 
+- The optional `desktop-spell-check` feature uses installed dictionaries on
+  Linux, Windows and macOS. Opted-in fields check changed paragraphs, support
+  Learn and Ignore, reject stale answers, and never check password text.
+
 - Android apps can hide the system bars and lock the rotation, avoid folds,
   hinges and cutouts, and follow the settings for contrast, inverted colors,
   touch tolerance and the 24-hour clock.

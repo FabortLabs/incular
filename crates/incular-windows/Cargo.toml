@@ -46,6 +46,7 @@ windows-collections = { workspace = true }
 windows-core = { workspace = true }
 
 [features]
+spell-check = ["incular-desktop/spell-check", "windows/Win32_Globalization"]
 native-gpu = ["incular-desktop/d3d11"]
 # Plays videos and sounds with Windows' own `MediaPlayer`.
 media = [
