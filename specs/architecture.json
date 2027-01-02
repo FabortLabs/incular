@@ -739,6 +739,7 @@
         "incular-accessibility",
         "incular-config",
         "incular-core",
+        "incular-devtools",
         "incular-host",
         "incular-platform",
         "incular-rendering",

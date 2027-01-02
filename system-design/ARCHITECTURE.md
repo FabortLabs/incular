@@ -18,6 +18,7 @@ material -> controls -> widgets
 runtime -> widgets + accessibility + platform
 host -> runtime + incular-wgpu + platform
 desktop -> host + runtime + incular-wgpu (WGPU or Windows D3D11) + platform
+mobile -> host + runtime + incular-wgpu + platform (+ devtools when requested)
 windows / macos / linux / web -> desktop
 wgpu -> rendering + image/assets + platform
 accessibility -> semantics -> core
@@ -25,7 +26,7 @@ text -> rendering + assets + config + segmenter -> core
 layout -> config -> core
 animation / gestures / scroll -> core/config
 devtools -> runtime + protocol
-incular-cli -> protocol (desktop MCP client; no runtime/renderer dependency)
+incular-cli -> protocol (MCP client, browser relay and mobile discovery; no runtime/renderer dependency)
 testing -> runtime + wgpu + widgets
 ```
 

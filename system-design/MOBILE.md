@@ -1102,11 +1102,20 @@ memory.
 
 ### 16.3 Devtools and hot reload
 
-- Devtools transport is the existing WebSocket; `incular run` sets up
-  `adb reverse tcp:<port> tcp:<port>` for Android and uses localhost for the
-  iOS simulator. Physical iOS devices connect over the LAN, which triggers
-  the local-network prompt: debug builds add `NSLocalNetworkUsageDescription`
-  and the devtools Bonjour type automatically, release builds never do.
+- Debug-only `cargo incular run android|ios --devtools` uses the existing
+  authenticated native WebSocket and shared host diagnostics. The app
+  consumes a private per-launch credential, binds an OS-assigned numeric
+  loopback port and publishes a nonce-checked ready record. Android uses
+  `adb forward --no-rebind tcp:localhost:<host-port> tcp:<device-port>` (explicit
+  loopback even for an ADB server configured to listen widely; see
+  [AOSP socket specification](https://android.googlesource.com/platform/system/adb/+/refs/heads/main/socket_spec.cpp)).
+  On the iOS simulator, `simctl get_app_container` finds the sandbox, which
+  the app identifies via
+  [NSHomeDirectory](https://developer.apple.com/documentation/foundation/nshomedirectory%28%29).
+  Only the CLI registers a local discovery PID. An authenticated independent
+  lease revokes the target on EOF; normal interruption removes its exact
+  forward. Physical iPhone USB tunnel support is not implemented; no LAN,
+  Bonjour, or release DevTools transport is added.
 - Hot reload: `dx serve --hot-patch` supports Android and the iOS simulator;
   evaluate in phase 2 with the recipe in the hot-reload memory notes. No dx
   fork (existing decision).

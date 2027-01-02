@@ -45,6 +45,7 @@ pub mod doctor;
 pub mod ios;
 pub mod links;
 pub mod mcp;
+mod mobile_devtools;
 pub mod new;
 pub mod package;
 pub mod permissions;
@@ -193,8 +194,19 @@ fn run_app(args: &RunArgs) -> Result<()> {
     if args.serve.is_set() && (args.platform != Platform::Web || args.screenshot.is_some()) {
         bail!("--port and --no-open are for `run web` without --screenshot");
     }
-    if args.devtools && args.platform != Platform::Web {
-        bail!("--devtools is for `run web`; desktop uses its app arguments");
+    if args.devtools && args.platform == Platform::Desktop {
+        bail!("desktop DevTools uses its app arguments after --");
+    }
+    if args.devtools && args.app.profile() != project::Profile::Debug {
+        bail!("--devtools requires a debug build");
+    }
+    if args.devtools && args.platform == Platform::Android {
+        mobile_devtools::require_local_adb()?;
+    }
+    if args.devtools && args.platform == Platform::Ios && !cfg!(target_os = "macos") {
+        bail!(
+            "iOS simulator DevTools requires macOS and Xcode; physical iPhone tunnels are unsupported"
+        );
     }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
@@ -212,6 +224,18 @@ fn run_app(args: &RunArgs) -> Result<()> {
     let project = Project::find(&args.app.selection())?;
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
+    let mobile_features;
+    let features = if mobile && args.devtools {
+        let mut selected = features.unwrap_or(&project.config.mobile_features).to_vec();
+        let feature = project.automation_feature()?;
+        if !selected.contains(&feature) {
+            selected.push(feature);
+        }
+        mobile_features = selected;
+        Some(mobile_features.as_slice())
+    } else {
+        features
+    };
     match args.platform {
         Platform::Desktop => {
             // The app reads its files in place, and reports a mistake in
@@ -233,11 +257,18 @@ fn run_app(args: &RunArgs) -> Result<()> {
                 &[abi],
                 android::PackageKind::Apk,
             )?;
-            android::run(&project, &sdk, &device, &apk, &Attach::from_args(args))
+            android::run_with_devtools(
+                &project,
+                &sdk,
+                &device,
+                &apk,
+                &Attach::from_args(args),
+                args.devtools,
+            )
         }
         Platform::Ios => {
             let app = ios::build(&project, profile, features, ios::Destination::Simulator)?;
-            ios::run(&project, &app, &Attach::from_args(args))
+            ios::run_with_devtools(&project, &app, &Attach::from_args(args), args.devtools)
         }
         Platform::Web => match Attach::from_args(args) {
             Attach::Screenshot { path, wait } => {

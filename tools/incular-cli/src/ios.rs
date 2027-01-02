@@ -245,7 +245,7 @@ pub fn entitlements(config: &AppConfig) -> Option<String> {
     })
 }
 
-fn launch_installed_app(launch: &mut Command) -> Result<Output> {
+pub(crate) fn launch_installed_app(launch: &mut Command) -> Result<Output> {
     // simctl install can return before FrontBoard has registered the bundle.
     let mut delays = [1, 2, 4, 8].into_iter();
     loop {
@@ -264,12 +264,27 @@ fn launch_installed_app(launch: &mut Command) -> Result<Output> {
 /// Installs and launches the bundle on the booted simulator, then does what
 /// `attach` says.
 pub fn run(project: &Project, app: &Path, attach: &Attach) -> Result<()> {
+    run_with_devtools(project, app, attach, false)
+}
+
+pub(crate) fn run_with_devtools(
+    project: &Project,
+    app: &Path,
+    attach: &Attach,
+    devtools: bool,
+) -> Result<()> {
+    let devtools = devtools
+        .then(|| crate::mobile_devtools::simulator_guard(project))
+        .transpose()?;
     let id = project.config.ios_bundle_id();
     process::run(
         Command::new("xcrun")
             .args(["simctl", "install", "booted"])
             .arg(app),
     )?;
+    if let Some(guard) = devtools {
+        return crate::mobile_devtools::simulator(project, attach, guard);
+    }
     let mut launch = Command::new("xcrun");
     launch.args(["simctl", "launch", "--terminate-running-process"]);
     let (path, wait) = match attach {

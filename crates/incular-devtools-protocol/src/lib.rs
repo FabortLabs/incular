@@ -11,6 +11,7 @@ pub mod automation;
 pub mod http_activity;
 #[cfg(all(feature = "local-discovery", not(target_arch = "wasm32")))]
 pub mod local_discovery;
+pub mod mobile;
 pub mod relay;
 
 /// Oldest wire protocol that remains compatible with this implementation.

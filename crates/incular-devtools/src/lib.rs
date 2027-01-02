@@ -17,6 +17,8 @@ mod automation_errors;
 pub mod commands;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod discovery;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mobile;
 #[cfg(all(feature = "preview-discovery", not(target_arch = "wasm32")))]
 pub mod preview_browser;
 #[cfg(not(target_arch = "wasm32"))]
@@ -306,6 +308,12 @@ impl AgentHandle {
         }
     }
 
+    /// Whether the transport has finished stopping.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
     /// Waits until the async accept/session task has fully stopped.
     pub async fn stopped(&self) {
         loop {
@@ -379,12 +387,10 @@ pub fn spawn(
 
     let (mut agent, state, completion) = prepare_agent(wake);
     agent._registration = Some(registration);
-    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
-        std_listener,
-        token,
-        state,
-        completion,
-    )));
+    runtime.spawn(app_diagnostics::without_trace_capture(async move {
+        let _completion = completion;
+        session::serve(std_listener, token, state, false).await;
+    }));
     Ok(agent)
 }
 
@@ -478,13 +484,24 @@ pub fn target_info(
     windows: Vec<incular_devtools_protocol::WindowSummary>,
 ) -> TargetInfo {
     #[cfg(not(target_arch = "wasm32"))]
+    let mobile_pid = mobile::host_pid();
+    #[cfg(not(target_arch = "wasm32"))]
     let (pid, executable, platform) = (
-        std::process::id(),
+        mobile_pid.unwrap_or_else(std::process::id),
         std::env::current_exe()
             .ok()
             .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default(),
-        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        format!(
+            "{} {}{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if mobile_pid.is_some() {
+                " (CLI session PID)"
+            } else {
+                ""
+            }
+        ),
     );
     #[cfg(target_arch = "wasm32")]
     let (pid, executable, platform) = relay::target_identity();

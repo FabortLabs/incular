@@ -504,11 +504,19 @@ extern "system" fn native_create(
         });
         return 1;
     }
+    #[cfg(feature = "devtools")]
+    let mut devtools_root = None;
     // SAFETY: JNI passes a valid env and a local `String` reference.
     match unsafe { java::string_from_java(env, files_dir) } {
         // Android has no `$HOME` project directories; restoration and other
         // application data live under the app's private files directory.
-        Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
+        Some(files_dir) => {
+            #[cfg(feature = "devtools")]
+            {
+                devtools_root = Some(std::path::PathBuf::from(&files_dir));
+            }
+            _ = incular_platform::set_application_data_root(files_dir.into());
+        }
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
     files::set_cache_root();
@@ -568,8 +576,17 @@ extern "system" fn native_create(
     notifications::install();
     background::install();
     let native_rate_supported = java::call_bool(c"supportsFrameRateHint", c"()Z", &[]);
+    #[cfg(feature = "devtools")]
+    let debug_wake = wake.clone();
     let mut engine =
         MobileEngine::new_with_frame_rate_support(application, wake, native_rate_supported);
+    #[cfg(feature = "devtools")]
+    if let Some(root) = devtools_root.as_deref()
+        && engine.enable_devtools(root, debug_wake).is_err()
+    {
+        // No token/path contents are written to logcat.
+        eprintln!("Incular DevTools: private launch rendezvous failed");
+    }
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {

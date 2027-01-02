@@ -374,3 +374,134 @@ fn exact_startup_preference_is_reported_as_unsupported_on_old_hosts() {
             .is_supported()
     );
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn mobile_devtools_routes_commands_on_the_engine_wake_and_revokes_on_lease_eof() {
+    use incular_devtools_protocol::{
+        Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod, ResponsePayload,
+        mobile::{
+            LAUNCH_FILE, LEASE_ACCEPTED, LEASE_VERSION, LaunchRequest, LeaseHello, READY_FILE,
+            Ready,
+        },
+    };
+    use std::{
+        net::TcpStream,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message as Ws;
+
+    let dir = tempfile::tempdir().unwrap();
+    let wake = Arc::new(CountingWake::default());
+    let mut engine = MobileEngine::new(application(), wake.clone());
+    // A compiled optional feature alone does not start a listener.
+    engine.enable_devtools(dir.path(), wake.clone()).unwrap();
+    assert!(!dir.path().join(READY_FILE).exists());
+    let launch = LaunchRequest {
+        host_pid: 4242,
+        nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        auth_token: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+    };
+    std::fs::write(
+        dir.path().join(LAUNCH_FILE),
+        serde_json::to_vec(&launch).unwrap(),
+    )
+    .unwrap();
+    engine.enable_devtools(dir.path(), wake.clone()).unwrap();
+    let ready: Ready =
+        serde_json::from_slice(&std::fs::read(dir.path().join(READY_FILE)).unwrap()).unwrap();
+    assert!(ready.matches(&launch));
+    let client = thread::spawn(move || {
+        let connect = || {
+            let stream = TcpStream::connect(("127.0.0.1", ready.port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            tungstenite::client(format!("ws://127.0.0.1:{}", ready.port), stream)
+                .unwrap()
+                .0
+        };
+        let mut lease = connect();
+        lease
+            .send(Ws::Text(
+                serde_json::to_string(&LeaseHello {
+                    mobile_lease: LEASE_VERSION,
+                    auth_token: launch.auth_token.clone(),
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(lease.read().unwrap(), Ws::Text(LEASE_ACCEPTED.into()));
+        let mut client = connect();
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    devtools_version: "mobile-engine-test".into(),
+                    kind: PeerKind::Devtools,
+                    auth_token: launch.auth_token,
+                    take_over: false,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        let receive = |client: &mut tungstenite::WebSocket<TcpStream>, id| {
+            loop {
+                let Ws::Text(text) = client.read().unwrap() else {
+                    continue;
+                };
+                if let Message::Response {
+                    request_id,
+                    payload: Ok(ResponsePayload::TargetInfo(info)),
+                } = serde_json::from_str::<Message>(&text).unwrap()
+                    && request_id == id
+                {
+                    return info;
+                }
+            }
+        };
+        assert_eq!(receive(&mut client, 0).pid, 4242);
+        client
+            .send(Ws::Text(
+                serde_json::to_string(&Message::Request {
+                    request_id: 1,
+                    body: RequestMethod::GetTargetInfo,
+                })
+                .unwrap(),
+            ))
+            .unwrap();
+        let info = receive(&mut client, 1);
+        assert_eq!(info.pid, 4242);
+        assert_eq!(info.windows.len(), 1);
+        ready.port
+    });
+    let until = Instant::now() + Duration::from_secs(5);
+    while !client.is_finished() && Instant::now() < until {
+        engine.process_runtime_work();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(client.is_finished(), "mobile UI command pump timed out");
+    let port = client.join().unwrap();
+    assert!(wake.0.load(Ordering::Relaxed) > 0);
+    // The app still has its original window; the transport, not the app, stops.
+    let window = engine.window_id();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        engine.process_runtime_work();
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "mobile CLI lease did not revoke its listener"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    engine.process_runtime_work();
+    assert_eq!(engine.window_id(), window);
+    assert!(!engine.wants_frame());
+}

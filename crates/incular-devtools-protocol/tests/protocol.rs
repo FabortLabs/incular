@@ -628,7 +628,10 @@ fn relay_envelope_preserves_text_and_rejects_invalid_frames() {
     let body = "{\"private\":\"a💻\\n\"}";
     let bytes = Frame::encode(Kind::Text, 7, body);
     let frame = Frame::decode(&bytes, body.len()).unwrap();
-    assert_eq!((frame.kind, frame.client, frame.text), (Kind::Text, 7, body));
+    assert_eq!(
+        (frame.kind, frame.client, frame.text),
+        (Kind::Text, 7, body)
+    );
     assert!(Frame::decode(&bytes, body.len() - 1).is_none());
     for bad in [
         vec![],
@@ -642,6 +645,42 @@ fn relay_envelope_preserves_text_and_rejects_invalid_frames() {
         assert!(Frame::decode(&bad, 1024).is_none());
     }
     for kind in [Kind::Open, Kind::Close] {
-        assert_eq!(Frame::decode(&Frame::encode(kind, 1, ""), 0).unwrap().kind, kind);
+        assert_eq!(
+            Frame::decode(&Frame::encode(kind, 1, ""), 0).unwrap().kind,
+            kind
+        );
     }
+}
+
+#[test]
+fn mobile_readiness_never_uses_remote_pid_or_accepts_a_stale_nonce() {
+    use mobile::{LEASE_VERSION, LaunchRequest, LeaseHello, Ready};
+    let launch = LaunchRequest {
+        host_pid: 12345,
+        nonce: "1234567890abcdef1234567890abcdef".into(),
+        auth_token: "abcdef1234567890abcdef1234567890".into(),
+    };
+    assert!(launch.valid());
+    let mut ready = Ready {
+        nonce: launch.nonce.clone(),
+        port: 1234,
+    };
+    assert!(ready.matches(&launch));
+    assert!(
+        !serde_json::to_string(&ready)
+            .unwrap()
+            .contains(&launch.auth_token)
+    );
+    ready.port = 0;
+    assert!(!ready.matches(&launch));
+    ready.port = 1234;
+    ready.nonce = "00000000000000000000000000000000".into();
+    assert!(!ready.matches(&launch));
+    let mut lease = LeaseHello {
+        mobile_lease: LEASE_VERSION,
+        auth_token: launch.auth_token.clone(),
+    };
+    assert!(lease.matches(&launch.auth_token));
+    lease.mobile_lease += 1;
+    assert!(!lease.matches(&launch.auth_token));
 }

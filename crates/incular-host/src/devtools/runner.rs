@@ -170,6 +170,12 @@ impl DevToolsState {
         }
     }
 
+    /// The mobile CLI lease ended, so the shell can drop its diagnostics state
+    /// after draining the final session cleanup on the UI thread.
+    pub fn agent_stopped(&self) -> bool {
+        self.agent.as_ref().is_none_or(AgentHandle::is_stopped)
+    }
+
     pub fn is_selecting(&self, window: incular_platform::WindowId) -> bool {
         self.select_window == Some(window)
     }

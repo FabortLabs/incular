@@ -327,7 +327,7 @@ pub struct RunArgs {
     /// Android: the ABI to build [default: the device's].
     #[arg(long)]
     pub abi: Option<Abi>,
-    /// Android and iOS: start the app and return, without showing its log.
+    /// Android/iOS: no app log. With --devtools, keep the CLI lease alive.
     #[arg(long, conflicts_with = "screenshot")]
     pub no_logs: bool,
     /// Save a screenshot, then stop the app. Android, iOS and the web save the
@@ -344,7 +344,7 @@ pub struct RunArgs {
     pub wait: u64,
     #[command(flatten)]
     pub serve: ServeArgs,
-    /// Web: enable an authenticated local DevTools target (debug only).
+    /// Web, Android, iOS simulator: authenticated local DevTools (debug only).
     #[arg(long, conflicts_with = "screenshot")]
     pub devtools: bool,
     /// Desktop: arguments for the app, after `--`.

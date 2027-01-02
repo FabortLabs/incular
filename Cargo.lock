@@ -2584,6 +2584,7 @@ dependencies = [
  "incular-assets",
  "incular-devtools-protocol",
  "incular-package",
+ "libc",
  "memchr",
  "object",
  "rustc-demangle",
@@ -2598,6 +2599,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "wasmparser",
+ "windows-sys 0.52.0",
  "zip",
 ]
 
@@ -3235,6 +3237,7 @@ dependencies = [
  "incular-accessibility",
  "incular-config",
  "incular-core",
+ "incular-devtools",
  "incular-host",
  "incular-platform",
  "incular-runtime",

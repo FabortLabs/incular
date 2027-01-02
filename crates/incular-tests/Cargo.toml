@@ -136,6 +136,7 @@ devtools = [
     "dep:incular-devtools",
     "incular/devtools",
     "incular-desktop/devtools",
+    "incular-mobile/devtools",
     "incular-runtime/devtools",
     "incular-widgets/devtools",
 ]

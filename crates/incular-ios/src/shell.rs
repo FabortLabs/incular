@@ -469,6 +469,23 @@ fn start_engine(mtm: MainThreadMarker) {
         Arc::new(wake),
         objc2::available!(ios = 15.0),
     );
+    #[cfg(all(feature = "devtools", target_abi = "sim"))]
+    {
+        // The CLI writes to this app's data container via simctl. Use the
+        // OS-provided sandbox home, not an arbitrary path from the launch
+        // environment. No credential is an environment variable.
+        let root =
+            std::path::PathBuf::from(objc2_foundation::NSHomeDirectory().to_string()).join("tmp");
+        if engine
+            .enable_devtools(
+                &root,
+                Arc::new(MainThreadWake(NonNull::from(target).cast())),
+            )
+            .is_err()
+        {
+            eprintln!("Incular DevTools: private simulator launch rendezvous failed");
+        }
+    }
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));
     engine.set_live_text_input_handler(|_client| push_effect(Effect::LiveText));

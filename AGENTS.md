@@ -109,6 +109,7 @@ plans and audits are input, not authority.
 - `incular-material-icons`: The Material icon set: the outlines and names of Flutter's `Icons`.
 - `incular-messages`: Parser and checks for translated message patterns.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.
+  The optional debug DevTools integration uses the same host command bridge and authenticated target agent, not a separate renderer.
 - `incular-navigation`: Application route stacks, routing, restoration and route composition.
 - `incular-package`: What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.

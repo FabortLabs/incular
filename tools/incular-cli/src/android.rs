@@ -1068,6 +1068,20 @@ pub fn run(
     apk: &Path,
     attach: &Attach,
 ) -> Result<()> {
+    run_with_devtools(project, sdk, device, apk, attach, false)
+}
+
+pub(crate) fn run_with_devtools(
+    project: &Project,
+    sdk: &Sdk,
+    device: &Device,
+    apk: &Path,
+    attach: &Attach,
+    devtools: bool,
+) -> Result<()> {
+    let devtools = devtools
+        .then(|| crate::mobile_devtools::android_guard(project, device))
+        .transpose()?;
     let id = &project.config.id;
     let adb = || {
         let mut command = Command::new(sdk.adb());
@@ -1087,6 +1101,9 @@ pub fn run(
         );
         process::run(adb().args(["uninstall", id]))?;
         install()?;
+    }
+    if let Some(guard) = devtools {
+        return crate::mobile_devtools::android(project, sdk, device, attach, guard);
     }
     // Only this launch's lines in the log.
     process::run(adb().args(["logcat", "-c"]))?;

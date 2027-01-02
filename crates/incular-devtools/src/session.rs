@@ -110,6 +110,7 @@ type Websocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 struct Authenticated {
     websocket: Websocket,
     take_over: bool,
+    mobile_lease: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -124,8 +125,9 @@ pub(crate) async fn serve(
     listener: std::net::TcpListener,
     token: String,
     state: SessionState,
-    _completion: StopCompletion,
+    mobile: bool,
 ) {
+    let diagnostics = state.diagnostics.clone();
     let shutdown = state.shutdown.clone();
     let shutdown_notify = state.shutdown_notify.clone();
     if listener.set_nonblocking(true).is_err() {
@@ -138,6 +140,9 @@ pub(crate) async fn serve(
     let mut takeover = Arc::new(tokio::sync::Notify::new());
     let mut active: Option<SessionFuture> = None;
     let mut handshakes = FuturesUnordered::new();
+    let mut lease: Option<Websocket> = None;
+    let lease_deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(incular_devtools_protocol::mobile::LEASE_TIMEOUT_SECS);
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -150,15 +155,35 @@ pub(crate) async fn serve(
                 None => std::future::pending().await,
             }
         };
+        let leased = lease.is_some();
+        let lease_ended = async {
+            match lease.as_mut() {
+                Some(socket) => {
+                    while let Some(Ok(WsMessage::Ping(_) | WsMessage::Pong(_))) =
+                        socket.next().await
+                    {
+                        if !tokio::time::timeout(SEND_TIMEOUT, socket.flush())
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                        {
+                            break;
+                        }
+                    }
+                }
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = shutdown_notify.notified() => break,
+            _ = tokio::time::sleep_until(lease_deadline), if mobile && !leased => break,
+            _ = lease_ended, if mobile && leased => break,
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     if handshakes.len() < MAX_PENDING_HANDSHAKES {
                         let token = token.clone();
                         let notify = shutdown_notify.clone();
                         handshakes.push(async move {
-                            authenticate(stream, &token, &notify).await
+                            authenticate(stream, &token, &notify, mobile).await
                         }.boxed());
                     }
                 }
@@ -178,6 +203,22 @@ pub(crate) async fn serve(
             }
             ready = handshakes.next(), if !handshakes.is_empty() => {
                 let Some(Some(mut client)) = ready else { continue };
+                if client.mobile_lease {
+                    if lease.is_none() && mobile {
+                        use incular_devtools_protocol::mobile::LEASE_ACCEPTED;
+                        if tokio::time::timeout(SEND_TIMEOUT, client.websocket.send(WsMessage::Text(LEASE_ACCEPTED.into()))).await.is_ok_and(|r| r.is_ok()) {
+                            lease = Some(client.websocket);
+                        }
+                    }
+                    // No further lease can replace the original CLI.
+                    continue;
+                }
+                if mobile && lease.is_none() {
+                    let _ = native_send_message(&mut client.websocket, &Message::Rejection {
+                        code: ErrorCode::Unauthorized, message: "mobile CLI lease unavailable".into(),
+                    }).await;
+                    continue;
+                }
                 if active.is_some() {
                     if client.take_over {
                         takeover.notify_one();
@@ -207,6 +248,18 @@ pub(crate) async fn serve(
                     )));
                 }
             }
+        }
+    }
+    if mobile {
+        // Unlike desktop shutdown, the mobile application may keep running.
+        // Revoke its active session and clear overlays/strict local capture.
+        shutdown.store(true, Ordering::Release);
+        diagnostics.stop();
+        if let Some(session) = active.take() {
+            takeover.notify_one();
+            drop(finish_session(session.await));
+        } else if let Some(state) = idle_state.take() {
+            drop(finish_session(state));
         }
     }
 }
@@ -252,6 +305,7 @@ async fn authenticate(
     stream: tokio::net::TcpStream,
     token: &str,
     shutdown_notify: &tokio::sync::Notify,
+    mobile: bool,
 ) -> Option<Authenticated> {
     let websocket_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
         max_message_size: Some(INCOMING_REQUEST_LIMIT),
@@ -282,6 +336,27 @@ async fn authenticate(
             }
         }
     };
+    if mobile
+        && let Ok(hello) =
+            serde_json::from_str::<incular_devtools_protocol::mobile::LeaseHello>(&first)
+    {
+        if hello.matches(token) {
+            return Some(Authenticated {
+                websocket,
+                take_over: false,
+                mobile_lease: true,
+            });
+        }
+        let _ = native_send_message(
+            &mut websocket,
+            &Message::Rejection {
+                code: ErrorCode::Unauthorized,
+                message: "mobile lease rejected".into(),
+            },
+        )
+        .await;
+        return None;
+    }
     let take_over = match authenticate_hello(&first, token) {
         Ok(take_over) => take_over,
         Err(rejection) => {
@@ -292,6 +367,7 @@ async fn authenticate(
     Some(Authenticated {
         websocket,
         take_over,
+        mobile_lease: false,
     })
 }
 

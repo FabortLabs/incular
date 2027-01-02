@@ -50,6 +50,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [features]
+devtools = ["incular-mobile/devtools", "objc2-foundation/NSPathUtilities"]
 # Plays videos and sounds with AVPlayer.
 media = ["incular-host/media"]
 # What the app may ask the user for; see `incular`'s features of these names.
