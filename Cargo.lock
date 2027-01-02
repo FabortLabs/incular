@@ -2313,6 +2313,7 @@ dependencies = [
  "incular-config",
  "incular-controls",
  "incular-core",
+ "incular-gamepad",
  "incular-gestures",
  "incular-image",
  "incular-ios",
@@ -2878,6 +2879,24 @@ name = "incular-forms-example"
 version = "0.1.6"
 dependencies = [
  "incular",
+]
+
+[[package]]
+name = "incular-gamepad"
+version = "0.1.6"
+dependencies = [
+ "incular-android",
+ "incular-animation",
+ "incular-core",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "libloading",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "wasm-bindgen",
+ "web-sys",
+ "windows",
 ]
 
 [[package]]
@@ -3789,6 +3808,7 @@ dependencies = [
  "incular-desktop",
  "incular-devtools",
  "incular-devtools-protocol",
+ "incular-gamepad",
  "incular-gestures",
  "incular-host",
  "incular-image",

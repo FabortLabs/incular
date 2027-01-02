@@ -57,6 +57,7 @@ incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.
 incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
+incular-gamepad = { path = "crates/incular-gamepad", version = "0.1.6" }
 incular-sensors = { path = "crates/incular-sensors", version = "0.1.6" }
 incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }

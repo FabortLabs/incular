@@ -56,6 +56,10 @@ a version and date when publishing.
 
 - Opt-in `incular::sensors` streams for accelerometer, gyroscope, magnetometer, magnetic/absolute heading, pressure and observed steps. Latest-only readings pause on application hide and resume with new epochs; unavailable hardware reports Unsupported.
 
+- Optional standard game controller snapshots and button edges across the six hosts,
+  with foreground-only shared frame polling and a deterministic fake.
+
+
 - New apps include Clippy warnings for UI-blocking or browser-incompatible
   calls. Debug builds also identify a builder that repeatedly creates retained
   signal state at the same Rust source line, without release overhead.
