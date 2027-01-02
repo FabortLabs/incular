@@ -17,6 +17,8 @@ pub mod native_views;
 #[cfg(target_os = "macos")]
 mod owned_windows;
 #[cfg(target_os = "macos")]
+mod pen;
+#[cfg(target_os = "macos")]
 mod permissions;
 #[cfg(target_os = "macos")]
 mod platform_menus;
@@ -47,10 +49,40 @@ struct MacosDesktopPlatformServices {
     menus: std::rc::Rc<platform_menus::MacosPlatformMenuDelegate>,
     environment: environment::MacosEnvironmentState,
     native_views: native_views::WindowViews,
+    pens: pen::Pens,
 }
 
 #[cfg(target_os = "macos")]
 impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
+    fn refine_advanced_input_capabilities(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        capabilities: &mut incular_platform::PlatformCapabilities,
+    ) {
+        if system == incular_platform::NativeWindowSystem::AppKit {
+            capabilities.advanced_input.stylus = self.pens.support();
+        }
+    }
+
+    fn start_native_pen_input(&self, deliver: incular_desktop::NativePenSink) {
+        self.pens.start(deliver);
+    }
+
+    fn register_native_pen_window(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<incular_platform::CapabilitySupport> {
+        Some(self.pens.register(window))
+    }
+
+    fn unregister_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.unregister(window.id());
+    }
+
+    fn reset_native_pen_window(&self, window: &winit::window::Window) {
+        self.pens.reset(window.id());
+    }
+
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }

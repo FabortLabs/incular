@@ -209,6 +209,24 @@ pub trait DesktopPlatformServices {
         None
     }
 
+    /// Installs a native pen callback for backends whose Winit version
+    /// cannot express pen identity, hover and cancellation. The callback
+    /// queues plain data on the host event loop. Other backends continue to
+    /// use the per-contact take_native_pointer_sample enrichment hook.
+    fn start_native_pen_input(&self, _deliver: crate::NativePenSink) {}
+
+    /// Registers one owned surface. A facade can report an unavailable
+    /// native capture here; None preserves its existing capability.
+    fn register_native_pen_window(&self, _window: &Window) -> Option<CapabilitySupport> {
+        None
+    }
+
+    fn unregister_native_pen_window(&self, _window: &Window) {}
+
+    /// Clears backend capture on focus loss/disable before the shared state
+    /// sends cancellation and exit for its active pen sessions.
+    fn reset_native_pen_window(&self, _window: &Window) {}
+
     /// Drains native metadata captured for one Winit pointer contact. This is
     /// intentionally a pull on the event-loop thread: native message hooks only
     /// record POD data and never mutate runtime/widget state across FFI.
