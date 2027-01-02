@@ -1652,6 +1652,9 @@ impl WgpuRenderer {
                     // Encoding discards a batch with an empty device scissor.
                     // Skip it before rasterizing glyphs or sizing instance buffers.
                     if scissor_rect(clip, self.target_width, self.target_height, scale).is_none() {
+                        if let Some(capture) = &mut self.picture_batches.capture {
+                            capture.culled = true;
+                        }
                         command_index += 1;
                         continue;
                     }
@@ -1670,6 +1673,9 @@ impl WgpuRenderer {
                         && glyph_run_outside_clip(run, transform, clip, target)
                     {
                         self.counters.glyph_runs_culled += 1;
+                        if let Some(capture) = &mut self.picture_batches.capture {
+                            capture.culled = true;
+                        }
                         self.glyph_prefetch
                             .note_culled(run, transform, clip, target);
                         command_index += 1;
