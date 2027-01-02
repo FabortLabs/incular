@@ -7,42 +7,65 @@
 
 #![warn(missing_docs)]
 
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+compile_error!("Browser DevTools requires a debug build");
+
 pub mod app_diagnostics;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_memory;
 mod automation_errors;
 pub mod commands;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod discovery;
-#[cfg(feature = "preview-discovery")]
+#[cfg(all(feature = "preview-discovery", not(target_arch = "wasm32")))]
 pub mod preview_browser;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_changes;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_codegen;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_connection_info;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_dependencies;
-#[cfg(feature = "preview-discovery")]
+#[cfg(all(feature = "preview-discovery", not(target_arch = "wasm32")))]
 pub mod preview_discovery;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_execution;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_gitignore;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_host_control;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_ide;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_manifest;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_preferences;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_preferences_service;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_project;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_reload;
-#[cfg(feature = "preview-discovery")]
+#[cfg(all(feature = "preview-discovery", not(target_arch = "wasm32")))]
 pub mod preview_source_scaffold;
-#[cfg(feature = "preview-watch")]
+#[cfg(all(feature = "preview-watch", not(target_arch = "wasm32")))]
 pub mod preview_watcher;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_web_build;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_web_bundle;
-#[cfg(feature = "preview-discovery")]
+#[cfg(all(feature = "preview-discovery", not(target_arch = "wasm32")))]
 pub mod preview_web_host;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod preview_web_server;
-#[cfg(feature = "preview-watch")]
+#[cfg(all(feature = "preview-watch", not(target_arch = "wasm32")))]
 pub mod preview_workspace_topology;
+#[cfg(target_arch = "wasm32")]
+pub mod relay;
 pub mod session;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use preview_preferences::PreviewPreferences;
 
 use incular_devtools_protocol::{
@@ -260,7 +283,8 @@ pub struct AgentHandle {
     stopped: Arc<std::sync::atomic::AtomicBool>,
     stopped_notify: Arc<tokio::sync::Notify>,
     diagnostics: Arc<app_diagnostics::CaptureControl>,
-    _registration: discovery::DiscoveryRegistration,
+    #[cfg(not(target_arch = "wasm32"))]
+    _registration: Option<discovery::DiscoveryRegistration>,
     _framework_error_observer: incular_runtime::error_diagnostics::FrameworkErrorObserver,
 }
 impl AgentHandle {
@@ -325,6 +349,7 @@ pub enum SpawnError {
 /// Launches the DevTools transport on the application's established Tokio
 /// runtime. The server remains isolated from retained UI state by its bounded
 /// command/telemetry channels; it does not need (or create) a second runtime.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn(
     config: crate::session::SessionConfig,
     runtime: incular_runtime::TokioHandle,
@@ -352,43 +377,48 @@ pub fn spawn(
     })
     .map_err(SpawnError::Discovery)?;
 
+    let (mut agent, state, completion) = prepare_agent(wake);
+    agent._registration = Some(registration);
+    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
+        std_listener,
+        token,
+        state,
+        completion,
+    )));
+    Ok(agent)
+}
+
+/// Shared bounded UI bridge, independent of the network transport.
+fn prepare_agent(
+    wake: Arc<dyn Fn() + Send + Sync>,
+) -> (AgentHandle, session::SessionState, session::StopCompletion) {
     let (command_sender, command_receiver) =
         std::sync::mpsc::sync_channel::<commands::UiCommand>(COMMAND_QUEUE_CAPACITY);
     let (telemetry_sender, telemetry_receiver) =
         tokio::sync::mpsc::channel::<BudgetedTelemetry>(TELEMETRY_QUEUE_CAPACITY);
-    let token_for_thread = token.clone();
-    let std_listener_for_thread = std_listener;
     let dropped = Arc::new(AtomicU64::new(0));
-    let dropped_for_handle = dropped.clone();
     let command_payload_bytes = Arc::new(AtomicUsize::new(0));
     let response_payload_bytes = Arc::new(AtomicUsize::new(0));
     let telemetry_payload_bytes = Arc::new(AtomicUsize::new(0));
-    let telemetry_payload_bytes_for_handle = telemetry_payload_bytes.clone();
     let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let shutdown_for_thread = shutdown.clone();
     let shutdown_notify = Arc::new(tokio::sync::Notify::new());
-    let shutdown_notify_for_thread = shutdown_notify.clone();
     let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped_for_thread = stopped.clone();
     let stopped_notify = Arc::new(tokio::sync::Notify::new());
-    let stopped_notify_for_thread = stopped_notify.clone();
     let wake_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let session_cleanup_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let session_cleanup_for_thread = session_cleanup_pending.clone();
     let command_pump = Arc::new(CommandPump {
         state: Mutex::new(CommandPumpState {
             receiver: command_receiver,
             prefetched: None,
         }),
         wake_pending: wake_pending.clone(),
-        session_cleanup_pending,
+        session_cleanup_pending: session_cleanup_pending.clone(),
         wake: wake.clone(),
     });
-
     let telemetry = TelemetryQueue {
         inner: telemetry_sender,
-        dropped: dropped_for_handle,
-        payload_bytes: telemetry_payload_bytes_for_handle,
+        dropped: dropped.clone(),
+        payload_bytes: telemetry_payload_bytes,
         automation_errors: Arc::default(),
     };
     let diagnostics = Arc::new(app_diagnostics::CaptureControl::new(&telemetry));
@@ -402,26 +432,24 @@ pub fn spawn(
                 ))
             }
         });
-    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
-        session::ServeArgs {
-            token: token_for_thread,
-            listener: std_listener_for_thread,
-            command_sender,
-            command_payload_bytes,
-            response_payload_bytes,
-            command_wake: wake,
-            wake_pending,
-            telemetry_receiver,
-            dropped,
-            shutdown: shutdown_for_thread,
-            shutdown_notify: shutdown_notify_for_thread,
-            session_cleanup_pending: session_cleanup_for_thread,
-            stopped: stopped_for_thread,
-            stopped_notify: stopped_notify_for_thread,
-            diagnostics: diagnostics.clone(),
-        },
-    )));
-    Ok(AgentHandle {
+    let state = session::SessionState {
+        command_sender,
+        command_payload_bytes,
+        response_payload_bytes,
+        command_wake: wake,
+        wake_pending,
+        telemetry_receiver,
+        dropped,
+        shutdown: shutdown.clone(),
+        shutdown_notify: shutdown_notify.clone(),
+        session_cleanup_pending,
+        diagnostics: diagnostics.clone(),
+    };
+    let completion = session::StopCompletion {
+        stopped: stopped.clone(),
+        notify: stopped_notify.clone(),
+    };
+    let agent = AgentHandle {
         telemetry,
         diagnostics,
         commands: command_pump,
@@ -429,11 +457,14 @@ pub fn spawn(
         shutdown_notify,
         stopped,
         stopped_notify,
-        _registration: registration,
+        #[cfg(not(target_arch = "wasm32"))]
+        _registration: None,
         _framework_error_observer: framework_error_observer,
-    })
+    };
+    (agent, state, completion)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -446,15 +477,23 @@ pub fn target_info(
     framework_version: &str,
     windows: Vec<incular_devtools_protocol::WindowSummary>,
 ) -> TargetInfo {
-    TargetInfo {
-        protocol_version: PROTOCOL_VERSION,
-        framework_version: framework_version.to_owned(),
-        pid: std::process::id(),
-        executable: std::env::current_exe()
+    #[cfg(not(target_arch = "wasm32"))]
+    let (pid, executable, platform) = (
+        std::process::id(),
+        std::env::current_exe()
             .ok()
             .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default(),
-        platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+    );
+    #[cfg(target_arch = "wasm32")]
+    let (pid, executable, platform) = relay::target_identity();
+    TargetInfo {
+        protocol_version: PROTOCOL_VERSION,
+        framework_version: framework_version.to_owned(),
+        pid,
+        executable,
+        platform,
         windows,
     }
 }

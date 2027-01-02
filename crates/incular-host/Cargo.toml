@@ -36,6 +36,9 @@ incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-wgpu = { workspace = true }
 incular-widgets = { workspace = true, optional = true }
+incular-devtools = { workspace = true, optional = true }
+incular-devtools-protocol = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = { workspace = true }
@@ -51,12 +54,8 @@ objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "N
 objc2-user-notifications = { workspace = true, features = ["UNNotificationSettings", "UNNotificationSound"], optional = true }
 tracing = { workspace = true, optional = true }
 
-# The agent listens on a socket, which a browser page can't.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 base64 = { workspace = true, optional = true }
-incular-devtools = { workspace = true, optional = true }
-incular-devtools-protocol = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-graphics = { workspace = true }

@@ -621,3 +621,27 @@ fn frame_records_without_a_draw_breakdown_decode_as_zero() {
     assert_eq!(older.draw_breakdown, DrawBreakdownWire::default());
     assert!(older.draw_sources.is_empty());
 }
+
+#[test]
+fn relay_envelope_preserves_text_and_rejects_invalid_frames() {
+    use relay::{Frame, Kind};
+    let body = "{\"private\":\"a💻\\n\"}";
+    let bytes = Frame::encode(Kind::Text, 7, body);
+    let frame = Frame::decode(&bytes, body.len()).unwrap();
+    assert_eq!((frame.kind, frame.client, frame.text), (Kind::Text, 7, body));
+    assert!(Frame::decode(&bytes, body.len() - 1).is_none());
+    for bad in [
+        vec![],
+        vec![2, 0, 0, 0],
+        Frame::encode(Kind::Text, 0, body),
+        Frame::encode(Kind::Open, 7, body),
+        Frame::encode(Kind::Close, 7, body),
+        vec![2, 0, 0, 0, 7, 0xff],
+        vec![4, 0, 0, 0, 7],
+    ] {
+        assert!(Frame::decode(&bad, 1024).is_none());
+    }
+    for kind in [Kind::Open, Kind::Close] {
+        assert_eq!(Frame::decode(&Frame::encode(kind, 1, ""), 0).unwrap().kind, kind);
+    }
+}

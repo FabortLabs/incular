@@ -6,6 +6,7 @@
 
 pub mod bindgen;
 pub mod browser;
+mod devtools;
 pub mod page;
 pub mod server;
 pub mod watch;
@@ -332,9 +333,27 @@ pub fn run(
     profile: Profile,
     features: Option<&[String]>,
     serve: &ServeArgs,
+    devtools: bool,
 ) -> Result<()> {
+    let configured;
+    let features = if devtools {
+        if profile != Profile::Debug {
+            bail!("--devtools requires a debug web build");
+        }
+        let mut selected = features
+            .map(<[String]>::to_vec)
+            .unwrap_or_else(|| project.web_features());
+        let feature = project.automation_feature()?;
+        if !selected.contains(&feature) {
+            selected.push(feature);
+        }
+        configured = selected;
+        Some(configured.as_slice())
+    } else {
+        features
+    };
     let site = site(project, build(project, profile, features, Purpose::Serve)?);
-    start(project, site, serve, false)?.wait();
+    start(project, site, serve, false, devtools)?.wait();
     Ok(())
 }
 
@@ -349,7 +368,7 @@ pub fn hot_run(
     let mut watch = Watch::new(inputs(&project));
     let built = build(&project, Profile::Debug, features, Purpose::Serve)?;
     watch.set(inputs(&project), false);
-    let server = start(&project, site(&project, built), serve, true)?;
+    let server = start(&project, site(&project, built), serve, true, false)?;
     eprintln!("Save a file to build again and reload the page");
     loop {
         watch.wait();
@@ -426,7 +445,13 @@ fn site(project: &Project, dir: PathBuf) -> Site {
     }
 }
 
-fn start(project: &Project, site: Site, serve: &ServeArgs, reload: bool) -> Result<Server> {
+fn start(
+    project: &Project,
+    site: Site,
+    serve: &ServeArgs,
+    reload: bool,
+    devtools: bool,
+) -> Result<Server> {
     let options = Options {
         reload,
         hold: None,
@@ -437,7 +462,11 @@ fn start(project: &Project, site: Site, serve: &ServeArgs, reload: bool) -> Resu
             }
         }),
     };
-    let server = Server::start(site, serve.port, options)?;
+    let server = if devtools {
+        Server::start_with_devtools(site, serve.port, options, project.config.name.clone())?
+    } else {
+        Server::start(site, serve.port, options)?
+    };
     let url = server.url();
     eprintln!("Serving {} at {url} (Ctrl-C to stop)", project.config.name);
     if !serve.no_open {

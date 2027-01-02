@@ -24,6 +24,7 @@ cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
 cargo incular run web               # serve the app here, open the browser, show the page's log
+cargo incular run web --devtools    # debug-only, attach the local DevTools UI
 cargo incular hot-run web           # the same, and build and reload the page on every save
 cargo incular build web --dist      # a site for any static web server
 cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them

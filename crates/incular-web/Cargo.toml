@@ -125,6 +125,8 @@ web-sys = { workspace = true, features = [
 # Disable it to ship only the fonts the application registers itself.
 default = ["default-font"]
 default-font = ["incular-assets/inter"]
+# Browser DevTools is debug-only and connects only to the local CLI relay.
+devtools = ["incular-desktop/devtools"]
 # Plays videos and sounds in `<video>` elements.
 media = [
     "dep:incular-wgpu",

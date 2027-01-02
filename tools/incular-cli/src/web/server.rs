@@ -2,7 +2,9 @@
 //! site to this computer only, adds `client.js` to its pages, and hands on
 //! what that script reports: the page's console and errors.
 
+use super::devtools::{BootstrapAccess, Relay};
 use anyhow::{Context, Result};
+use incular_devtools_protocol::relay::BOOTSTRAP_PATH;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
@@ -60,6 +62,7 @@ pub struct Server {
     state: Arc<State>,
     port: u16,
     accepting: Vec<JoinHandle<()>>,
+    _relay: Option<Relay>,
 }
 
 struct State {
@@ -70,18 +73,45 @@ struct State {
     /// Counts the builds published.
     build: AtomicU32,
     options: Options,
+    bootstrap: Option<BootstrapAccess>,
 }
 
 impl Server {
     /// Serves `site` on `port`, or without one on [`DEFAULT_PORT`] or the next
     /// free port.
     pub fn start(site: Site, port: Option<u16>, options: Options) -> Result<Self> {
+        Self::start_inner(site, port, options, None)
+    }
+
+    pub(super) fn start_with_devtools(
+        site: Site,
+        port: Option<u16>,
+        options: Options,
+        app_name: String,
+    ) -> Result<Self> {
+        Self::start_inner(site, port, options, Some(app_name))
+    }
+
+    fn start_inner(
+        site: Site,
+        port: Option<u16>,
+        options: Options,
+        devtools: Option<String>,
+    ) -> Result<Self> {
         let (port, listeners) = match port {
             Some(port) => listen(port).with_context(|| format!("cannot serve on port {port}"))?,
             None => (DEFAULT_PORT..DEFAULT_PORT + 20)
                 .find_map(|port| listen(port).ok())
                 .map_or_else(|| listen(0), Ok)
                 .context("cannot serve on any port")?,
+        };
+        let (relay, bootstrap) = match devtools {
+            Some(name) => {
+                let (relay, bootstrap) = Relay::start(format!("http://localhost:{port}"), name)
+                    .context("cannot start local DevTools relay")?;
+                (Some(relay), Some(bootstrap))
+            }
+            None => (None, None),
         };
         let state = Arc::new(State {
             site: RwLock::new(site),
@@ -90,6 +120,7 @@ impl Server {
                 .map_or(0, |since| since.as_millis()),
             build: AtomicU32::new(1),
             options,
+            bootstrap,
         });
         let accepting = listeners
             .into_iter()
@@ -109,6 +140,7 @@ impl Server {
             state,
             port,
             accepting,
+            _relay: relay,
         })
     }
 
@@ -159,6 +191,8 @@ struct Request {
     range: Option<String>,
     /// Sent by a page of another address.
     foreign: bool,
+    origin: Option<String>,
+    host: Option<String>,
     body: Vec<u8>,
 }
 
@@ -226,6 +260,20 @@ impl State {
 
     fn answer(&self, request: &Request) -> Response {
         let own = request.path.strip_prefix("/.incular/");
+        if request.path == BOOTSTRAP_PATH {
+            // Unlike the ordinary log handler, a credential response requires
+            // the *exact* Origin and Host. Missing Origin is not same-origin.
+            if request.method == "POST"
+                && request.body.is_empty()
+                && let Some(json) = self
+                    .bootstrap
+                    .as_ref()
+                    .and_then(|b| b.json(request.origin.as_deref(), request.host.as_deref()))
+            {
+                return Response::new("200 OK", "application/json; charset=utf-8", json);
+            }
+            return Response::text("403 Forbidden", "DevTools unavailable");
+        }
         match (request.method.as_str(), own) {
             ("GET" | "HEAD", None) => self.file(request),
             ("GET", Some("client.js")) => {
@@ -295,7 +343,23 @@ impl State {
                     .extension()
                     .is_some_and(|extension| extension == "html") =>
             {
-                Response::new("200 OK", media_type(&file), with_client(&body))
+                let mut page = with_client(&body);
+                let enabled = self
+                    .bootstrap
+                    .as_ref()
+                    .is_some_and(BootstrapAccess::enabled);
+                if enabled {
+                    page = page.replacen(
+                        CLIENT_TAG,
+                        &format!(r#"<meta id="incular-devtools" name="incular-devtools" content="enabled">{CLIENT_TAG}"#),
+                        1,
+                    );
+                }
+                let mut response = Response::new("200 OK", media_type(&file), page);
+                if enabled {
+                    response.headers = "Content-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n".into();
+                }
+                response
             }
             Ok(body) => part(body, media_type(&file), request.range.as_deref()),
             Err(_) => Response::text("404 Not Found", "Not found"),
@@ -353,6 +417,8 @@ impl Request {
             foreign: header("origin").is_some_and(|origin| {
                 origin.split_once("://").map(|(_, host)| host) != header("host")
             }),
+            origin: header("origin").map(str::to_owned),
+            host: header("host").map(str::to_owned),
             body,
         }))
     }

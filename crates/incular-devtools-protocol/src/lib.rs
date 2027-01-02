@@ -1,7 +1,7 @@
 //! Typed, versioned wire protocol between a running Incular application (the
 //! *target*) and Incular DevTools.
 //!
-//! This crate intentionally depends only on `serde`: it must stay usable by
+//! The default wire protocol intentionally depends only on `serde`: it must stay usable by
 //! the standalone DevTools UI, the in-target agent, and offline tooling
 //! without pulling in the framework runtime or renderer.
 
@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod automation;
 pub mod http_activity;
+#[cfg(all(feature = "local-discovery", not(target_arch = "wasm32")))]
+pub mod local_discovery;
+pub mod relay;
 
 /// Oldest wire protocol that remains compatible with this implementation.
 /// Protocol 2 only adds typed property-edit requests, so protocol 1 clients

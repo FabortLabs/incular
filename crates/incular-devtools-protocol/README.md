@@ -11,7 +11,10 @@
 Typed, versioned wire protocol between a running Incular application (the
 *target*) and Incular DevTools. Depends only on `serde` so the standalone
 DevTools UI, the in-target agent, and offline tooling can share it without
-pulling in the framework runtime or renderer.
+pulling in the framework runtime or renderer. Native tools can opt into
+`local-discovery` for atomic per-user session leases; this does not add any
+filesystem dependency to ordinary protocol or WebAssembly builds. The browser
+relay envelope preserves the original versioned JSON text frames.
 
 Diagnostic constraints encode an unbounded maximum as JSON `null` and decode
 it back to positive infinity. Finite bounds keep their numeric representation.

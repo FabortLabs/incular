@@ -1,25 +1,31 @@
 //! Authenticated app-local automation. Never synthesizes global OS input.
+#[cfg(not(target_arch = "wasm32"))]
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(not(target_arch = "wasm32"))]
 use incular_core::Offset;
 use incular_devtools::{AgentHandle, commands::CommandCompletion};
 use incular_devtools_protocol::{DevWindowId, ErrorCode, ResponsePayload, automation::*};
 use incular_platform::WindowId;
-use incular_runtime::{Application, Screenshot, SemanticsHandle, Simulation, SimulationError};
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use incular_runtime::{Application, SemanticsHandle, SimulationError};
+#[cfg(not(target_arch = "wasm32"))]
+use incular_runtime::{Screenshot, Simulation};
+use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Default)]
 pub(crate) struct AutomationState {
     semantics: HashMap<WindowId, SemanticsHandle>,
+    #[cfg(not(target_arch = "wasm32"))]
     busy: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct BusyGuard(Arc<AtomicBool>);
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for BusyGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -65,6 +71,7 @@ impl AutomationState {
         let Some(diag) = application.window_diagnostics(window).filter(|d| d.visible) else {
             return finish(completion, failure(AutomationFailure::WindowUnavailable));
         };
+        #[cfg(not(target_arch = "wasm32"))]
         if self.busy.load(Ordering::Acquire) {
             return finish(completion, failure(AutomationFailure::Busy));
         }
@@ -114,45 +121,54 @@ impl AutomationState {
             }
             return finish(completion, AutomationResponse::Screen { screen });
         }
-        let sim = application
-            .simulation()
-            .for_window(window)
-            .with_automation_timeout(std::time::Duration::from_secs(12));
-        // No Simulation call blocks the UI event loop. A disconnected
-        // session cannot route a result to a new peer.
-        self.busy.store(true, Ordering::Release);
-        let guard = BusyGuard(self.busy.clone());
-        let handle = application.tokio_handle();
-        let worker = handle.spawn_blocking(move || {
-            let result = if completion.is_abandoned() {
-                Err(SimulationError::Disconnected)
-            } else {
-                let result = execute(&sim, request.action);
-                // A recovered panic may allow the normal input sequence to
-                // finish (including pointer release), but the command still
-                // needs to report a new failure to its caller.
-                sim.automation_panic().map_or(result, Err)
-            };
-            (completion, result)
-        });
-        handle.spawn(async move {
-            if let Ok((completion, result)) = worker.await
-                && !completion.is_abandoned()
-            {
-                let response = match result {
-                    Ok(Some((shot, side))) => screenshot(shot, side).await,
-                    Ok(None) => AutomationResponse::Done,
-                    Err(err) => failure(map_error(err)),
+        // Interactive Simulation still waits synchronously for UI turns.
+        // A browser has one UI thread; B6 will provide the async path. Keep
+        // read-only Screen and Errors available without ever blocking it.
+        #[cfg(target_arch = "wasm32")]
+        completion.complete(Err(ErrorCode::Unsupported));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let sim = application
+                .simulation()
+                .for_window(window)
+                .with_automation_timeout(std::time::Duration::from_secs(12));
+            // No Simulation call blocks the UI event loop. A disconnected
+            // session cannot route a result to a new peer.
+            self.busy.store(true, Ordering::Release);
+            let guard = BusyGuard(self.busy.clone());
+            let handle = application.tokio_handle();
+            let worker = handle.spawn_blocking(move || {
+                let result = if completion.is_abandoned() {
+                    Err(SimulationError::Disconnected)
+                } else {
+                    let result = execute(&sim, request.action);
+                    // A recovered panic may allow the normal input sequence to
+                    // finish (including pointer release), but the command still
+                    // needs to report a new failure to its caller.
+                    sim.automation_panic().map_or(result, Err)
                 };
-                // Publish idle before publishing the result: the next serial
-                // request must not race the old action's guard destructor.
-                drop(guard);
-                finish(completion, response);
-            }
-        });
+                (completion, result)
+            });
+            handle.spawn(async move {
+                if let Ok((completion, result)) = worker.await
+                    && !completion.is_abandoned()
+                {
+                    let response = match result {
+                        Ok(Some((shot, side))) => screenshot(shot, side).await,
+                        Ok(None) => AutomationResponse::Done,
+                        Err(err) => failure(map_error(err)),
+                    };
+                    // Publish idle before publishing the result: the next serial
+                    // request must not race the old action's guard destructor.
+                    drop(guard);
+                    finish(completion, response);
+                }
+            });
+        }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn execute(
     sim: &Simulation,
     action: AutomationAction,
@@ -219,6 +235,7 @@ fn map_error(error: SimulationError) -> AutomationFailure {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn screenshot(shot: Screenshot, max_side: u32) -> AutomationResponse {
     let (source_width, source_height) = (shot.width(), shot.height());
     if source_width == 0

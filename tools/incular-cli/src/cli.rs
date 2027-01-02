@@ -344,6 +344,9 @@ pub struct RunArgs {
     pub wait: u64,
     #[command(flatten)]
     pub serve: ServeArgs,
+    /// Web: enable an authenticated local DevTools target (debug only).
+    #[arg(long, conflicts_with = "screenshot")]
+    pub devtools: bool,
     /// Desktop: arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,

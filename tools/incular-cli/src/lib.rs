@@ -193,6 +193,9 @@ fn run_app(args: &RunArgs) -> Result<()> {
     if args.serve.is_set() && (args.platform != Platform::Web || args.screenshot.is_some()) {
         bail!("--port and --no-open are for `run web` without --screenshot");
     }
+    if args.devtools && args.platform != Platform::Web {
+        bail!("--devtools is for `run web`; desktop uses its app arguments");
+    }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
     }
@@ -240,7 +243,9 @@ fn run_app(args: &RunArgs) -> Result<()> {
             Attach::Screenshot { path, wait } => {
                 web::screenshot(&project, profile, features, &path, wait)
             }
-            Attach::Logs | Attach::Detach => web::run(&project, profile, features, &args.serve),
+            Attach::Logs | Attach::Detach => {
+                web::run(&project, profile, features, &args.serve, args.devtools)
+            }
         },
     }
 }
