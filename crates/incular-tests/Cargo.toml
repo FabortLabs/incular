@@ -52,6 +52,7 @@ ignored = [
     "incular-audio",
     "incular-biometrics",
     "incular-sensors",
+    "incular-gamepad",
     "incular-bluetooth",
     "incular-camera",
     "incular-codec",
@@ -178,6 +179,7 @@ incular-assets = { workspace = true }
 incular-audio = { workspace = true }
 incular-biometrics = { workspace = true }
 incular-sensors = { workspace = true }
+incular-gamepad = { workspace = true }
 incular-bluetooth = { workspace = true }
 incular-camera = { workspace = true }
 incular-codec = { workspace = true }

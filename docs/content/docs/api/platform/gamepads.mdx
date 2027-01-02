@@ -1,0 +1,74 @@
+---
+title: Game controllers
+description: Read standard gamepads with a shared frame subscription.
+---
+
+Enable the optional Cargo feature "gamepads" on incular. The subscription
+belongs on the UI thread. Keep its guard in mounted state, not in a builder
+that creates a new subscription every frame.
+
+```rust
+use incular::gamepads::{self, Axis, Button, Event};
+
+let subscription = gamepads::subscribe(|frame| match frame {
+    Ok(frame) => {
+        for pad in &frame.pads {
+            let x = pad.axis(Axis::LeftX);
+            let y = pad.axis(Axis::LeftY);
+            // Move only using reported axes; None means unavailable.
+            if let (Some(x), Some(y)) = (x, y) {
+                // Update the player's position using x and y.
+                let _ = (x, y);
+            }
+        }
+        for event in &frame.events {
+            if let Event::Pressed(id, Button::South) = event {
+                // Start a jump once, rather than on every held frame.
+                let _ = id;
+            }
+        }
+    }
+    Err(error) => eprintln!("Gamepads: {error}"),
+});
+// Store subscription while the screen needs controller input.
+```
+
+All subscriptions share one native sample per frame. A hidden application
+does not poll; after resume a held button becomes baseline state rather
+than another press. Dropping the last subscription stops the ticker and
+releases the input source. A frame lists connected controllers, changes in
+connection and observed button edges. A PadId is session-local. A device
+which disconnects and reconnects entirely between samples may not be
+distinguishable if the host reused its identity.
+
+The standard mapping uses positions instead of letters printed on hardware:
+South, East, West, North; shoulders, triggers, Select/Start, stick presses,
+D-pad directions, Home. Axes are in [-1, 1], with positive right and down.
+Button values lie in [0, 1]. Missing/unknown controls are None. The app may
+choose a deadzone. Transitions entirely between sampled frames can be missed;
+there is no unbounded event queue. The first observation is a baseline.
+
+| Platform | Native source |
+| --- | --- |
+| Android | Activity-local Android gamepad KeyEvent and joystick MotionEvent through a temporary delegating Window.Callback, restored on release. Source must advertise gamepad; Android only reports values when input occurs. Unknown buttons/axes are None; existing key dispatch remains separate. Replacing the window callback while the subscription owns it can return Unsupported rather than overwrite another component. |
+| iOS, macOS | GameController extended profile; optional controls are queried only where available. |
+| Windows | Windows.Gaming.Input Gamepad; guide button may be reserved by the OS. |
+| Linux | System-installed SDL2 (at least 2.0.14), mapped GameController API. No SDL binary is bundled. Unsupported if the library is absent, Busy if another SDL subsystem is running in the app. |
+| Web | Browser Gamepad API, mapping "standard"; the browser may require physical controller interaction before exposing pads. Nonstandard profiles are counted but not guessed. |
+
+An empty successful frame means no enumerable mapped controllers, not an
+unsupported host. Unsupported and Busy are typed errors and pause the ticker
+until a later visibility epoch or a new subscription. The API does not collect
+input from hidden apps, record a history, or request access to unrelated input
+devices. Linux uses SDL2 under its zlib license at runtime only. The optional
+feature adds no polling, native library load or controller crate to an app
+which does not enable it.
+
+Use incular_gamepad::fake::FakeGamepads in tests with the application's frame
+scheduler. The fake exercises the same connection and edge detector.
+
+Platform references: [W3C Gamepad](https://www.w3.org/TR/gamepad/),
+[Android controller actions](https://developer.android.com/games/sdk/game-controller/controller-input),
+[Apple extended gamepad](https://developer.apple.com/documentation/gamecontroller/gcextendedgamepad),
+[Windows gamepad](https://learn.microsoft.com/en-us/windows/uwp/gaming/gamepad-and-vibration),
+[SDL2 GameController](https://wiki.libsdl.org/SDL2/CategoryGameController).

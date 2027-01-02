@@ -291,6 +291,7 @@
         "incular-audio",
         "incular-biometrics",
         "incular-sensors",
+        "incular-gamepad",
         "incular-bluetooth",
         "incular-camera",
         "incular-codec",
@@ -394,6 +395,20 @@
       ],
       "path": "crates/incular-audio",
       "evidence": "crates/incular-audio/README.md"
+    },
+    {
+      "name": "incular-gamepad",
+      "default_api_class": "application",
+      "owner": "Standard game controller snapshots, button edges, and foreground subscription lifetime.",
+      "support": "Android mapped input devices, Apple extended GameController profiles, Windows Gaming.Input, Linux with runtime SDL2, and browser standard gamepads. Unsupported otherwise.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-animation",
+        "incular-core",
+        "incular-platform"
+      ],
+      "path": "crates/incular-gamepad",
+      "evidence": "crates/incular-gamepad/README.md"
     },
     {
       "name": "incular-sensors",

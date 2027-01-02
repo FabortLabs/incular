@@ -23,6 +23,7 @@
     "app-icon",
     "web-auth",
     "sensors",
+    "gamepads",
     "notifications",
     "background",
     "camera",

@@ -84,6 +84,7 @@ plans and audits are input, not authority.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
 - `incular-audio`: Microphones, and sound that the app makes as it plays.
+- `incular-gamepad`: Standard game controller snapshots, button edges, and foreground subscription lifetime.
 - `incular-sensors`: Motion, heading, ambient pressure and step streams with hardware availability and app visibility.
 - `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.

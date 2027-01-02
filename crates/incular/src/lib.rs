@@ -71,6 +71,10 @@ pub use incular_audio as audio;
 #[doc(inline)]
 pub use incular_sensors as sensors;
 
+/// Foreground standard game controllers.
+#[cfg(feature = "gamepads")]
+pub use incular_gamepad as gamepads;
+
 /// The device's cameras: a preview, photos, and frames to look at.
 #[cfg(feature = "camera")]
 #[doc(inline)]

@@ -49,6 +49,8 @@ mod incular_desktop;
 mod incular_devtools;
 #[path = "../../incular-devtools-protocol/tests/mod.rs"]
 mod incular_devtools_protocol;
+#[path = "../../incular-gamepad/tests/mod.rs"]
+mod incular_gamepad;
 #[path = "../../incular-gestures/tests/mod.rs"]
 mod incular_gestures;
 #[path = "../../incular-host/tests/mod.rs"]

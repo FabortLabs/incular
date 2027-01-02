@@ -120,6 +120,8 @@ markdown = ["dep:incular-markdown", "dep:incular-platform"]
 # `location` permission under [permissions] in Incular.toml.
 location = ["dep:incular-platform", "dep:incular-location", "permission-location"]
 sensors = ["dep:incular-platform", "dep:incular-sensors"]
+# Standard game controller state and button edges; no native source until subscribed.
+gamepads = ["dep:incular-gamepad"]
 # Shows video frames that an app makes itself (`incular::video`).
 video = ["dep:incular-video"]
 # The device's microphones, and sound that the app makes as it plays
@@ -168,6 +170,7 @@ incular-animation = { workspace = true }
 incular-assets = { workspace = true }
 incular-biometrics = { workspace = true, optional = true }
 incular-sensors = { workspace = true, optional = true }
+incular-gamepad = { workspace = true, optional = true }
 incular-bluetooth = { workspace = true, optional = true }
 incular-location = { workspace = true, optional = true }
 incular-image = { workspace = true }
