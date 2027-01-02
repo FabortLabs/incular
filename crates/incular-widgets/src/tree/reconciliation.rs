@@ -6158,7 +6158,10 @@ impl WidgetTree {
     /// cannot leave half-mounted elements or compositor layers behind.
     /// The nearest ancestor `Directionality` value at `parent`, if any. A
     /// parent's stored context already includes the scope it provides itself.
-    fn ambient_text_direction(&self, parent: Option<ElementId>) -> Option<TextDirection> {
+    pub(super) fn ambient_text_direction(
+        &self,
+        parent: Option<ElementId>,
+    ) -> Option<TextDirection> {
         match parent.and_then(|id| self.elements.get(id.0)) {
             Some(element) => element.render_context.read::<TextDirection>(),
             None => self.dependency_root.read::<TextDirection>(),

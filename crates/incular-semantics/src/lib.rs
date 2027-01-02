@@ -23,6 +23,7 @@ mod evaluation;
 mod label_builder;
 mod role_checks;
 mod sort_key;
+mod text_runs;
 mod visibility;
 pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
@@ -46,6 +47,10 @@ pub use label_builder::SemanticsLabelBuilder;
 pub use role_checks::{SemanticRoleIssue, SemanticRoleIssueKind};
 pub use sort_key::{
     CustomSemanticsSortKey, IncompatibleSemanticsSortKeyTypes, SemanticsSortKeyRef,
+};
+pub use text_runs::{
+    MAX_TEXT_RUN_CHARACTERS, SemanticCharacter, SemanticText, SemanticTextLine, SemanticTextLines,
+    SemanticTextRun, SemanticTextSource,
 };
 pub use visibility::{InvisibleSemanticsNode, InvisibleSemanticsNodes};
 

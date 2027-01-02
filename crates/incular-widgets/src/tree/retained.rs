@@ -835,7 +835,7 @@ impl WidgetTree {
         let viewport_in_view = measured_host.map_or(viewport, |(_, size, world)| {
             world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size))
         });
-        let text_direction = self.environment.text_direction;
+        let text_direction = self.text_direction_at(scope);
         let Some(popup_render) = self.render_id(popup) else {
             return Ok(());
         };
@@ -1783,7 +1783,7 @@ impl WidgetTree {
     )> {
         self.transient_portal_entries()
             .into_iter()
-            .filter_map(|(id, marker, parent, _stack, anchor, popup)| {
+            .filter_map(|(id, marker, parent, stack, anchor, popup)| {
                 if marker.suspended_outside_viewport() {
                     return None;
                 }
@@ -1808,7 +1808,7 @@ impl WidgetTree {
                                 self.root_layout_size().unwrap_or(Size::ZERO),
                             ),
                             role: marker.role,
-                            text_direction: self.environment.text_direction,
+                            text_direction: self.text_direction_at(stack),
                             placement: marker.placement,
                         }),
                     });
@@ -1820,7 +1820,7 @@ impl WidgetTree {
                     anchor_rect,
                     desired_size: placement.desired_size,
                     placement: marker.placement,
-                    text_direction: self.environment.text_direction,
+                    text_direction: self.text_direction_at(stack),
                     placement_result: placement.result,
                     content_rect,
                 };

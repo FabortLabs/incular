@@ -22,6 +22,7 @@ pub(super) mod child_configurations;
 mod graft;
 pub(super) mod paragraph;
 pub(super) mod table;
+mod text_runs;
 mod traversal;
 mod viewport;
 use absorb::AbsorbScratch;
