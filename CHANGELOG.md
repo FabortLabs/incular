@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Android selects a WGPU backend using public driver/device facts; Linux
+  includes WGPU OpenGL as a fallback to Vulkan. First-device/present
+  failure can switch to the next eligible backend without rebuilding the app
+  state. A bounded local startup-interruption hint can select GLES next launch.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
