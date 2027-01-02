@@ -54,13 +54,16 @@ use std::{
     },
 };
 
+mod mounted;
+pub(crate) use mounted::{MountedNavigators, NavigatorFrame};
+
 use incular_animation::{AnimationController, Tween};
 use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
     HeroControllerScope, ModalBarrier, ModalRoute, Navigator, NavigatorObserver, PageEntering,
-    PopResult, Route, RouteBarrierBuilder, RouteBarrierDetails, RouteId, RoutePresentation,
-    RouteTransition,
+    PopResult, Route, RouteAnimation, RouteBarrierBuilder, RouteBarrierDetails, RouteId,
+    RoutePresentation, RouteTransition,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
@@ -375,11 +378,7 @@ impl<'a> AttemptGuard<'a> {
 impl Drop for AttemptGuard<'_> {
     fn drop(&mut self) {
         if self.armed {
-            let outlet = self.outlet.borrow();
-            outlet.reset_signaled_tree();
-            // An unsuccessful present must not spin a redraw on the
-            // rejected revision. A new navigation can request one again.
-            outlet.note_navigation_frame_attempt(self.runtime_id);
+            self.outlet.borrow().forget_attempt(self.runtime_id);
         }
     }
 }
@@ -567,6 +566,14 @@ pub struct RouteOutlet {
     /// frame presented, the routes whose animations already started, and
     /// popped or replaced routes still presented while they animate out.
     animated: RefCell<RouteAnimations>,
+    /// Whether the widget that shows the navigator is in a page of another,
+    /// which the first composition has to know, before `parent` is set.
+    is_nested: Cell<bool>,
+    /// Whether the last composition showed every route at rest, so that only
+    /// navigation or a gesture gives the next frame something to compose.
+    composed_at_rest: Cell<bool>,
+    /// Whether a frame has committed that composition and left nothing over.
+    settled: Cell<bool>,
     /// Attached mount element, if [`Self::attach`] located the outlet root.
     /// Cleared when the mount disappears so later frames degrade to
     /// frame-plus-reconcile instead of erroring forever.
@@ -658,6 +665,9 @@ impl RouteOutlet {
             signaled: Cell::new(0),
             navigation_frame_attempt: Cell::new(navigator.revision()),
             animated: RefCell::default(),
+            is_nested: Cell::default(),
+            composed_at_rest: Cell::new(false),
+            settled: Cell::new(false),
             namespace,
             // NOTE: no separate drive counter — `revision` below advances
             // once per driven frame and serves as the drive count.
@@ -716,6 +726,7 @@ impl RouteOutlet {
                 .is_some_and(|live| !Rc::ptr_eq(&live, nested))
         });
         attached.push(Rc::downgrade(nested));
+        outlet.settled.set(false);
         Ok(())
     }
 
@@ -1406,6 +1417,8 @@ impl RouteOutlet {
     fn compose_and_record(&self) -> Widget {
         let (widget, attempt) = self.compose();
         *self.composing.borrow_mut() = Some((self.epoch.get(), attempt));
+        self.composed_at_rest.set(self.is_at_rest());
+        self.settled.set(false);
         widget
     }
 
@@ -1541,9 +1554,7 @@ impl RouteOutlet {
     /// that barrier's veil (Flutter's `ModalRoute` barrier and content
     /// entries), inside the route's transition and heroes.
     fn route_body(&self, route: &Route, is_current: bool) -> Widget {
-        let ancestor_eligibility = self
-            .live_parent()
-            .is_some()
+        let ancestor_eligibility = (self.is_nested.get() || self.live_parent().is_some())
             .then_some(is_current && matches!(route.presentation, RoutePresentation::Page { .. }));
         let RoutePresentation::Overlay { entries } = &route.presentation else {
             return route.present_with_nested_heroes(route.child.clone(), ancestor_eligibility);
@@ -1590,7 +1601,7 @@ impl RouteOutlet {
     /// a removed route pops where it was or leaves at once.
     fn drive_route_animations(
         &self,
-        tree: &WidgetTree,
+        is_mounted: &dyn Fn(&Key) -> bool,
         now: incular_core::time::Instant,
         ticker: (bool, bool),
     ) {
@@ -1627,7 +1638,12 @@ impl RouteOutlet {
             if let Some(animation) = route.transition.route_animation() {
                 let controller = animation.animation();
                 set_policy(&controller);
-                if entering && !state.deferred_batch.contains_key(&route.id) {
+                if !entering {
+                    let former = state.presented.iter().find(|former| former.id == route.id);
+                    if let Some(former) = former {
+                        continue_animation(former, animation, &controller);
+                    }
+                } else if !state.deferred_batch.contains_key(&route.id) {
                     if initial || add {
                         controller.set_value(1.0);
                     } else if controller.is_dismissed() {
@@ -1717,11 +1733,7 @@ impl RouteOutlet {
             if let Some(&replacement) = bulk_retirements.get(&old.id)
                 && live.contains(&replacement)
             {
-                let was_mounted = self
-                    .tags
-                    .borrow()
-                    .get(&old.id)
-                    .is_some_and(|key| tree.element_with_key(key).is_some());
+                let was_mounted = self.tags.borrow().get(&old.id).is_some_and(is_mounted);
                 if was_mounted {
                     state.exiting.push(Exiting {
                         route: old.clone(),
@@ -2137,6 +2149,17 @@ impl RouteOutlet {
         // prune, or restore runs — the error names the offender instead
         // of silently omitting its content.
         outlet.borrow().preflight_tree()?;
+        Self::finish_frame(outlet, runtime, &mut attempt);
+        Ok(output)
+    }
+
+    /// Commits what a successful frame built for the whole outlet tree, then
+    /// tells focus and navigation listeners.
+    fn finish_frame(
+        outlet: &Rc<RefCell<Self>>,
+        runtime: &mut Runtime,
+        attempt: &mut AttemptGuard<'_>,
+    ) {
         let mut focus_deliveries = Vec::new();
         let mut navigation_notices = Vec::new();
         #[cfg(debug_assertions)]
@@ -2185,7 +2208,6 @@ impl RouteOutlet {
             }
             outlet.borrow().flag_stale_frames(runtime);
         }
-        Ok(output)
     }
 
     /// Captures a pending transition when none is outstanding and the
@@ -2409,13 +2431,17 @@ impl RouteOutlet {
     /// restore only when it cannot displace valid focus (deferred content
     /// may have mounted or enabled through ordinary invalidation since).
     fn restore_or_retry(&mut self, runtime: &mut Runtime, transitioned: bool) {
-        let Some(route) = self.navigator.current() else {
+        let current = self.navigator.with_routes(|routes| {
+            let route = routes.next_back()?;
+            Some((route.id, self.navigator.route_focus_preference(route)))
+        });
+        let Some((id, preference)) = current else {
             return;
         };
-        if self.navigator.route_focus_preference(&route) == Some(false) {
+        if preference == Some(false) {
             if transitioned
-                && self.presented == Some(route.id)
-                && let Some(saved) = self.neutral_focus_returns.remove(&route.id)
+                && self.presented == Some(id)
+                && let Some(saved) = self.neutral_focus_returns.remove(&id)
             {
                 self.focus.restore_capture_if_vacant(
                     runtime,
@@ -2426,7 +2452,6 @@ impl RouteOutlet {
             }
             return;
         }
-        let id = route.id;
         if transitioned {
             if self.presented != Some(id) {
                 // A focus listener navigated after commitment. The new
@@ -2434,7 +2459,8 @@ impl RouteOutlet {
                 return;
             }
             self.focus.restore_saved(runtime, &self.navigator, id);
-            if self.navigator.route_requests_focus(&route)
+            let current = self.navigator.current();
+            if current.is_some_and(|route| self.navigator.route_requests_focus(&route))
                 && runtime.focused_element().is_none()
                 && !self.focus.has_saved_target(id)
                 && let Some(element) = self.scope_focus_target(runtime, id)
@@ -2505,6 +2531,14 @@ impl RouteOutlet {
         }
     }
 
+    /// Forgets what a failed present noted for the runtime.
+    fn forget_attempt(&self, runtime_id: u64) {
+        self.reset_signaled_tree();
+        // An unsuccessful present must not spin a redraw on the rejected
+        // revision. A new navigation can request one again.
+        self.note_navigation_frame_attempt(runtime_id);
+    }
+
     /// Clears schedule memos across the tree. A failed present consumes
     /// nothing, so its suppression must not survive: the next success
     /// re-evaluates outstanding work from scratch.
@@ -2524,6 +2558,12 @@ impl RouteOutlet {
         let transitioned = self.commit_transition(runtime);
         self.prune_removed();
         self.ensure_bindings();
+        self.follow_focus(runtime, transitioned);
+    }
+
+    /// Gives the active route its focus, unless only the order of the routes
+    /// changed.
+    fn follow_focus(&mut self, runtime: &mut Runtime, transitioned: bool) {
         if !self.focus_neutral_reorder.is_some_and(|(revision, _)| {
             revision == self.navigator.revision()
                 && self
@@ -2578,6 +2618,13 @@ impl RouteOutlet {
         }
     }
 
+    fn advance_attempt(&self) {
+        self.settled.set(false);
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+        let revision = self.revision.get().checked_add(1);
+        self.revision.set(revision.expect("revision exhausted"));
+    }
+
     /// Bumps this outlet and every nested outlet, then captures pending
     /// transitions top-down. One call drives the whole outlet tree, so a
     /// single frame presents nested navigation without rendering the
@@ -2588,20 +2635,15 @@ impl RouteOutlet {
         self.route_allocation_claims
             .extend(self.navigator.route_allocation_claims());
 
-        self.epoch.set(self.epoch.get().wrapping_add(1));
+        self.advance_attempt();
         let ticker = self
             .mount
             .get()
             .filter(|&element| runtime.tree().element_exists(element))
             .map(|element| runtime.tree().owner_ticker_policy(element))
             .unwrap_or((false, false));
-        self.drive_route_animations(runtime.tree(), now, ticker);
-        self.revision.set(
-            self.revision
-                .get()
-                .checked_add(1)
-                .expect("revision exhausted"),
-        );
+        let tree = runtime.tree();
+        self.drive_route_animations(&|key| tree.element_with_key(key).is_some(), now, ticker);
         self.capture_focus_neutral_reorder(runtime);
         self.focus_neutral_activation = self.navigator.current().and_then(|route| {
             if self.navigator.route_focus_preference(&route) != Some(false) {
@@ -2644,8 +2686,11 @@ impl RouteOutlet {
                 disposed_routes,
             );
         }
+        // A settled outlet only has to follow what changes without navigation:
+        // where the focus can go, and whether Back has something to do.
+        let is_settled = self.is_settled();
         #[cfg(debug_assertions)]
-        {
+        if !is_settled {
             let active = self.navigator.route_allocation_claims();
             if !active.is_empty() || !self.route_allocation_claims.is_empty() {
                 let animated = self.animated.borrow();
@@ -2667,7 +2712,12 @@ impl RouteOutlet {
                 self.route_allocation_claims.extend(active);
             }
         }
-        self.reconcile_presented(runtime);
+        if is_settled {
+            self.follow_focus(runtime, false);
+        } else {
+            self.reconcile_presented(runtime);
+            self.note_settled();
+        }
         if let Some(notice) = self.navigation_notice(runtime) {
             notices.push(notice);
         }
@@ -2792,6 +2842,24 @@ fn overlay_has_barrier(presentation: &RoutePresentation) -> bool {
         RoutePresentation::Overlay { entries }
             if entries.iter().any(|entry| entry.barrier.is_some())
     )
+}
+
+/// Lets the animation that a pages update gave a kept route go on where the
+/// route's former one was. A new animation starts at the beginning, which
+/// would hide the page.
+fn continue_animation(
+    former: &Route,
+    animation: &RouteAnimation,
+    controller: &AnimationController,
+) {
+    let former = former.transition.animation();
+    if former.as_ref() == Some(controller) {
+        return;
+    }
+    controller.set_value(former.as_ref().map_or(1.0, AnimationController::value));
+    if let Some(former) = former.filter(AnimationController::is_animating) {
+        animation.start_transition(former.is_forward_or_completed());
+    }
 }
 
 /// Drops exiting routes whose transition has finished by `now`, the frame

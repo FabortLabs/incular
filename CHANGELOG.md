@@ -5,6 +5,19 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `AppRouter::shell` puts tabs around the pages. Each keeps its pages and their
+  state while another one shows, and after a restart.
+- `AppRouter` shows its pages with a `Navigator`: they move in and out as on
+  Android and iOS, or as `transition(|from, to| ..)` says, follow the predictive
+  Back gesture, and keep the dialogs they open and share heroes.
+  `push_for_result` opens a page for a value, which `pop_with` gives back.
+- `RouteTransition::fade`, `slide_from_end` and `platform_default`, without a
+  design system.
+- A `Navigator` is a widget: put `navigator.clone()` in the tree to show its
+  pages with their transitions, dialogs, heroes and focus. Before, only an
+  embedder that drove a `RouteOutlet` by hand could present one.
+- A page that stays during `Navigator::set_pages` keeps the progress of its
+  transition. With a transition it became invisible.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

@@ -335,6 +335,13 @@ impl WidgetTree {
         self.dependency_root.install_dirty_notifier(notify);
     }
 
+    /// Gives every builder of this tree a service of its host, which
+    /// `BuildContext::find_shared` finds.
+    #[doc(hidden)]
+    pub fn install_host_service<T: std::any::Any>(&self, service: T) {
+        self.dependency_root.insert(service);
+    }
+
     /// Installs what `incular_core::active_build` reports for the
     /// builds of this retained root.
     #[doc(hidden)]

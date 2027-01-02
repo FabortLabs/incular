@@ -7,6 +7,7 @@ mod general_dialog;
 mod hero_controller;
 mod local_history;
 mod navigator;
+mod navigator_widget;
 mod overlay_lookup;
 mod page_transitions;
 mod pop_error;
@@ -44,6 +45,8 @@ pub use navigator::{
     UserGestureEvent, UserGestureObserver,
 };
 #[doc(hidden)]
+pub use navigator_widget::NavigatorHost;
+#[doc(hidden)]
 pub use page_transitions::fade_upwards;
 pub use pop_error::NavigatorPopResultError;
 pub use presentation::{
@@ -73,6 +76,6 @@ pub use transition_delegate::{
 pub use route_lifecycle::{RouteLifecycle, RoutePresentationCompletion};
 pub use route_restoration_id::RouteRestorationId;
 pub use route_result::RouteResult;
-pub use typed_routes::{AppRouter, RouteError, RouteParam, Routes};
+pub use typed_routes::{AppRouter, RouteError, RouteParam, RouterTabs, Routes};
 #[doc(hidden)]
 pub use typed_routes::{RouteReader, RouteWriter};

@@ -1,12 +1,16 @@
 //! Routes as an enum: paths are read into it, printed from it, and checked
 //! when the app is compiled.
 
+mod pages;
 mod path;
 mod router;
+mod shell;
 
 pub use path::{RouteReader, RouteWriter};
 pub use router::AppRouter;
+pub use shell::RouterTabs;
 
+use incular_core::{FlutterError, FlutterErrorDetails};
 use incular_widgets::RouteInformation;
 use path::RoutePath;
 use std::{fmt, str::FromStr};
@@ -149,3 +153,9 @@ impl fmt::Display for RouteError {
 }
 
 impl std::error::Error for RouteError {}
+
+fn report(message: String) {
+    if cfg!(debug_assertions) {
+        FlutterError::report_error(&FlutterErrorDetails::new(message).library("navigation"));
+    }
+}

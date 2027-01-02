@@ -103,7 +103,6 @@ fn main() {
 }
 
 fn page(ui: &Ui, navigator: &Navigator, overlay: &Overlay, revision: &Signal<u32>) -> Widget {
-    let current = navigator.current().expect("home route remains mounted");
     // Overlays have no observer of their own, so every change asks for a build.
     let changing = |change: Box<dyn Fn()>| {
         let revision = revision.clone();
@@ -152,7 +151,8 @@ fn page(ui: &Ui, navigator: &Navigator, overlay: &Overlay, revision: &Signal<u32
             "Routes stay mounted below the one on top.",
             ui.stack([
                 ui.flow(path),
-                current.presented_child(),
+                // Its pages move in and out here.
+                navigator.clone().into(),
                 ui.flow([
                     FilledButton::new("Push fade + slide").on_click(push).into(),
                     OutlinedButton::new("Pop / close overlay")
