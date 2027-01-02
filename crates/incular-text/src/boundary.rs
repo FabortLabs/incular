@@ -580,6 +580,30 @@ pub fn accessibility_word_cursor(text: &str, offset: usize, forward: bool) -> Op
     None
 }
 
+/// Where each visible word of `text` begins, in order: the offsets at which
+/// [`accessibility_word_cursor`] stops. A word runs to the next one's start,
+/// so the white space after it is a part of it.
+#[doc(hidden)]
+#[must_use]
+pub fn accessibility_word_starts(text: &str) -> Vec<usize> {
+    let bounds =
+        host_word_boundaries(text).unwrap_or_else(|| builtin_word_boundaries(text, 0).collect());
+    bounds
+        .windows(2)
+        .filter(|word| {
+            text.get(word[0]..word[1])
+                .is_some_and(|word| word.chars().any(|c| !is_layout_whitespace(c)))
+        })
+        .map(|word| word[0])
+        .collect()
+}
+
+/// The end of each extended grapheme cluster of `text`, in order.
+#[doc(hidden)]
+pub fn grapheme_ends(text: &str) -> impl Iterator<Item = usize> {
+    GraphemeClusterSegmenter::new().segment_str(text).skip(1)
+}
+
 /// Flutter's `TextLayoutMetrics.isWhitespace` for one character.
 #[must_use]
 pub const fn is_layout_whitespace(c: char) -> bool {

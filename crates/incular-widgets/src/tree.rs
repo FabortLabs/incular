@@ -198,6 +198,8 @@ mod widget;
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
 pub use context::building_element;
+#[cfg(debug_assertions)]
+pub use context::building_epoch;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
@@ -1700,6 +1702,9 @@ enum ScrollTickerMotion {
         move_to: Option<
             Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>,
         >,
+        /// The motion aims at an item and steers by the live offset, so a
+        /// layout may correct that offset under it.
+        steers: bool,
     },
 }
 
@@ -1811,6 +1816,7 @@ pub struct ScrollbarDragDiagnostics {
     pub thumb_top: f32,
     pub scroll_offset: f32,
 }
+#[derive(Clone)]
 struct SemanticBuild {
     element: ElementId,
     role: SemanticRole,
@@ -2342,6 +2348,9 @@ type BoxConstraintKey = [u32; 4];
 #[derive(Default)]
 struct RenderMeasurementMemo {
     intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
+    /// The smallest and largest width at any height. A table asks each of
+    /// its cells for both whenever one of them changes.
+    cell_widths: Option<[f32; 2]>,
     baseline_metrics:
         FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
     dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
@@ -2856,6 +2865,7 @@ struct TrackedElements {
     /// a leader placed elsewhere in the tree.
     followers: BTreeSet<ElementId>,
     text_fields: BTreeSet<ElementId>,
+    selectable_texts: BTreeSet<ElementId>,
     /// Elements whose render object owns scroll state (overlay scrollbars).
     scroll_views: BTreeSet<ElementId>,
     /// Explicit overlays also need to paint even without an automatic scrollbar.
@@ -3040,7 +3050,8 @@ impl TrackedElements {
             14 => &mut self.tap_region_surfaces,
             15 => &mut self.tap_regions,
             16 => &mut self.ticker_gates,
-            _ => unreachable!("membership has seventeen bits"),
+            17 => &mut self.selectable_texts,
+            _ => unreachable!("membership has eighteen bits"),
         }
     }
 
@@ -3084,6 +3095,7 @@ impl TrackedElements {
         };
         let by_widget = match element.widget.kind() {
             WidgetKind::TextField(_) => 1 << 2,
+            WidgetKind::SelectableText { .. } => 1 << 17,
             WidgetKind::SliverViewport { .. } => 1 << 4,
             WidgetKind::ListWheelScrollView { .. }
             | WidgetKind::ListWheelViewport { .. }

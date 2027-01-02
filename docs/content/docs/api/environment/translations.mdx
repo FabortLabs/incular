@@ -1,0 +1,148 @@
+---
+title: translations!
+description: Texts in several languages as typed methods, checked when the application compiles.
+icon: Languages
+---
+
+`translations!` reads one file of texts per language and writes a struct with a
+method for each text. A missing text or a wrong argument is a compile error.
+
+```toml title="lang/en.toml"
+welcome = "Welcome back, {name}"
+
+[cart]
+title = "Your cart"
+items = "{count, plural, =0 {Nothing yet} one {# item} other {# items}}"
+```
+
+```toml title="lang/fr.toml"
+welcome = "Bon retour, {name}"
+
+[cart]
+title = "Votre panier"
+items = "{count, plural, =0 {Rien pour l'instant} one {# article} other {# articles}}"
+```
+
+```rust ignore
+use incular::prelude::*;
+
+incular::translations!(pub Texts, "lang", ["en", "fr"]);
+
+fn app() -> Widget {
+    // The language and the reading direction of the user.
+    Texts::localize(None, cart(3))
+}
+
+fn cart(count: u32) -> Widget {
+    Builder::new(move |context| {
+        let texts = Texts::of(context);
+        Column::new([
+            Text::new(texts.cart_title()),
+            Text::new(texts.welcome("Ada")),
+            Text::new(texts.cart_items(count)),
+        ])
+        .into()
+    })
+    .into()
+}
+```
+
+The folder is relative to `Cargo.toml`, or to the source file if there is no
+such folder. The first language is the one that the others are checked against,
+and the one for a user whose language the application does not have.
+
+Put `Texts::localize(None, page)` around the pages once. With a `MaterialApp` or
+`WidgetsApp`, tell the application its languages instead:
+`.supported_locales(Texts::locales())`. Without either, an Arabic text may be
+laid out left to right, and a debug build says so in the log.
+
+## Which language shows
+
+| Method | Effect |
+| --- | --- |
+| `Texts::of(context)` | The texts in the language around this builder, which rebuilds when that changes |
+| `Texts::localize(locale, child)` | Uses a language below here, such as one picked in the settings, and its reading direction. `None` follows the application around it, or the system |
+| `Texts::for_locale(&locale)` | The texts outside a build, such as for a notification |
+| `texts.locale()`, `Texts::locales()` | The language that shows, and all of them |
+
+A user with `fr-CA` gets `fr`, one with `zh-TW` gets `zh-Hant`, and one with
+`pt-PT` gets `pt-BR` if there is no `pt`. A second language of the user counts
+only if the first has no match. Numbers have the separators of the user's region:
+`es` shows 1,234.5 in Mexico and 1234,5 in Spain.
+
+## Files
+
+A language is `en.toml`, `en.json` or `en.arb`. JSON files have the format of
+Flutter's ARB, so an existing `app_en.arb` works once it is named `en.arb`. Keys
+that start with `@` are notes for translators. Unlike in Flutter, every language
+needs every text, and a placeholder cannot have a `format` or be a date: format
+such a value before you pass it.
+
+Nested tables and camel case become snake case: `cart.itemCount` is
+`cart_item_count`. A text without arguments is a `&str`, and one with arguments
+gives a `String`. Arguments come in alphabetical order, so rewording a text
+never swaps two of them.
+
+| In a text | Argument |
+| --- | --- |
+| `{name}` | Anything that implements `Display` |
+| `{size, number}` | An integer or a float, with the digits and separators of the language. `MessageNumber::with_digits(5.5, 2)` from `incular::config` shows 5.50 |
+| `{count, plural, =0 {…} one {…} other {# …}}` | A number. `#` is the number itself |
+| `{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}` | A number, for ranks |
+| `{host, select, female {…} other {…}}` | An enum: `TextsHost::Female`. If texts have other cases for `host`, each has its own, such as `TextsInvitedHost` |
+
+Write `'{'` for a brace. An apostrophe right before an argument is written twice,
+as in `l''{name}`; a single one there is a compile error. One on both sides, as in
+`'{name}'`, shows the braces. Others need no care.
+
+## What does not compile
+
+- a language without a text that the first one has, or with one too many;
+- an argument that the first language does not have, or uses in another way;
+- a plural or a rank without a case that the language needs, such as `few` in
+  Polish. This is known for 73 languages, and the others are not checked;
+- a file in the folder that is not in the list, a list entry without a file, or
+  with two;
+- a key that is there twice, or two names that are one in Rust.
+
+The error names the file, the key and what to write. One build lists up to 20
+such mistakes.
+
+## Load one language at a time
+
+With `load`, the program contains the first language alone. The others come from
+the asset bundle of the application when they are wanted:
+
+```rust ignore
+incular::translations!(pub Texts, "lang", ["en", "fr", "ja"], load);
+```
+
+`cargo incular` does not package assets yet, so ship the folder yourself and set
+the bundle before the application starts. On a desktop, for a folder next to the
+program:
+
+```rust ignore
+use incular::assets::{DirectoryAssetBundle, replace_root_asset_bundle};
+use std::sync::Arc;
+
+let program = std::env::current_exe().expect("the path of the program");
+let folder = program.parent().expect("a folder").to_owned();
+replace_root_asset_bundle(Some(Arc::new(DirectoryAssetBundle::new(folder))));
+```
+
+In a browser, use a `NetworkAssetBundle` with the address of the folder. On phones
+there is no folder to read yet, so leave `load` out there. A debug build on the
+computer that compiled it reads the source files if the bundle lacks them.
+
+`Texts::of` keeps the previous language until the new one is there. One that did
+not load is tried again after ten seconds when a build wants it, or at once with
+`Texts::load(&locale)`. Call that also before you use `Texts::for_locale`, which
+does not wait. Loaded texts belong to the UI thread: a worker gets the first
+language, so make the text of a notification before you hand it over.
+
+A loaded file may be newer than the program: a text that is missing or takes other
+arguments shows in the first language, and the log names it. The folder is a name
+in the bundle, so two sets with `load` need folders with different names.
+
+Related: [`Localization`](/docs/api/environment/localization),
+[`Directionality`](/docs/api/environment/directionality).

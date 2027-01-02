@@ -100,7 +100,7 @@ fn row(ui: &Ui, line: &Line) -> Widget {
     Row::new(parts).spacing(12.0).into()
 }
 
-fn start(cx: &BuildContext, line: &Line) {
+fn start(cx: &AppContext, line: &Line) {
     let verdict = line.verdict.clone();
     cx.spawn_into(judge(line.codec, line.screen.clone()), move |result, _| {
         verdict.set(match result {

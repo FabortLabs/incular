@@ -73,7 +73,7 @@ impl<T> ValueNotifier<T> {
     /// Whether this notifier currently has listeners or reactive subscribers.
     #[must_use]
     pub fn has_listeners(&self) -> bool {
-        self.inner.cell.source().subscriber_count() != 0
+        self.inner.cell.subscriber_count() != 0
     }
 
     /// Calls `listener` synchronously when the value changes. Keep the
@@ -94,7 +94,7 @@ impl<T> ValueNotifier<T> {
         assert_mutation_allowed();
         let previous = std::mem::replace(&mut *self.inner.cell.borrow_mut(), value);
         drop(previous);
-        self.inner.cell.source().notify();
+        self.inner.cell.notify();
         true
     }
 }

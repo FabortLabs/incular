@@ -707,6 +707,13 @@ impl WidgetTree {
         }
     }
 
+    /// Retires one interrupted native pan/zoom stream without synthesizing a
+    /// normal release (which may otherwise start a ballistic scroll).
+    #[doc(hidden)]
+    pub fn cancel_pointer_pan_zoom_in_window(&mut self, window: u64, device: u64, pointer: u64) {
+        self.cancel_pointer_pan_zoom(GestureArenaKey::pointer_pan_zoom(window, device, pointer));
+    }
+
     pub(super) fn cancel_pointer_pan_zoom(&mut self, key: GestureArenaKey) {
         if !self.input.active_pan_zoom.contains_key(&key) {
             return;

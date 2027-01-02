@@ -15,8 +15,13 @@ Owns dependency-free geometry, colors, normalized input events, phase dirty
 flags, and the generational `Arena`. It does not own tree semantics or layout
 policy. Arena IDs are stale after removal, even if the slot is reused.
 
-Wheel input uses `InputEvent::ScrollAt` when the platform reports a position
-with the delta. Both values are in logical pixels.
+Hosts with device metadata use `InputEvent::PointerScroll(PointerScrollEvent)`.
+A scroll has a logical pointer position and logical delta, plus its device
+kind; an optional positive `scale` instead denotes a discrete pinch at that
+position. It does not also scroll or generate a pan/zoom gesture. A native
+adapter with only a wheel delta can continue to use `InputEvent::ScrollAt`
+(or `Scroll` with its last pointer position), treated as mouse input.
+Each OS/browser momentum sample is delivered once.
 
 ## Opt-in restoration boundary
 
