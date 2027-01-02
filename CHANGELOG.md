@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cx.formats()` writes numbers, percentages, ranks, dates and times as the
+  user does: `cx.formats().date(day, DateStyle::Long)`. It follows the language
+  of the application, the region of the user and the 24-hour clock.
+  `MessageNumber::with_digits` rounds by the digits that a number prints with,
+  so that 1.005 becomes 1.01.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

@@ -154,6 +154,18 @@ impl LocaleResolver {
         }
     }
 
+    /// The locale for the numbers and dates that go with texts in `locale`: the
+    /// first of `preferred` with a region or settings of its own that is
+    /// written like it.
+    #[must_use]
+    pub fn regional<'a>(locale: Locale, preferred: impl IntoIterator<Item = &'a Locale>) -> Locale {
+        let regional = preferred.into_iter().find(|wanted| {
+            (wanted.id.region.is_some() || !wanted.extensions.is_empty())
+                && Self::same_writing(wanted, &locale)
+        });
+        regional.cloned().unwrap_or(locale)
+    }
+
     /// Whether both have one language and one script, given or implied.
     pub(crate) fn same_writing(one: &Locale, other: &Locale) -> bool {
         one.id.language == other.id.language && {

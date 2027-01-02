@@ -30,6 +30,8 @@ mod flutter350_fractional_offset;
 mod flutter350_geometry_lerp_identity;
 #[path = "flutter350_view_configuration.rs"]
 mod flutter350_view_configuration;
+#[path = "formats.rs"]
+mod formats;
 #[path = "lerp_extrapolation.rs"]
 mod lerp_extrapolation;
 #[path = "public_api.rs"]

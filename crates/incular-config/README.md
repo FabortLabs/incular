@@ -33,6 +33,11 @@ application-declared `LocalizationCatalog` resources. It also provides
 framework-neutral integer/date formatting and ICU cardinal-plural selection
 through `PluralForms`. The catalog owns its messages and their syntax.
 
+`Formats` writes numbers, percentages, ranks, dates and times for one locale and
+keeps ICU4X's formatters, which are made on first use. `cx.formats()` in a build
+gives the one of the user. ICU4X has no stable percent formatter, so `percent.rs`
+has CLDR's patterns for the sign.
+
 `MessageSet` and `MessageLanguage` format the texts of the facade's
 `translations!`, which writes the code that uses them. `incular-messages`
 parses the patterns. A language that was loaded falls back to the first one for

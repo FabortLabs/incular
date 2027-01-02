@@ -1,0 +1,117 @@
+---
+title: Formats
+description: Numbers, percentages, ranks, dates and times as the user writes them.
+icon: CalendarClock
+---
+
+`cx.formats()` writes numbers, dates and times in the language of the
+application, with the region and the clock of the user.
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|cx| {
+        let formats = cx.formats();
+        let day = CalendarDate::new(2026, 8, 18).expect("a day");
+        let time = ClockTime::new(14, 5, 0).expect("a time");
+        let page = Column::new([
+            Text::new(formats.date(day, DateStyle::Long)),
+            Text::new(formats.time(time)),
+            Text::new(formats.decimal(1234.5, 2)),
+        ]);
+        Directionality::new(cx.text_direction(), page).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Every build context has it, and a build that reads it runs again when the
+language, the region or the clock changes. Call it where you need it: the
+formatters are made once for each locale and kept.
+
+| Method | English (US) | German |
+| --- | --- | --- |
+| `number(1234567)` | 1,234,567 | 1.234.567 |
+| `decimal(1234.5, 2)` | 1,234.50 | 1.234,50 |
+| `percent(0.125, 1)` | 12.5% | 12,5 % |
+| `date(day, DateStyle::Short)` | 8/18/26 | 18.08.26 |
+| `date(day, DateStyle::Medium)` | Aug 18, 2026 | 18.08.2026 |
+| `date(day, DateStyle::Long)` | August 18, 2026 | 18. August 2026 |
+| `date(day, DateStyle::Full)` | Tuesday, August 18, 2026 | Dienstag, 18. August 2026 |
+| `month_year(day)` | August 2026 | August 2026 |
+| `weekday(day)`, `short_weekday(day)` | Tuesday, Tue | Dienstag, Di |
+| `time(time)` | 2:05 PM | 14:05 |
+| `time_with_seconds(time)` | 2:05:09 PM | 14:05:09 |
+
+`percent` takes a share of one: 0.125 is 12.5%. Numbers round half away from
+zero, by the digits that they print with.
+
+## Ranks and counts
+
+`ordinal` picks the text for a rank and `plural` the one for a count. Each `#`
+in it becomes the number:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let english = Formats::for_locale(&"en".parse().expect("a language tag"), false);
+    let rank = PluralForms {
+        one: Some("#st"),
+        two: Some("#nd"),
+        few: Some("#rd"),
+        other: "#th",
+        ..PluralForms::default()
+    };
+    assert_eq!(english.ordinal(22, rank), "22nd");
+}
+```
+
+The forms are those of one language. For an application in several, write them
+in the files of [`translations!`](/docs/api/environment/translations), as
+`selectordinal` and `plural`.
+
+## Dates and times
+
+`CalendarDate::new(year, month, day)` and `ClockTime::new(hour, minute, second)`
+give `None` for a day or a time that does not exist. They know no time zones:
+convert a moment to the zone of the user first, with `jiff`, `chrono` or `time`,
+and pass the parts on.
+
+A date shows in the calendar of the locale, such as the Buddhist one in Thailand
+and the Persian one in Iran. `th-u-ca-gregory` keeps the one of ISO 8601.
+
+## Which locale
+
+1. The language around the build, from
+   [`translations!`](/docs/api/environment/translations), `MaterialApp`,
+   `WidgetsApp` or [`Localizations`](/docs/api/environment/localization). If the
+   user has the same language with a region, that region counts: an application
+   in `es` shows the numbers of Mexico to someone there.
+2. Without one, the first language of the system.
+
+`cx` of `Application::new` is above all of these and has the second alone.
+`Formats::for_locale(&locale, false)` gives any other, also outside of a build,
+as for a notification.
+
+## The 24-hour clock
+
+The locale decides, unless the system reports that the user turned the 24-hour
+clock on, in [`MediaQuery`](/docs/api/environment/media-query). Android and iOS
+do. Who turned on the 12-hour clock in a country with 24 hours still sees 24.
+
+## Limits
+
+- Currencies, short forms such as 1.2K, and "3 days ago" are not here yet.
+- A language that ICU4X has no data for gets neutral formats, such as
+  1,234.5 and the month as a number.
+- The data of all languages is in the program once a method that needs it is
+  used. In a browser that downloads 20 KB for numbers, 6 KB more for percentages,
+  counts and ranks, 44 KB for times and 225 KB for dates, compressed. An
+  application that uses none of them downloads none of it.
+
+Related: [`translations!`](/docs/api/environment/translations),
+[`Localization`](/docs/api/environment/localization),
+[`MediaQuery`](/docs/api/environment/media-query).
