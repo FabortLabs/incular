@@ -1018,6 +1018,10 @@ impl MobileEngine {
             .as_ref()
             .is_some_and(|shared| shared.gpu().is_lost());
         if lost {
+            let startup_changed = self
+                .shared_gpu
+                .as_ref()
+                .is_some_and(SharedGpuContext::recover_startup_loss);
             incular_core::FlutterError::report_unhandled(
                 "incular-mobile",
                 "Incular lost the GPU device and makes a new one",
@@ -1028,7 +1032,7 @@ impl MobileEngine {
             // Also asks the sources of external textures to let go of it.
             self.shared_gpu = None;
             let delay = self.device_losses.note(now);
-            if delay.is_some() && SharedGpuContext::give_up_backend() {
+            if delay.is_some() && !startup_changed && SharedGpuContext::give_up_backend() {
                 tracing::warn!("the GPU devices of this driver do not last; trying another one");
             }
             self.renderer_retry_at = Some(now + delay.unwrap_or_default());
@@ -1067,7 +1071,9 @@ impl MobileEngine {
             };
             // Another driver may work. The device of before tells nothing of
             // its driver, so a new one gets a try first.
-            if new_device && !SharedGpuContext::give_up_backend() {
+            // incular_host's first-context creation has already tried each
+            // eligible backend once. Do not restart that round immediately.
+            if new_device {
                 incular_core::FlutterError::report_unhandled(
                     "incular-mobile",
                     format!("Incular renderer initialization failed: {error}"),

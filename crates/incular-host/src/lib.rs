@@ -95,7 +95,15 @@ pub async fn create_renderer(
 ) -> Result<(WgpuRenderer, SharedGpuContext), RendererError> {
     let shared = match shared {
         Some(shared) => shared,
-        None => SharedGpuContext::new(target.clone(), transparency_mode).await?,
+        None => {
+            return SharedGpuContext::new_renderer(
+                target,
+                size,
+                transparency_mode,
+                background_color,
+            )
+            .await;
+        }
     };
     let renderer = shared
         .create_renderer(target, size, transparency_mode, background_color)

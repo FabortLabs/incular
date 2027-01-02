@@ -1190,18 +1190,18 @@ impl DesktopHost {
         let surface_target = incular_wgpu::WindowSurfaceTarget::new(pending.window.clone());
         let shared = self.shared_gpu.clone();
         #[cfg(target_os = "linux")]
-        let shared = match self.gpu_preload.take() {
-            // After an error, starting over below reports it or recovers.
-            Some(preload) if shared.is_none() => {
-                pollster::block_on(incular_wgpu::SharedGpuContext::new_preloaded(
+        if let Some(preload) = self.gpu_preload.take().filter(|_| shared.is_none()) {
+            let renderer =
+                pollster::block_on(incular_wgpu::SharedGpuContext::new_renderer_preloaded(
                     preload,
-                    surface_target.clone(),
+                    surface_target,
+                    pending.metrics.physical_size,
                     pending.options.transparency_mode,
-                ))
-                .ok()
-            }
-            _ => shared,
-        };
+                    pending.options.background_color,
+                ));
+            self.finish_window(target, pending, renderer);
+            return;
+        }
         let create = incular_host::create_renderer(
             shared,
             surface_target,

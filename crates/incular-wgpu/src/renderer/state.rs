@@ -300,8 +300,9 @@ impl WgpuRenderer {
         transparency_mode: TransparencyMode,
         background_color: Color,
     ) -> Result<Self, RendererError> {
-        let shared = SharedGpuContext::new(target.clone(), transparency_mode).await?;
-        Self::new_with_shared(shared, target, size, transparency_mode, background_color).await
+        SharedGpuContext::new_renderer(target, size, transparency_mode, background_color)
+            .await
+            .map(|(renderer, _)| renderer)
     }
     /// Creates a renderer for one native window using an existing shared GPU
     /// device context. No `wgpu::Instance`, adapter, device, or queue is

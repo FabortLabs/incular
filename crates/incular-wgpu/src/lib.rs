@@ -55,8 +55,8 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
-#[cfg(not(incular_d3d11))]
-mod backend_turns;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod backend_policy;
 mod batch_vecs;
 mod batching;
 mod bind_layouts;
@@ -83,6 +83,8 @@ mod glyph_uploads;
 mod glyphs;
 #[cfg(target_os = "linux")]
 mod gpu_preload;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod gpu_startup;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;

@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Android selects a WGPU backend using public driver/device facts; Linux
+  includes WGPU OpenGL as a fallback to Vulkan. First-device/present
+  failure can switch to the next eligible backend without rebuilding the app
+  state. A bounded local startup-interruption hint can select GLES next launch.
+
 - Custom`cargo incular mcp` lets coding agents build, inspect, interact with and capture a selected desktop application over authenticated local DevTools; desktop `run --screenshot` saves its window PNG and stops it.
 
 - Capture painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.

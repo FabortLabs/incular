@@ -51,7 +51,7 @@ incular-rendering = { workspace = true }
 pollster = { workspace = true }
 
 [features]
-native-gpu = ["incular-desktop/vulkan"]
+native-gpu = ["incular-desktop/vulkan", "incular-desktop/gl"]
 default = []
 # StatusNotifierItem tray icons and menus over D-Bus (ksni).
 tray = ["dep:ksni"]
